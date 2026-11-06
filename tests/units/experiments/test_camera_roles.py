@@ -3,20 +3,22 @@
 from tinyros import TinyNetworkConfig
 
 from experiments.shared.node_configs import (
-    load_network_camera_config,
-    load_piv_camera_config,
+    load_network_recording_config,
+    load_vision_config,
 )
+from flowgames.recording.config import RecordingConfig
+from flowgames.recording.network.config import NetworkRecordingConfig
 from flowgames.vision.utils import input_checks
 
 
 def test_piv_and_network_cameras_coexist() -> None:
     """Both independently configured nodes accept the same lifecycle bus."""
-    piv = load_piv_camera_config(
+    piv = load_vision_config(
         estimator="dis_jax",
         image_topic="piv_camera.images",
         flow_topic="piv_camera.flow",
     )
-    recording = load_network_camera_config(
+    recording = load_network_recording_config(
         mode="image",
         capture_at_s=3.0,
         video_dir="",
@@ -42,19 +44,19 @@ def test_piv_and_network_cameras_coexist() -> None:
     network = TinyNetworkConfig.load_from_config(
         {"nodes": nodes, "connections": connections}
     )
-    for config in cameras.values():
-        input_checks(config, network)
+    input_checks(piv, network)
+    RecordingConfig.from_config(recording)
+    NetworkRecordingConfig.from_config(recording["camera_config"])
     assert (
         piv["camera_config"]["camera_model"] == "optolution"
     ), "Keep PIV hardware"
-    assert piv["frames_per_grab"] == 2, "Flow estimation retains paired frames"
-    assert (
-        recording["camera_config"]["camera_model"] == "network"
-    ), "Use the stream"
     assert (
         recording["camera_config"]["url"] == "srt://recorder:8500"
-    ), "Apply only its URL"
-    assert recording["frames_per_grab"] == 1, "Recording uses single frames"
-    assert recording["sampling_hz"] == {
-        "image": 5.0
-    }, "Use its independent rate"
+    ), "Keep independent source settings"
+    assert (
+        recording["camera_config"]["frame_rate"] == 5
+    ), "Keep independent snapshot pacing"
+    assert (
+        "ff_estimator_config" not in recording
+    ), "Recording has no flow estimator"
+    assert "mode" not in piv, "PIV has no recording policy"

@@ -1,6 +1,6 @@
 """Compose camera-experiment node configs from the shared component files.
 
-The PIV camera node starts from ``shared/configs/vision.yaml``: the camera file
+The vision node starts from ``shared/configs/vision.yaml``: the camera file
 it names is inlined (with the machine-local overlay applied), the flow
 estimator is selected by name, and the experiment's edits are deep-merged
 on top. No backend selection happens here: the camera factory picks the
@@ -83,14 +83,14 @@ def load_estimator_config(name: str) -> dict[str, Any]:
     )
 
 
-def load_piv_camera_config(
+def load_vision_config(
     *,
     estimator: str,
     image_topic: str,
     flow_topic: str,
     overrides: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Compose a PIV camera and its flow estimator for the camera launcher.
+    """The vision-node config, composed and ready for the launcher.
 
     Args:
         estimator: Flow-estimator name (see :func:`load_estimator_config`).
@@ -101,7 +101,7 @@ def load_piv_camera_config(
             the shared default.
 
     Returns:
-        The PIV camera configuration.
+        The vision-node config dict.
     """
     node = load_shared_config("vision")
     camera_file = str(node.pop("camera"))
@@ -119,76 +119,28 @@ def load_piv_camera_config(
     return node
 
 
-def load_network_camera_config(
-    *,
-    mode: str,
-    capture_at_s: float,
-    video_dir: str,
-    camera_config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Configure the network camera for episode images or video.
-
-    Args:
-        mode: Image or video capture.
-        capture_at_s: Time into each episode to save an image.
-        video_dir: Destination for episode clips in video mode.
-        camera_config: Per-component camera overrides, applied after local.yaml.
-
-    Returns:
-        Network recording settings with no flow estimation or image publication.
-
-    Raises:
-        ValueError: If the capture mode is unsupported.
-    """
-    if mode not in ("image", "video"):
-        raise ValueError(
-            f"The camera's mode must be 'image' or 'video', got {mode!r}."
-        )
-    network_camera = load_shared_config(
-        "camera_network", overrides={"camera_config": camera_config or {}}
-    )["camera_config"]
-    config: dict[str, Any] = {
-        "camera_config": {
-            **network_camera,
-            "video_dir": video_dir if mode == "video" else "",
-        },
-        "frames_per_grab": 1,
-        "sampling_hz": {"image": float(network_camera["frame_rate"])},
-        "publish": {"image": False},
-        "log": {"image": True},
-        "log_full_format": "jpg",
-        "log_full_wandb": False,
-        "first_image_optional": True,
-        "gpu": -1,
-        "preallocate": False,
-    }
-    if mode == "image":
-        config["log_full_at_s"] = {"image": capture_at_s}
-    return config
-
-
-def resolve_camera_demand(
+def resolve_vision_config_demand(
     config: dict[str, Any], *, flow_required: bool
 ) -> tuple[dict[str, Any], bool]:
-    """Resolve stream controls and whether the camera process is required.
+    """Resolve stream controls and whether the vision process is required.
 
     Explicit publish/log controls remain demand in their own right.  An
     agent observation additionally requires flow publication so the
     environment can deliver that topic.
 
     Args:
-        config: Composed camera configuration containing its publish and
+        config: Composed vision-node configuration containing its publish and
             logging controls.
         flow_required: Whether an active agent observes the flow topic.
 
     Returns:
-        The resolved camera configuration and whether any image, flow, or
-        seeding-density stream requires the camera process.
+        The resolved vision configuration and whether any image, flow, or
+        seeding-density stream requires the vision process.
     """
     # Importing a flowgames.vision submodule executes flowgames.vision's
     # launcher-exporting package initializer. Keep that heavyweight import
     # out of experiment config module initialization.
-    from flowgames.vision.utils import (  # noqa: PLC0415
+    from flowgames.vision.utils import (  # noqa: PLC0415 - load recording validation only for this component
         resolve_stream_controls,
     )
 
@@ -199,3 +151,32 @@ def resolve_camera_demand(
         resolved["publish"] = publish
     _, _, _, active = resolve_stream_controls(resolved)
     return resolved, any(active.values())
+
+
+def load_network_recording_config(
+    *,
+    mode: str,
+    capture_at_s: float,
+    video_dir: str,
+    camera_config: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compose independent episode recording from shared stream settings."""
+    from flowgames.recording.config import (  # noqa: PLC0415 - keep recording optional
+        RecordingConfig,
+    )
+    from flowgames.recording.network.config import (  # noqa: PLC0415 - keep recording optional
+        NetworkRecordingConfig,
+    )
+
+    source = load_shared_config(
+        "camera_network", overrides={"camera_config": camera_config or {}}
+    )["camera_config"]
+    source["video_dir"] = video_dir if mode == "video" else ""
+    NetworkRecordingConfig.from_config(source)
+    config = {
+        "mode": mode,
+        "capture_at_s": capture_at_s,
+        "camera_config": source,
+    }
+    RecordingConfig.from_config(config)
+    return config

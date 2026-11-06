@@ -59,7 +59,7 @@ from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
 from experiments.shared.node_configs import (
-    load_network_camera_config,
+    load_network_recording_config,
     load_vision_config,
     resolve_vision_config_demand,
 )
@@ -431,7 +431,7 @@ def _network_camera_config(
             "network_camera.mode=image requires storage.enabled=true "
             "to save episode images."
         )
-    return load_network_camera_config(
+    return load_network_recording_config(
         mode=mode,
         capture_at_s=float(network_camera["capture_at_s"]),
         video_dir=os.path.join(output_dir, NETWORK_CAMERA_VIDEOS),

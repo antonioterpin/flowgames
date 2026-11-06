@@ -32,7 +32,7 @@ from experiments.foil_control.setup_v1.run import (
 from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
 from experiments.shared.isolated_run import free_ports
-from experiments.shared.node_configs import load_network_camera_config
+from experiments.shared.node_configs import load_network_recording_config
 from flowgames.actuation.kstx06plus.actions import JointActionMap
 from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.kstx06plus.sim.actuator import shape_payload
@@ -1067,9 +1067,9 @@ def test_network_camera_mode_runs_the_recording_node(
 
     network_camera = run.process_configs[Nodes.NETWORK_CAMERA]
     assert (
-        network_camera["launch_fn_name"] == "launch_camera"
+        network_camera["launch_fn_name"] == "launch_recording"
     ), f"{network_camera}"
-    assert network_camera["config"] == load_network_camera_config(
+    assert network_camera["config"] == load_network_recording_config(
         mode=mode,
         capture_at_s=30.0,
         video_dir=str(out / "videos" / "network_camera"),
@@ -1106,27 +1106,37 @@ def test_image_mode_needs_the_runs_storage(tmp_path: Path) -> None:
 
 
 @pytest.mark.integration
-def test_a_run_with_the_camera_keeps_an_image_of_each_episode(
+@pytest.mark.parametrize(
+    ("mode", "folder", "extension"),
+    [
+        ("image", "images", "jpg"),
+        ("video", "videos", "mp4"),
+    ],
+)
+def test_a_run_keeps_a_recording_of_each_episode(
     tmp_path: Path,
+    mode: str,
+    folder: str,
+    extension: str,
 ) -> None:
-    """Save one network-camera image two seconds into each episode.
-
-    The camera is the network camera model's synthetic stand-in, through
-    the vision node, the run's storage keeping each episode's image.
-    """
+    """The independent recorder stores an artifact for each foil episode."""
     pytest.importorskip("neuralfoil")
 
     run_dir = _run_in_simulation(
         tmp_path,
         "agent=static",
-        "network_camera.mode=image",
+        f"network_camera.mode={mode}",
         "network_camera.capture_at_s=2",
     )
 
-    images = sorted(
-        p.name for p in (run_dir / "images" / "network_camera").iterdir()
-    )
-    assert images == ["0000.jpg", "0001.jpg"], f"One per episode: {images}"
+    artifacts = sorted((run_dir / folder / "network_camera").iterdir())
+    assert [path.name for path in artifacts] == [
+        f"0000.{extension}",
+        f"0001.{extension}",
+    ], "Save one artifact per episode and clean temporary sources"
+    assert all(
+        path.stat().st_size > 0 for path in artifacts
+    ), "Keep completed artifacts"
 
 
 def test_camera_settings_are_overridden_per_component(tmp_path: Path) -> None:
@@ -1143,7 +1153,7 @@ def test_camera_settings_are_overridden_per_component(tmp_path: Path) -> None:
         network_camera["camera_config"]["url"] == "srt://camera-b:8500"
     ), "Component URL reaches the device"
     assert (
-        network_camera["sampling_hz"]["image"] == 3.0
+        network_camera["camera_config"]["frame_rate"] == 3
     ), "Capture scheduling follows the configured frame rate"
 
 

@@ -25,7 +25,7 @@ from experiments.viewer_demo.shared import (
     IMAGES_TOPIC,
     AgentSpec,
     ComponentSpec,
-    load_piv_camera_config,
+    load_vision_config,
     pull_hz_for,
 )
 from experiments.viewer_demo.shared.component_rates import component_rates
@@ -198,7 +198,7 @@ def build_components(
         motor_config=motor_config,
     )
     rates = component_rates(topic_hz, _RATE_COMPONENTS)
-    vision_config = load_piv_camera_config(
+    vision_config = load_vision_config(
         {
             "sampling_hz": {"image": rates["image"], "flow": rates["flow"]},
             # Small acquisition jitter, like a real camera, so the pipeline

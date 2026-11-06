@@ -18,7 +18,7 @@ from omegaconf import OmegaConf
 
 import experiments.viewer_demo.setup_v0.components as v0
 import experiments.viewer_demo.setup_v1.components as v1
-from experiments.viewer_demo.shared import load_piv_camera_config
+from experiments.viewer_demo.shared import load_vision_config
 from experiments.viewer_demo.shared.component_rates import component_rates
 from experiments.viewer_demo.shared.timing_check import (
     check_timing,
@@ -56,7 +56,7 @@ def _demo_config(*overrides: str) -> dict[str, Any]:
 
 def test_vision_config_log_full_s_sets_both_streams() -> None:
     """The capture period applies to the image pair AND the flow stream."""
-    config = load_piv_camera_config()
+    config = load_vision_config()
     apply_log_full_s(config, 2.0)
     assert config["log_full_s"] == {
         "image": 2.0,
@@ -66,7 +66,7 @@ def test_vision_config_log_full_s_sets_both_streams() -> None:
 
 def test_vision_config_log_full_s_off_by_default() -> None:
     """Without the edit the capture stays disabled entirely."""
-    config = load_piv_camera_config()
+    config = load_vision_config()
     assert (
         "log_full_s" not in config
     ), "an absent period must not enable the capture"

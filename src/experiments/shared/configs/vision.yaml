@@ -1,11 +1,10 @@
-# PIV camera defaults. The camera and flow estimator are separate files, so
+# The vision node. The camera and the flow estimator are separate files, so
 # swapping either is a one-line change. Every shape the node runs at is a
 # scalar key here: the published image pair follows the camera's frame, the
 # estimator runs on flow_input_height/width, and the flow field publishes on
 # flow_height/width.
 camera: camera_optolution.yaml
 flow_estimator: flow_estimator.yaml
-frames_per_grab: 2
 
 sampling_hz:
   image: 30.0 # published image-pair rate

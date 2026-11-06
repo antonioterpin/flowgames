@@ -15,9 +15,9 @@ from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
 from experiments.shared.composition import load_shared_config
-from flowgames.vision.camera import NetworkCameraConfig
-from flowgames.vision.camera_launcher import launch_camera
-from flowgames.vision.utils import input_checks
+from flowgames.recording.config import RecordingConfig
+from flowgames.recording.launcher import launch_recording
+from flowgames.recording.network.config import NetworkRecordingConfig
 
 from .support import (
     _PROPELLERS,
@@ -72,8 +72,8 @@ def test_the_environment_commands_the_camera_only_when_it_runs() -> None:
     ), "With the camera, the environment commands it"
 
 
-def test_the_camera_runs_as_a_vision_node_on_its_settings() -> None:
-    """The recording process uses the shared camera launcher."""
+def test_the_camera_runs_as_a_recording_node_on_its_settings() -> None:
+    """The recording process uses its own recording launcher."""
     assert Nodes.NETWORK_CAMERA not in _processes(), "No camera by default"
     netcam = _netcam("image")
     processes = build_process_configs(
@@ -90,98 +90,68 @@ def test_the_camera_runs_as_a_vision_node_on_its_settings() -> None:
         network_camera["config"],
     ) == (
         "network_camera",
-        "launch_camera",
+        "launch_recording",
         netcam,
     ), f"Got {network_camera}"
     assert (
-        launcher_fns["launch_camera"] is launch_camera
+        launcher_fns["launch_recording"] is launch_recording
     ), "The camera launcher must be registered"
 
 
-def test_the_camera_model_file_is_the_setups_network_camera() -> None:
-    """camera_network.yaml: the Pi's stream, its whole frame, greyscale."""
-    network_camera = load_shared_config("camera_network")["camera_config"]
-
-    config = NetworkCameraConfig.from_config(network_camera)
-    assert (config.camera_model, config.url) == (
-        "network",
-        "srt://10.5.176.25:8500?latency=200000",
-    ), f"The setup's camera over Wi-Fi, got {config}"
+def test_the_stream_config_is_independent_of_piv() -> None:
+    """Stream configuration carries acquisition settings without PIV fields."""
+    source = load_shared_config("camera_network")["camera_config"]
+    config = NetworkRecordingConfig.from_config(source)
+    assert (
+        config.url == "srt://10.5.176.25:8500?latency=200000"
+    ), "Keep the configured stream"
     assert (config.image_width, config.image_height) == (
         1280,
         720,
-    ), f"The stream's whole frame, got {config}"
-    assert config.frame_rate == 1, f"A frame a second, got {config}"
-    assert network_camera["sim_config"]["image_shape"] == [
-        144,
-        256,
-    ], "A small stand-in of the same shape for a simulated run"
+    ), "Keep snapshot dimensions"
+    assert not {"camera_model", "triggered_mode", "sim_config"}.intersection(
+        source
+    ), "Recording has no PIV settings"
 
 
-def test_image_mode_keeps_one_full_frame_jpeg_an_episode() -> None:
-    """One frame a grab, logged once an episode at capture_at_s, as JPEG.
-
-    Nothing published, no video, out of W&B; a camera that is down at
-    the start lets the run carry on; no GPU taken.
-    """
+def test_image_mode_selects_episode_snapshots() -> None:
+    """Snapshot scheduling uses recording settings."""
     config = _netcam("image")
-
-    network_camera = config["camera_config"]
-    assert network_camera == {
-        **load_shared_config("camera_network")["camera_config"],
-        "video_dir": "",
-    }, f"The camera model file's camera, no video: {network_camera}"
-    assert {
-        key: config[key]
-        for key in (
-            "frames_per_grab",
-            "sampling_hz",
-            "publish",
-            "log_full_at_s",
-            "log_full_format",
-            "log_full_wandb",
-            "first_image_optional",
-            "gpu",
-        )
-    } == {
-        "frames_per_grab": 1,
-        "sampling_hz": {"image": 1.0},
-        "publish": {"image": False},
-        "log_full_at_s": {"image": 30.0},
-        "log_full_format": "jpg",
-        "log_full_wandb": False,
-        "first_image_optional": True,
-        "gpu": -1,
-    }, f"Got {config}"
+    policy = RecordingConfig.from_config(config)
+    assert policy.mode == "image", "Select snapshot acquisition"
+    assert policy.capture_at_s == 30, "Capture at the requested episode time"
+    assert not policy.required, "Optional capture remains the default"
+    assert (
+        config["camera_config"]["video_dir"] == ""
+    ), "Snapshots do not record video"
+    assert not {
+        "sampling_hz",
+        "log_full_at_s",
+        "frames_per_grab",
+        "gpu",
+    }.intersection(config), "Keep PIV scheduling out of recording"
 
 
 def test_video_mode_keeps_each_episodes_clip() -> None:
     """Video mode saves episode clips under videos/network_camera."""
     config = _netcam("video")
-
+    assert (
+        RecordingConfig.from_config(config).mode == "video"
+    ), "Select packet recording"
     assert (
         config["camera_config"]["video_dir"] == _VIDEOS
-    ), f"Clips into the run's videos: {config['camera_config']}"
-    assert "log_full_at_s" not in config, f"No episode image: {config}"
-    assert config["log"] == {
-        "image": True
-    }, "The frames' statistics keep the node's image stream running"
+    ), "Use the run's media folder"
 
 
 @pytest.mark.parametrize("mode", ["image", "video"])
-def test_the_camera_config_passes_the_vision_nodes_checks(mode: str) -> None:
-    """With what the environment adds, the node accepts it on the network."""
-    config = {
-        **_netcam(mode),
-        "name": Nodes.NETWORK_CAMERA,
-        "command_topic": Topics.NETWORK_CAMERA_CMD,
-        "info_topic": Topics.INFO,
-    }
-
-    input_checks(config, build_network_config(network_camera=True))
+def test_the_recording_configuration_is_valid(mode: str) -> None:
+    """Both modes validate independently of the vision launcher's checks."""
+    config = _netcam(mode)
+    RecordingConfig.from_config(config)
+    NetworkRecordingConfig.from_config(config["camera_config"])
 
 
 def test_an_unknown_camera_mode_is_refused() -> None:
-    """Only image or video: anything else is a mistake, named."""
+    """Only image or video can select a recording backend."""
     with pytest.raises(ValueError, match="'image' or 'video'"):
         _netcam("photo")

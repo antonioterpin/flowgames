@@ -9,13 +9,14 @@ import subprocess
 import tempfile
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO
 
+import goggles as gg
 import numpy as np
 
-from flowgames.vision.camera import Camera, NetworkCameraConfig
+from flowgames.recording.network.config import NetworkRecordingConfig
 
 
 def _last_line(text: str) -> str:
@@ -31,6 +32,9 @@ class _Connection:
     process: subprocess.Popen[bytes]
     errors: IO[bytes]
     first_frame_at: float | None = None
+    progress_at: float = field(default_factory=time.monotonic)
+    timestamp_us: int | None = None
+    progress: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -42,23 +46,19 @@ class _Episode:
     recording: int
 
 
-class NetworkCamera(Camera):
-    """Decode network frames and record episode clips through ffmpeg.
+class NetworkRecorder:
+    """Acquire snapshots or copy encoded video from one stream connection.
 
-    A persistent connection supplies grayscale frames at the configured size
-    and rate. Acquisition discards the initial ``skip_s`` interval after each
-    connection. Failed reads close the decoder; subsequent reads reconnect
-    after ``reconnect_s``. Closing the camera ends acquisition permanently.
-
-    When ``video_dir`` is set, ffmpeg also records the encoded stream. Episode
-    callbacks define clip boundaries on the wall clock. Completed clips are
-    extracted in background threads, and temporary recordings are deleted
-    after all clips finish.
+    Image mode decodes grayscale frames at the configured size and rate,
+    discarding the initial ``skip_s`` interval. Video mode copies packets
+    without decoding images; episode boundaries use wall-clock timestamps.
+    Failed reads reconnect after ``reconnect_s``. Closing ends acquisition
+    and finishes pending clips, retaining sources when extraction fails.
     """
 
     hw: bool = True
 
-    def __init__(self, config: NetworkCameraConfig) -> None:
+    def __init__(self, config: NetworkRecordingConfig) -> None:
         """Initialize stream configuration and recording state.
 
         Args:
@@ -68,10 +68,13 @@ class NetworkCamera(Camera):
             RuntimeError: If ffmpeg, which reads the stream, is not
                 installed.
         """
-        super().__init__(config)
+        self._summary_logger = gg.get_logger(
+            "flowgames.recording.network.hw",
+            scope="flowgames.recording.network.hw",
+        )
         assert (
             config.image_width is not None and config.image_height is not None
-        ), "NetworkCameraConfig guarantees the frame size"
+        ), "NetworkRecordingConfig guarantees the frame size"
         self.ffmpeg = config.ffmpeg
         self.ffprobe = config.ffprobe
         self.probe_size_bytes = config.probe_size_bytes
@@ -95,6 +98,7 @@ class NetworkCamera(Camera):
         self._closed = False
         self._episode: _Episode | None = None
         self._cuts: list[threading.Thread] = []
+        self._retained: set[Path] = set()
 
         program = self._command()[0]
         if shutil.which(program) is None:
@@ -117,15 +121,7 @@ class NetworkCamera(Camera):
         )
 
     def _command(self, recording: Path | None = None) -> list[str]:
-        """Build the ffmpeg command for grayscale frame decoding.
-
-        Args:
-            recording: Where the same connection also records the stream
-                as sent; None records nothing.
-
-        Returns:
-            The command, its timestamps the wall clock's, kept as they come.
-        """
+        """Decode snapshots, or copy packets and report recording progress."""
         command = [
             self.ffmpeg,
             "-hide_banner",
@@ -136,24 +132,25 @@ class NetworkCamera(Camera):
             str(self.probe_size_bytes),
             "-analyzeduration",
             str(int(self.analyze_duration_s * 1_000_000)),
-            "-use_wallclock_as_timestamps",
-            "1",
-            "-i",
-            self.url,
+            *self._input_args(),
             "-copyts",
         ]
         if recording is not None:
             command += [
                 "-map",
                 "0:v",
-                "-c",
-                "copy",
+                *self._recording_codec(),
                 "-f",
                 "matroska",
                 "-cluster_time_limit",
                 "1000",
                 str(recording),
+                "-progress",
+                "pipe:1",
+                "-stats_period",
+                "0.5",
             ]
+            return command
         return [
             *command,
             "-map",
@@ -166,6 +163,66 @@ class NetworkCamera(Camera):
             "rawvideo",
             "pipe:1",
         ]
+
+    def _input_args(self) -> list[str]:
+        """Read the stream with wall-clock timestamps."""
+        return ["-use_wallclock_as_timestamps", "1", "-i", self.url]
+
+    def _recording_codec(self) -> list[str]:
+        """Keep the stream's encoded packets."""
+        return ["-c", "copy"]
+
+    def poll(self) -> bool:
+        """Check packet recording progress, reconnecting after a stalled stream.
+
+        Returns:
+            Whether this connection has recorded any video frames.
+
+        Raises:
+            ConnectionError: If recording ended, stalled, or was closed.
+        """
+        with self._lock:
+            if self._closed:
+                raise ConnectionError("The recorder is closed.")
+            if self._connection is None:
+                self._connect()
+            connection = self._connection
+        assert connection is not None, "Connected above"
+        try:
+            if connection.process.poll() is not None:
+                raise ConnectionError(self._reason(connection))
+            stdout = connection.process.stdout
+            assert stdout is not None, "Recording progress uses stdout"
+            fd = stdout.fileno()
+            if select.select([fd], [], [], 0)[0]:
+                data = os.read(fd, 4096)
+                if not data:
+                    raise ConnectionError(
+                        "The recorder closed its progress output."
+                    )
+                connection.progress += data
+                lines = connection.progress.split(b"\n")
+                connection.progress = lines.pop()
+                for line in lines:
+                    # Stream-copy outputs need not report a frame count.
+                    key, _, value = line.partition(b"=")
+                    if key == b"out_time_us" and value != b"N/A":
+                        timestamp_us = int(value)
+                        if (
+                            connection.timestamp_us is None
+                            or timestamp_us > connection.timestamp_us
+                        ):
+                            connection.timestamp_us = timestamp_us
+                            connection.progress_at = time.monotonic()
+            if time.monotonic() - connection.progress_at >= self.timeout_s:
+                raise ConnectionError(
+                    f"No recorded frames within {self.timeout_s:g} s"
+                )
+            return connection.timestamp_us is not None
+        except (ConnectionError, OSError, ValueError) as error:
+            with self._lock:
+                self._disconnect(connection)
+            raise ConnectionError(str(error)) from error
 
     def start(self) -> None:
         """Connect to the stream before acquisition starts."""
@@ -202,8 +259,14 @@ class NetworkCamera(Camera):
                 self._disconnect(connection)
             raise
         except (OSError, ValueError) as e:
-            # close() shut this connection's pipes while the read waited.
-            raise ConnectionError(f"The camera at {self.url} is closed.") from e
+            with self._lock:
+                self._disconnect(connection)
+            message = (
+                f"The recorder at {self.url} is closed."
+                if self._closed
+                else f"Cannot read {self.url}: {e}"
+            )
+            raise ConnectionError(message) from e
         return np.frombuffer(data, dtype=np.uint8).reshape(
             self.image_height, self.image_width
         )
@@ -353,8 +416,11 @@ class NetworkCamera(Camera):
                 recordings[episode.recording], episode.start, end, clip
             )
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            with self._lock:
+                self._retained.update(recordings[episode.recording :])
             self._summary_logger.warning(
-                f"No video for episode {episode.number}: {e}."
+                f"No video for episode {episode.number}: {e}. "
+                "Source recordings retained for recovery."
             )
             return
         self._summary_logger.info(
@@ -409,39 +475,41 @@ class NetworkCamera(Camera):
             raise RuntimeError(f"no valid start time in {recording}")
         if end <= began:
             raise RuntimeError(f"{recording} began after the episode ended")
-        cut = subprocess.run(
-            [
-                self.ffmpeg,
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-nostdin",
-                "-ss",
-                f"{max(0.0, start - began):.3f}",
-                "-i",
-                str(recording),
-                "-t",
-                f"{end - max(start, began):.3f}",
-                "-c",
-                "copy",
-                "-y",
-                str(clip),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=self.clip_timeout_s,
-            check=False,
-        )
-        if cut.returncode != 0:
-            raise RuntimeError(
-                _last_line(cut.stderr) or f"ffmpeg ended with {cut.returncode}"
+        temporary = clip.with_suffix(".partial.mp4")
+        try:
+            cut = subprocess.run(
+                [
+                    self.ffmpeg,
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-nostdin",
+                    "-ss",
+                    f"{max(0.0, start - began):.3f}",
+                    "-i",
+                    str(recording),
+                    "-t",
+                    f"{end - max(start, began):.3f}",
+                    "-c",
+                    "copy",
+                    "-y",
+                    str(temporary),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=self.clip_timeout_s,
+                check=False,
             )
-
-    def _width(self) -> int:
-        return self.image_width
-
-    def _height(self) -> int:
-        return self.image_height
+            if cut.returncode != 0:
+                raise RuntimeError(
+                    _last_line(cut.stderr)
+                    or f"ffmpeg ended with {cut.returncode}"
+                )
+            if not temporary.exists() or temporary.stat().st_size == 0:
+                raise RuntimeError("ffmpeg produced no video")
+            temporary.replace(clip)
+        finally:
+            temporary.unlink(missing_ok=True)
 
     def close(self) -> None:
         """Stop acquisition, finish clips, and remove temporary recordings."""
@@ -458,7 +526,5 @@ class NetworkCamera(Camera):
         for cut in cuts:
             cut.join()
         for recording in self.recordings:
-            recording.unlink(missing_ok=True)
-
-    def _set_loggers(self) -> None:
-        """Use the loggers assigned by the camera base class."""
+            if recording not in self._retained:
+                recording.unlink(missing_ok=True)

@@ -1,28 +1,12 @@
-# Network recording camera; each instance owns one FFmpeg connection.
-# Hardware uses camera_config; simulation uses its sim_config section.
+# Stream source for independent episode recording.
 camera_config:
-  camera_model: network
-  # Override per machine in local.yaml or per component in the experiment.
   url: srt://10.5.176.25:8500?latency=200000
+  # Snapshot acquisition rate; encoded video retains its original rate.
   frame_rate: 1
-  # The stream's whole frame, decoded to greyscale.
   image_width: 1280
   image_height: 720
-  pixel_format: Mono8
   timeout_s: 10.0
   skip_s: 1.0
   reconnect_s: 2.0
-  # Empty: no video. A run sets it to keep each episode's clip.
+  # Assigned by the run in video mode.
   video_dir: ""
-
-  # The simulated stand-in: a small synthetic frame of the stream's shape,
-  # so a run with the camera runs standalone.
-  sim_config:
-    image_shape: [144, 256]
-    seeding_density_range: [0.005, 0.005]
-    diameter_ranges: [[2, 4]]
-    intensity_ranges: [[120, 255]]
-    initial_flow:
-      kind: vortex
-      shift: 4.0
-    pregenerate_pairs: 4

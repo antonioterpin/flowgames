@@ -8,7 +8,6 @@ the publish/log toggle tables, the per-stream topics and rates, and the
 flow, seeding, image and JAX settings.
 """
 
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -142,7 +141,6 @@ def test_rejects_unwired_node_or_topic(
         ("first_image_pair_timeout_s", True, "positive finite"),
         ("first_image_pair_timeout_s", -1.0, "positive finite"),
         ("first_image_pair_timeout_s", float("inf"), "positive finite"),
-        ("first_image_optional", "yes", "'first_image_optional' must be a"),
         ("warmup_iters", 0, "'warmup_iters' must be a positive integer"),
         ("warmup_iters", "many", "'warmup_iters' must be a positive integer"),
         ("sampling_hz", {}, "non-empty"),
@@ -174,14 +172,6 @@ def test_rejects_invalid_scalar_setting(
         ("log_full_s", {"image": -1}, "must be null or a positive number"),
         ("log_full_s", {"image": "x"}, "must be null or a positive number"),
         ("log_full_wandb", "no", "'log_full_wandb' must be a boolean"),
-        ("log_full_at_s", "yes", "'log_full_at_s' must be a dict"),
-        ("log_full_at_s", {"flow": 30.0}, "The allowed key is 'image'"),
-        ("log_full_at_s", {"image": -1.0}, "must be null or a time of 0"),
-        ("log_full_at_s", {"image": float("nan")}, "must be null or a time"),
-        ("log_full_at_s", {"image": True}, "must be null or a time of 0"),
-        ("log_full_at_s", {"image": "30"}, "must be null or a time of 0"),
-        ("log_full_format", "gif", "'log_full_format' must be one of"),
-        ("log_full_format", 3, "'log_full_format' must be one of"),
     ],
 )
 def test_rejects_invalid_stream_toggle(
@@ -327,66 +317,6 @@ def test_rejects_invalid_image_settings(overrides: dict, expected: str) -> None:
     """A published image needs a positive integer size."""
     config = _valid_config()
     config.update(overrides)
-
-    with pytest.raises(ValueError, match=expected):
-        input_checks(config, _network())
-
-
-def _single_frame_config() -> dict[str, Any]:
-    """Return a config logging one frame per grab, published nowhere."""
-    config = _valid_config()
-    config.update(
-        frames_per_grab=1,
-        publish={"image": False},
-        log={"image": True},
-        log_full_s={"image": 30.0},
-    )
-    return config
-
-
-def test_single_frames_logged_only_pass() -> None:
-    """Single-frame acquisition: one frame per grab, logged, not sent."""
-    input_checks(_single_frame_config(), _network())
-
-
-def test_an_episode_image_alone_keeps_the_image_stream_active() -> None:
-    """One JPEG an episode, nothing else: the image stream still runs."""
-    config = _valid_config()
-    config.update(
-        frames_per_grab=1,
-        publish={"image": False},
-        log={"image": False},
-        log_full_at_s={"image": 30.0},
-        log_full_format="jpg",
-    )
-
-    input_checks(config, _network())
-
-
-@pytest.mark.parametrize("value", [0, 3, 1.0, True, "1"])
-def test_rejects_invalid_frames_per_grab(value: object) -> None:
-    """A grab is a pair, as for PIV, or a single frame."""
-    config = _single_frame_config()
-    config["frames_per_grab"] = value
-
-    with pytest.raises(ValueError, match="'frames_per_grab' must be 1 or 2"):
-        input_checks(config, _network())
-
-
-@pytest.mark.parametrize(
-    ("make_config", "expected"),
-    [
-        pytest.param(_flow_config, "need image pairs", id="flow"),
-        pytest.param(_seeding_config, "need image pairs", id="seeding"),
-        pytest.param(_valid_config, "image topic carries pairs", id="publish"),
-    ],
-)
-def test_rejects_single_frames_where_pairs_are_needed(
-    make_config: Callable[[], dict[str, Any]], expected: str
-) -> None:
-    """Flow, seeding density and the image topic all work on pairs."""
-    config = make_config()
-    config["frames_per_grab"] = 1
 
     with pytest.raises(ValueError, match=expected):
         input_checks(config, _network())

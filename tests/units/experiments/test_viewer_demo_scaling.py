@@ -13,7 +13,7 @@ from omegaconf import OmegaConf
 
 from experiments.viewer_demo.setup_v0 import components
 from experiments.viewer_demo.shared.assemble import _add_viewer_agent
-from experiments.viewer_demo.shared.vision import load_piv_camera_config
+from experiments.viewer_demo.shared.vision import load_vision_config
 from flowgames import settings
 from flowgames.viewer.app import _build_layout, build_stream_config
 
@@ -225,7 +225,7 @@ def test_publish_flags_select_publication_capture_and_viewer_streams(
 
 def test_composed_vision_config_inlines_the_shared_files() -> None:
     """The node config carries the camera and estimator, no file refs."""
-    vision = load_piv_camera_config()
+    vision = load_vision_config()
 
     assert (
         vision["camera_config"]["camera_model"] == "optolution"

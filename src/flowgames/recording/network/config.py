@@ -2,20 +2,20 @@
 
 from dataclasses import dataclass
 
+import goggles as gg
+
 from flowgames.validation import is_number
-from flowgames.vision.config import CameraConfig
-from flowgames.vision.utils import is_int
 
 
 @dataclass(frozen=True)
-class NetworkCameraConfig(CameraConfig):
+class NetworkRecordingConfig(gg.PrettyConfig):
     """Network video acquisition through ffmpeg.
 
-    Frames are decoded at ``frame_rate`` and resized to the configured
-    dimensions. Acquisition discards the first ``skip_s`` seconds after each
-    connection. ``timeout_s`` bounds the frame wait and should exceed the
-    stream's keyframe interval. ``reconnect_s`` sets the reconnect delay.
-    Setting ``video_dir`` records each episode as ``<episode>.mp4``.
+    Image mode decodes at ``frame_rate`` and the configured dimensions,
+    discarding ``skip_s`` after each connection. Setting ``video_dir`` selects
+    packet recording with episode clips named ``<episode>.mp4``; the source
+    rate and dimensions are preserved. ``timeout_s`` bounds stalled input
+    and should exceed the keyframe interval. ``reconnect_s`` delays retries.
     """
 
     url: str = ""
@@ -31,12 +31,11 @@ class NetworkCameraConfig(CameraConfig):
     clip_flush_s: float = 2.0
     clip_timeout_s: float = 60.0
     frame_rate: int = 1
-    image_width: int | None = None
-    image_height: int | None = None
+    image_width: int = 1280
+    image_height: int = 720
 
     def __post_init__(self) -> None:
         """Validate the network camera configuration."""
-        super().__post_init__()
         if not isinstance(self.url, str) or not self.url:
             raise ValueError(
                 f"'url' must name the camera's stream, got {self.url!r}."
@@ -73,20 +72,18 @@ class NetworkCameraConfig(CameraConfig):
                 )
         if (
             not is_number(self.frame_rate)
-            or not is_int(self.frame_rate)
+            or not isinstance(self.frame_rate, int)
             or self.frame_rate < 1
         ):
             raise ValueError(
                 "'frame_rate' must be a whole number of frames a second, at "
                 f"least 1, got {self.frame_rate!r}."
             )
-        if self.image_width is None or self.image_height is None:
-            raise ValueError(
-                "'image_width' and 'image_height' must be given: each frame "
-                "is scaled to them."
-            )
-        if self.pixel_format != "Mono8":
-            raise ValueError(
-                "'pixel_format' must be 'Mono8': frames are decoded to "
-                f"greyscale, got {self.pixel_format!r}."
-            )
+        for name in ("image_width", "image_height"):
+            value = getattr(self, name)
+            if (
+                not isinstance(value, int)
+                or isinstance(value, bool)
+                or value <= 0
+            ):
+                raise ValueError(f"'{name}' must be a positive integer.")

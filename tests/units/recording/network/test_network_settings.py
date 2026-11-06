@@ -5,8 +5,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from flowgames.vision.camera import NetworkCameraConfig
-from flowgames.vision.network.hw.camera import NetworkCamera
+from flowgames.recording.network.config import NetworkRecordingConfig
+from flowgames.recording.network.hw.recorder import NetworkRecorder
 
 
 def test_decoder_and_clip_settings_belong_to_each_camera(
@@ -15,13 +15,12 @@ def test_decoder_and_clip_settings_belong_to_each_camera(
     """Custom tools and buffering affect only the camera that selects them."""
     monkeypatch.setattr("shutil.which", lambda program: program)
     defaults = dict(
-        camera_model="network",
         url="srt://camera:8500",
         image_width=32,
         image_height=24,
     )
-    first = NetworkCamera(
-        NetworkCameraConfig.from_config(
+    first = NetworkRecorder(
+        NetworkRecordingConfig.from_config(
             {
                 **defaults,
                 "ffmpeg": "/tools/ffmpeg",
@@ -34,7 +33,7 @@ def test_decoder_and_clip_settings_belong_to_each_camera(
             }
         )
     )
-    second = NetworkCamera(NetworkCameraConfig.from_config(defaults))
+    second = NetworkRecorder(NetworkRecordingConfig.from_config(defaults))
     command = first._command()
     assert command[0] == "/tools/ffmpeg", "Use the selected decoder"
     assert (
@@ -46,9 +45,15 @@ def test_decoder_and_clip_settings_belong_to_each_camera(
     assert second._command()[0] == "ffmpeg", "Another camera retains defaults"
     assert second.probe_size_bytes == 500_000, "Buffering is per instance"
     result = Mock(returncode=0, stdout="100.0", stderr="")
-    run = Mock(return_value=result)
+
+    def run_tool(command, **kwargs):
+        if command[0] == "/tools/ffmpeg":
+            Path(command[-1]).write_bytes(b"clip")
+        return result
+
+    run = Mock(side_effect=run_tool)
     monkeypatch.setattr(
-        "flowgames.vision.network.hw.camera.subprocess.run", run
+        "flowgames.recording.network.hw.recorder.subprocess.run", run
     )
     first._cut_clip(
         tmp_path / "recording.mkv", 101.0, 102.0, tmp_path / "clip.mp4"
@@ -67,10 +72,9 @@ def test_clipping_rejects_unavailable_start_times(
 ) -> None:
     """Unusable probe metadata follows the recoverable clip-failure path."""
     monkeypatch.setattr("shutil.which", lambda program: program)
-    camera = NetworkCamera(
-        NetworkCameraConfig.from_config(
+    camera = NetworkRecorder(
+        NetworkRecordingConfig.from_config(
             {
-                "camera_model": "network",
                 "url": "srt://camera:8500",
                 "image_width": 32,
                 "image_height": 24,
@@ -79,7 +83,7 @@ def test_clipping_rejects_unavailable_start_times(
     )
     run = Mock(return_value=Mock(returncode=0, stdout=start_time, stderr=""))
     monkeypatch.setattr(
-        "flowgames.vision.network.hw.camera.subprocess.run", run
+        "flowgames.recording.network.hw.recorder.subprocess.run", run
     )
     with pytest.raises(RuntimeError, match="no valid start time"):
         camera._cut_clip(

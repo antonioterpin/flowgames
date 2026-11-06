@@ -23,10 +23,11 @@ from unittest.mock import MagicMock
 import numpy as np
 import pytest
 
-import flowgames.vision.camera as camera_module
-import flowgames.vision.network.hw.camera as network_module
-from flowgames.vision.camera import NetworkCameraConfig, get_camera
-from flowgames.vision.network.hw.camera import NetworkCamera
+import flowgames.recording.network.hw.recorder as network_module
+from flowgames import settings as camera_module
+from flowgames.recording.network.config import NetworkRecordingConfig
+from flowgames.recording.network.hw.recorder import NetworkRecorder
+from flowgames.recording.recorder import get_recorder
 
 _WIDTH, _HEIGHT = 32, 24
 _SIZE = {"image_width": _WIDTH, "image_height": _HEIGHT}
@@ -62,14 +63,13 @@ else:
 """
 
 
-def _config(**overrides: Any) -> NetworkCameraConfig:
+def _config(**overrides: Any) -> NetworkRecordingConfig:
     """A network camera's config: 32 x 24 frames from the setup's stream.
 
     Nothing skipped unless asked: the stand-in's frames come at once.
     """
-    return NetworkCameraConfig.from_config(
+    return NetworkRecordingConfig.from_config(
         {
-            "camera_model": "network",
             "url": _STREAM,
             "image_width": _WIDTH,
             "image_height": _HEIGHT,
@@ -81,9 +81,9 @@ def _config(**overrides: Any) -> NetworkCameraConfig:
 
 
 @pytest.fixture
-def cameras() -> Iterator[list[NetworkCamera]]:
+def cameras() -> Iterator[list[NetworkRecorder]]:
     """Cameras a test builds, closed at its end (no stand-in outlives it)."""
-    built: list[NetworkCamera] = []
+    built: list[NetworkRecorder] = []
     yield built
     for camera in built:
         camera.close()
@@ -93,8 +93,8 @@ def cameras() -> Iterator[list[NetworkCamera]]:
 def stream(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    cameras: list[NetworkCamera],
-) -> Callable[..., tuple[NetworkCamera, Path]]:
+    cameras: list[NetworkRecorder],
+) -> Callable[..., tuple[NetworkRecorder, Path]]:
     """Builds a camera whose ffmpeg is the stand-in.
 
     Returns:
@@ -109,7 +109,7 @@ def stream(
         ending: str = "hang",
         message: str = "",
         **overrides: Any,
-    ) -> tuple[NetworkCamera, Path]:
+    ) -> tuple[NetworkRecorder, Path]:
         starts = tmp_path / "starts.txt"
         command = [
             sys.executable,
@@ -123,9 +123,9 @@ def stream(
             message,
         ]
         monkeypatch.setattr(
-            NetworkCamera, "_command", lambda self, recording=None: command
+            NetworkRecorder, "_command", lambda self, recording=None: command
         )
-        camera = NetworkCamera(_config(**overrides))
+        camera = NetworkRecorder(_config(**overrides))
         cameras.append(camera)
         return camera, starts
 
@@ -141,7 +141,7 @@ def cuts(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
     made: list[tuple[Any, ...]] = []
 
     def cut(
-        self: NetworkCamera,
+        self: NetworkRecorder,
         recording: Path,
         start: float,
         end: float,
@@ -150,7 +150,7 @@ def cuts(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Any, ...]]:
         made.append((recording, start, end, clip))
         clip.write_bytes(b"clip")
 
-    monkeypatch.setattr(NetworkCamera, "_cut_clip", cut)
+    monkeypatch.setattr(NetworkRecorder, "_cut_clip", cut)
     return made
 
 
@@ -165,7 +165,7 @@ def test_the_command_decodes_the_stream_to_grey_frames_at_the_size(
     """The command reads the URL on the wall clock, paces and greys."""
     monkeypatch.setattr(network_module.shutil, "which", lambda name: name)
 
-    command = NetworkCamera(_config(frame_rate=5))._command()
+    command = NetworkRecorder(_config(frame_rate=5))._command()
 
     assert command[0] == "ffmpeg", command
     assert command[command.index("-i") + 1] == _STREAM, command
@@ -195,7 +195,7 @@ def test_the_command_records_the_stream_untouched_when_asked(
     monkeypatch.setattr(network_module.shutil, "which", lambda name: name)
     recording = tmp_path / "recording_000.mkv"
 
-    command = NetworkCamera(_config(video_dir=str(tmp_path)))._command(
+    command = NetworkRecorder(_config(video_dir=str(tmp_path)))._command(
         recording
     )
 
@@ -211,24 +211,22 @@ def test_the_command_records_the_stream_untouched_when_asked(
         "1000",
         str(recording),
     ], f"The stream copied into the recording, flushed each second: {command}"
-    assert command[-3:] == [
-        "-f",
-        "rawvideo",
-        "pipe:1",
-    ], f"The frames still come on the pipe: {command}"
+    assert "rawvideo" not in command, "Do not decode video previews"
+    assert "-vf" not in command, "Do not filter encoded video packets"
+    assert (
+        command[command.index("-progress") + 1] == "pipe:1"
+    ), "Monitor packet progress"
 
 
 def test_the_first_second_is_dropped_by_default() -> None:
     """The camera's backlog from before a connection is not served."""
-    config = NetworkCameraConfig.from_config(
-        {"camera_model": "network", "url": _STREAM, **_SIZE}
-    )
+    config = NetworkRecordingConfig.from_config({"url": _STREAM, **_SIZE})
 
     assert config.skip_s == 1.0, f"Got {config.skip_s} s"
 
 
 def test_the_first_skip_s_of_a_connection_is_dropped(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """Frames within skip_s of a connection's first are not served."""
     camera, _ = stream(values=(1, 2, "-", 3), skip_s=0.3)
@@ -244,7 +242,7 @@ def test_a_frame_is_waited_for_10_s_by_default() -> None:
 
 
 def test_frames_come_back_one_per_grab_grey_at_the_size(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """Each grab reads the next frame the stream decodes."""
     camera, _ = stream(values=(10, 20, 30))
@@ -255,14 +253,14 @@ def test_frames_come_back_one_per_grab_grey_at_the_size(
         assert frame.shape == (_HEIGHT, _WIDTH), f"32 x 24: {frame.shape}"
         assert frame.dtype == np.uint8, f"Mono8: {frame.dtype}"
         assert np.all(frame == value), f"Frame of {value}: {np.unique(frame)}"
-    assert (camera.width, camera.height) == (
+    assert (camera.image_width, camera.image_height) == (
         _WIDTH,
         _HEIGHT,
-    ), f"The camera's size: {camera.width} x {camera.height}"
+    ), f"The camera's size: {camera.image_width} x {camera.image_height}"
 
 
 def test_one_connection_serves_every_grab(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """The camera allows one viewer: the run keeps one connection."""
     camera, starts = stream(values=(1, 2, 3, 4))
@@ -275,7 +273,7 @@ def test_one_connection_serves_every_grab(
 
 
 def test_nothing_connects_before_start_or_a_grab(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """Building the camera does not take the stream's one connection."""
     _, starts = stream(values=(1,))
@@ -284,7 +282,7 @@ def test_nothing_connects_before_start_or_a_grab(
 
 
 def test_a_stream_that_fails_raises_saying_why(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """The worker warns with ffmpeg's own message as the reason."""
     camera, _ = stream(
@@ -296,7 +294,7 @@ def test_a_stream_that_fails_raises_saying_why(
 
 
 def test_a_stream_that_stops_mid_frame_raises(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """Half a frame is no frame."""
     camera, _ = stream(values=(7,), ending="half")
@@ -307,7 +305,7 @@ def test_a_stream_that_stops_mid_frame_raises(
 
 
 def test_a_stalled_stream_raises_after_the_timeout(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """The grab gives up at timeout_s, not when the stream comes back."""
     camera, _ = stream(timeout_s=0.3)
@@ -320,7 +318,7 @@ def test_a_stalled_stream_raises_after_the_timeout(
 
 
 def test_the_next_grab_reconnects_once_the_wait_is_over(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """After a failure, a new connection, reconnect_s after the last closed."""
     camera, starts = stream(ending="fail", message="gone", reconnect_s=0.5)
@@ -340,7 +338,7 @@ def test_the_next_grab_reconnects_once_the_wait_is_over(
 
 
 def test_close_ends_the_connection_for_good(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """Closed: the stand-in is gone and a grab does not reconnect."""
     camera, starts = stream(values=(5,))
@@ -354,7 +352,7 @@ def test_close_ends_the_connection_for_good(
 
 
 def test_starting_again_keeps_the_one_connection(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """A second start() while connected does not connect again."""
     camera, starts = stream(values=(1,))
@@ -367,7 +365,7 @@ def test_starting_again_keeps_the_one_connection(
 
 
 def test_closing_while_a_grab_waits_ends_that_grab(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """The node's shutdown: a grab waiting on the stream raises, closed."""
     camera, starts = stream(timeout_s=10.0)
@@ -400,7 +398,7 @@ def test_closing_while_a_grab_waits_ends_that_grab(
 )
 def test_a_read_cut_off_by_close_raises_closed(
     monkeypatch: pytest.MonkeyPatch,
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     error: Exception,
 ) -> None:
     """A read whose pipes close() shut under it says the camera is closed.
@@ -410,10 +408,11 @@ def test_a_read_cut_off_by_close_raises_closed(
     """
     camera, _ = stream(values=(1,))
 
-    def cut_off(self: NetworkCamera, connection: object) -> bytes:
+    def cut_off(self: NetworkRecorder, connection: object) -> bytes:
+        self.close()
         raise error
 
-    monkeypatch.setattr(NetworkCamera, "_read_frame", cut_off)
+    monkeypatch.setattr(NetworkRecorder, "_read_frame", cut_off)
 
     with pytest.raises(ConnectionError, match="closed"):
         camera.grab_image()
@@ -421,7 +420,7 @@ def test_a_read_cut_off_by_close_raises_closed(
 
 def test_an_ffmpeg_deaf_to_stop_is_killed(
     monkeypatch: pytest.MonkeyPatch,
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
 ) -> None:
     """Closing never hangs on an ffmpeg that ignores being asked to stop."""
     camera, _ = stream(values=(1,), ending="stubborn", stop_timeout_s=0.2)
@@ -447,7 +446,7 @@ def test_a_missing_ffmpeg_is_refused_when_built(
     monkeypatch.setattr(network_module.shutil, "which", lambda name: None)
 
     with pytest.raises(RuntimeError, match="ffmpeg"):
-        NetworkCamera(_config())
+        NetworkRecorder(_config())
 
 
 @pytest.fixture
@@ -507,10 +506,10 @@ def live_stream(tmp_path: Path) -> Iterator[str]:
 
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 def test_the_real_ffmpeg_decodes_a_live_stream(
-    live_stream: str, cameras: list[NetworkCamera]
+    live_stream: str, cameras: list[NetworkRecorder]
 ) -> None:
     """The command as built: grey 32 x 24 frames from a live stream."""
-    camera = NetworkCamera(_config(url=live_stream, frame_rate=5))
+    camera = NetworkRecorder(_config(url=live_stream, frame_rate=5))
     cameras.append(camera)
 
     frames = [camera.grab_image() for _ in range(3)]
@@ -532,7 +531,7 @@ def test_the_real_ffmpeg_records_and_cuts_an_episode(
     The clip may begin up to a keyframe (1 s) before the episode.
     """
     videos = tmp_path / "videos" / "netcam"
-    camera = NetworkCamera(
+    camera = NetworkRecorder(
         _config(
             url=live_stream,
             frame_rate=5,
@@ -540,7 +539,11 @@ def test_the_real_ffmpeg_records_and_cuts_an_episode(
             clip_flush_s=1.0,
         )
     )
-    camera.grab_image()  # connected, the stream coming
+    camera.start()
+    deadline = time.monotonic() + 10
+    while not camera.poll():
+        assert time.monotonic() < deadline, "The stream must start recording"
+        time.sleep(0.02)
     camera.start_episode(7)
     time.sleep(2.0)
     camera.stop_episode()
@@ -578,7 +581,7 @@ def _duration(media: Path) -> float:
 
 
 def test_an_episode_before_any_connection_has_no_video(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
 ) -> None:
@@ -598,7 +601,7 @@ def test_an_episode_before_any_connection_has_no_video(
 
 
 def test_each_connection_records_to_a_file_of_its_own(
-    stream: Callable[..., tuple[NetworkCamera, Path]], tmp_path: Path
+    stream: Callable[..., tuple[NetworkRecorder, Path]], tmp_path: Path
 ) -> None:
     """A reconnect starts a new recording: the last one is never overwritten."""
     camera, _ = stream(
@@ -616,7 +619,7 @@ def test_each_connection_records_to_a_file_of_its_own(
 
 
 def test_an_episode_is_cut_from_the_recording_when_it_stops(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
 ) -> None:
@@ -640,7 +643,7 @@ def test_an_episode_is_cut_from_the_recording_when_it_stops(
 
 
 def test_the_recordings_go_once_closed_and_the_clips_stay(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
 ) -> None:
@@ -659,7 +662,7 @@ def test_the_recordings_go_once_closed_and_the_clips_stay(
 
 def test_close_waits_for_cut_startup_and_completion(
     monkeypatch: pytest.MonkeyPatch,
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     tmp_path: Path,
 ) -> None:
     """Overlapping shutdown waits for the clip before removing its source."""
@@ -742,7 +745,7 @@ def test_close_waits_for_cut_startup_and_completion(
 
 def test_episode_callbacks_during_close_cannot_start_another_cut(
     monkeypatch: pytest.MonkeyPatch,
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
 ) -> None:
@@ -770,7 +773,7 @@ def test_episode_callbacks_during_close_cannot_start_another_cut(
 
 
 def test_an_episode_open_at_close_is_cut_up_to_the_close(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
 ) -> None:
@@ -790,7 +793,7 @@ def test_an_episode_open_at_close_is_cut_up_to_the_close(
     "video", [pytest.param(True, id="no-episode"), pytest.param(False)]
 )
 def test_nothing_is_cut_without_an_episode_or_a_video_dir(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
     video: bool,
@@ -811,7 +814,7 @@ def test_nothing_is_cut_without_an_episode_or_a_video_dir(
 
 def test_a_failed_cut_is_warned_about(
     monkeypatch: pytest.MonkeyPatch,
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
 ) -> None:
@@ -820,7 +823,7 @@ def test_a_failed_cut_is_warned_about(
     def fail(*_: Any) -> None:
         raise RuntimeError("no such recording")
 
-    monkeypatch.setattr(NetworkCamera, "_cut_clip", fail)
+    monkeypatch.setattr(NetworkRecorder, "_cut_clip", fail)
     camera, _ = stream(values=(1,), video_dir=str(tmp_path))
     logger = MagicMock()
     camera._summary_logger = logger
@@ -836,7 +839,7 @@ def test_a_failed_cut_is_warned_about(
 
 
 def test_a_reconnect_mid_episode_is_warned_about(
-    stream: Callable[..., tuple[NetworkCamera, Path]],
+    stream: Callable[..., tuple[NetworkRecorder, Path]],
     cuts: list[tuple[Any, ...]],
     tmp_path: Path,
 ) -> None:
@@ -901,7 +904,7 @@ def test_cut_clip_cuts_a_recording_by_wall_clock(
     """2 s of the recording, by their wall-clock times, as an mp4 clip."""
     clip = tmp_path / "0007.mp4"
 
-    NetworkCamera(_config())._cut_clip(
+    NetworkRecorder(_config())._cut_clip(
         wall_clock_recording, 1700000002.0, 1700000004.0, clip
     )
 
@@ -913,7 +916,7 @@ def test_cut_clip_cuts_a_recording_by_wall_clock(
 def test_cut_clip_raises_saying_why(tmp_path: Path) -> None:
     """A recording that cannot be read: no clip, and ffprobe's reason."""
     with pytest.raises(RuntimeError, match=r"missing\.mkv"):
-        NetworkCamera(_config())._cut_clip(
+        NetworkRecorder(_config())._cut_clip(
             tmp_path / "missing.mkv", 1.0, 2.0, tmp_path / "0001.mp4"
         )
 
@@ -924,7 +927,7 @@ def test_cut_clip_refuses_a_span_before_the_recording(
 ) -> None:
     """An episode over before the recording began has nothing to cut."""
     with pytest.raises(RuntimeError, match="began after the episode ended"):
-        NetworkCamera(_config())._cut_clip(
+        NetworkRecorder(_config())._cut_clip(
             wall_clock_recording, 1600000000.0, 1600000002.0, tmp_path / "x.mp4"
         )
 
@@ -935,7 +938,7 @@ def test_cut_clip_raises_when_the_clip_cannot_be_written(
 ) -> None:
     """A clip whose folder is not there: no clip, and ffmpeg's reason."""
     with pytest.raises(RuntimeError, match="No such file or directory"):
-        NetworkCamera(_config())._cut_clip(
+        NetworkRecorder(_config())._cut_clip(
             wall_clock_recording,
             1700000002.0,
             1700000004.0,
@@ -972,7 +975,6 @@ def test_cut_clip_raises_when_the_clip_cannot_be_written(
         ("frame_rate", np.nan),
         ("image_width", None),
         ("image_height", None),
-        ("pixel_format", "Mono12"),
     ],
 )
 def test_a_config_the_camera_cannot_use_is_refused(
@@ -984,16 +986,15 @@ def test_a_config_the_camera_cannot_use_is_refused(
 
 
 def test_the_network_model_is_built_by_get_camera(
-    monkeypatch: pytest.MonkeyPatch, cameras: list[NetworkCamera]
+    monkeypatch: pytest.MonkeyPatch, cameras: list[NetworkRecorder]
 ) -> None:
     """The registry names the network camera's class."""
     monkeypatch.setattr(camera_module, "RUN_ON_HARDWARE", True)
-    monkeypatch.setattr(camera_module._camera_state, "instance", None)
     monkeypatch.setattr(network_module.shutil, "which", lambda name: name)
 
-    built = get_camera(_config())
+    built = get_recorder(_config())
 
-    assert isinstance(built, NetworkCamera), type(built).__name__
+    assert isinstance(built, NetworkRecorder), type(built).__name__
     cameras.append(built)
 
 
@@ -1002,7 +1003,7 @@ def test_closed_output_does_not_leave_a_stuck_decoder_connected(
 ) -> None:
     """A decoder that closes stdout but hangs is reported and disconnected."""
     monkeypatch.setattr(network_module.shutil, "which", lambda name: name)
-    camera = NetworkCamera(_config())
+    camera = NetworkRecorder(_config())
     process = MagicMock()
     process.wait.side_effect = subprocess.TimeoutExpired("ffmpeg", 1)
     connection = network_module._Connection(process, MagicMock())
@@ -1031,4 +1032,4 @@ def test_video_requires_ffprobe(
         lambda name: None if name == "ffprobe" else name,
     )
     with pytest.raises(RuntimeError, match="ffprobe"):
-        NetworkCamera(_config(video_dir=str(tmp_path)))
+        NetworkRecorder(_config(video_dir=str(tmp_path)))

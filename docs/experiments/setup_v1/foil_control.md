@@ -384,7 +384,7 @@ measure a selected pose again.
 Set `network_camera.mode=image` to save an image at
 `network_camera.capture_at_s` into each episode, or
 `network_camera.mode=video` to save episode clips. See the
-[camera guide](../../guides/launchers/camera.md#network-cameras) for setup,
+[recording guide](../../guides/launchers/recording.md) for setup,
 output paths and timing limitations.
 
 The node endpoints are configured by `FLOWGAMES_ENVIRONMENT_PORT`,

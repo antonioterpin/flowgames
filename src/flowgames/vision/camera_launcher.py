@@ -54,29 +54,11 @@ Config keys used by this launcher:
             Whether the full payloads also reach W&B (default True). False
             emits them on the ``flowgames_payloads`` scope tree, which only
             handlers attached to it (a run's local storage) record.
-    - log_full_at_s (dict[str, float | None], optional):
-            For ``image``: a time into each episode, in seconds, at which
-            one full image is logged, besides any periodic ``log_full_s``.
-            The first fresh frame at or after it is logged, named by the
-            episode, so a run's storage keeps it as
-            ``images/<name>/0007.<format>`` (a pair's frames as
-            ``0007_image1`` and ``0007_image2``). ``null`` disables it.
-    - log_full_format (str, optional):
-            The full images' file format: ``png`` (default), ``jpg`` or
-            ``jpeg``.
     - image_topic / flow_topic / seeding_density_topic:
             Output topics for published streams.
     - first_image_pair_timeout_s (float, optional):
-            Maximum startup wait for initial frames. A timeout reports a fatal
-            lifecycle state and flushes the logs.
-    - first_image_optional (bool, optional):
-            False (the default) makes a camera with no first grab by
-            ``first_image_pair_timeout_s``, or whose acquisition worker
-            exits first, fatal. True logs a warning and lets startup complete.
-            The node uses frames as they become available.
-    - frames_per_grab (int, optional):
-            Number of frames per acquisition: a pair for flow and seeding
-            estimation, or a single frame for image logging.
+            Maximum time to wait for a valid first pair before publishing a
+            fatal lifecycle state and finalizing Goggles. Defaults to 60 s.
 
 Example configuration
 ---------------------
@@ -164,7 +146,7 @@ class _InitialImagePublisher(Protocol):
 
     stopping: bool
 
-    def get_images(self) -> tuple[np.ndarray | None, ...]: ...
+    def get_images(self) -> tuple[np.ndarray | None, np.ndarray | None]: ...
 
     def camera_worker_alive(self) -> bool: ...
 
@@ -173,7 +155,7 @@ class _InitialImagePublisher(Protocol):
     def last_acquisition_error(self) -> str | None: ...
 
 
-def _wait_for_initial_images(
+def _wait_for_initial_image_pair(
     publisher: _InitialImagePublisher,
     *,
     node_name: str,
@@ -182,12 +164,11 @@ def _wait_for_initial_images(
     logger: gg.GogglesLogger,
     now: Callable[[], float] = time.perf_counter,
     sleep: Callable[[float], None] = time.sleep,
-    optional: bool = False,
-) -> tuple[np.ndarray, ...] | None:
-    """Wait for initial frames while monitoring worker health and shutdown.
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Wait for a first pair while supervising time, shutdown, and worker.
 
-    Returns a tuple of acquired frames, an empty tuple after an optional
-    startup failure, or None when shutdown interrupts startup.
+    ``None`` means an intentional shutdown interrupted startup. All other
+    unsuccessful exits raise with worker and last-acquisition context.
     """
     started = now()
     deadline = started + timeout_s
@@ -198,15 +179,17 @@ def _wait_for_initial_images(
         if shutdown_requested() or publisher.stopping:
             logger.info(
                 f"Camera node '{node_name}' stopped while waiting for its "
-                f"first frames after {elapsed:.2f}s."
+                f"first image pair after {elapsed:.2f}s."
             )
             return None
 
-        images = publisher.get_images()
-        frames = tuple(image for image in images if image is not None)
-        if frames and len(frames) == len(images):
-            logger.info("Initial frames acquired; sending ready " "signal.")
-            return frames
+        image1, image2 = publisher.get_images()
+        if image1 is not None and image2 is not None:
+            logger.info(
+                "Successfully got initial valid image pair, sending ready "
+                "signal."
+            )
+            return image1, image2
 
         worker_alive = publisher.camera_worker_alive()
         worker_error = publisher.camera_worker_error()
@@ -218,8 +201,6 @@ def _wait_for_initial_images(
                 f"worker_error={worker_error!r}, "
                 f"last_acquisition_error={acquisition_error!r})."
             )
-            if optional:
-                return _carry_on_without_frames(message, logger)
             logger.error(message)
             raise RuntimeError(message)
 
@@ -228,40 +209,22 @@ def _wait_for_initial_images(
             elapsed = current - started
             message = (
                 f"Camera node '{node_name}' timed out waiting for its first "
-                f"frames after {elapsed:.2f}s (budget={timeout_s:.2f}s, "
+                f"image pair after {elapsed:.2f}s (budget={timeout_s:.2f}s, "
                 f"worker_alive={worker_alive}, "
                 f"worker_error={worker_error!r}, "
                 f"last_acquisition_error={acquisition_error!r})."
             )
-            if optional:
-                return _carry_on_without_frames(message, logger)
             logger.error(message)
             raise RuntimeError(message)
 
         if current - last_log_time >= 1.0:
             logger.info(
-                "Waiting for initial frames "
+                "Waiting for valid image pair before sending ready signal "
                 f"(elapsed={elapsed:.2f}s, worker_alive={worker_alive}, "
                 f"last_acquisition_error={acquisition_error!r})..."
             )
             last_log_time = current
         sleep(POLLING_TIME_S)
-
-
-def _carry_on_without_frames(
-    message: str, logger: gg.GogglesLogger
-) -> tuple[np.ndarray, ...]:
-    """Warn that an optional camera gave no first grab, and carry on.
-
-    Args:
-        message: Why there is no first grab.
-        logger: The node's logger.
-
-    Returns:
-        No frames: an empty grab.
-    """
-    logger.warning(message)
-    return ()
 
 
 def _publish_lifecycle_info(
@@ -356,10 +319,15 @@ def _log_full_payloads_if_due(
     full_log_periods: dict[str, float],
     next_full_log: dict[str, float],
     wandb: bool = True,
-    format: str = "png",
     episode_active: bool = True,
 ) -> bool:
-    """Record due episode payloads and drop accumulated deadline debt."""
+    """Log one due payload set and drop any accumulated deadline debt.
+
+    Payloads go out as typed goggles events (``image`` / ``vector_field``),
+    so the attached handlers persist the raw data -- the local storage
+    writes image files and ``.npy`` fields, W&B shows renderings. Nothing
+    is logged between episodes (resets, shutdown), where it is not needed.
+    """
     deadline = next_full_log.get(stream)
     if not episode_active or deadline is None or now < deadline:
         return False
@@ -370,112 +338,12 @@ def _log_full_payloads_if_due(
             prefix=prefix,
             kind=kind,  # type: ignore[arg-type]  (literal from call sites)
             wandb=wandb,
-            format=format,
         )
     next_full_log[stream] = advance_periodic_deadline(
         deadline=deadline,
         period=full_log_periods[stream],
         completed_at=time.perf_counter(),
     )
-    return True
-
-
-def _full_image_payloads(
-    name: str, image_pair: np.ndarray
-) -> tuple[tuple[np.ndarray, str, str], ...]:
-    """The full images a grab logs, one per frame.
-
-    Args:
-        name: The node's name, the images' prefix.
-        image_pair: The grab's frames stacked on the last axis: two for a
-            pair, one for a camera with ``frames_per_grab`` 1.
-
-    Returns:
-        ``(image, name, kind)`` per frame: ``<name>/image1`` and
-        ``<name>/image2`` for a pair, ``<name>/image`` for one frame.
-    """
-    if image_pair.shape[-1] == 1:
-        return ((image_pair[..., 0], f"{name}/image", "image"),)
-    return (
-        (image_pair[..., 0], f"{name}/image1", "image"),
-        (image_pair[..., 1], f"{name}/image2", "image"),
-    )
-
-
-def _episode_image_payloads(
-    name: str, image_pair: np.ndarray, episode: int
-) -> tuple[tuple[np.ndarray, str, str], ...]:
-    """An episode's full images, named by the episode (four digits).
-
-    Args:
-        name: The node's name, the images' folder in a run's storage.
-        image_pair: The grab's frames stacked on the last axis.
-        episode: The episode's number.
-
-    Returns:
-        ``(image, name, kind)`` per frame: ``<name>/0007`` for one frame,
-        ``<name>/0007_image1`` and ``<name>/0007_image2`` for a pair.
-    """
-    stem = f"{name}/{episode:04d}"
-    if image_pair.shape[-1] == 1:
-        return ((image_pair[..., 0], stem, "image"),)
-    return (
-        (image_pair[..., 0], f"{stem}_image1", "image"),
-        (image_pair[..., 1], f"{stem}_image2", "image"),
-    )
-
-
-def _log_episode_payloads_if_due(
-    *,
-    stream: str,
-    payloads: tuple[tuple[Any, str, str], ...],
-    episode: int,
-    acquired_at: float | None,
-    episode_start_time: float | None,
-    at_s: dict[str, float | None],
-    logged_episodes: dict[str, int],
-    wandb: bool = True,
-    format: str = "png",
-) -> bool:
-    """Log a stream's full payloads once an episode, at ``at_s`` into it.
-
-    Storage names each file by its payload (``<name>/0007.jpg``).
-    The first fresh frame at or after the scheduled time is logged.
-
-    Args:
-        stream: The stream the payloads are of.
-        payloads: ``(value, name, kind)`` per payload.
-        episode: The current episode's number.
-        acquired_at: First frame's acquisition time on ``perf_counter``.
-        episode_start_time: Episode start on the same clock, None between
-            episodes.
-        at_s: The time into each episode to log at, per stream.
-        logged_episodes: The last episode logged, per stream; updated.
-        wandb: Whether the payloads also reach W&B.
-        format: The images' file format.
-
-    Returns:
-        Whether the payloads were logged.
-    """
-    log_at = at_s.get(stream)
-    if (
-        log_at is None
-        or acquired_at is None
-        or episode_start_time is None
-        or acquired_at < episode_start_time + log_at
-        or logged_episodes.get(stream) == episode
-    ):
-        return False
-    for value, prefix, kind in payloads:
-        log_payload(
-            value=value,
-            prefix=prefix,
-            kind=kind,  # type: ignore[arg-type]  (literal from call sites)
-            wandb=wandb,
-            format=format,
-            with_step=False,
-        )
-    logged_episodes[stream] = episode
     return True
 
 
@@ -610,11 +478,6 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
         stream_active,
     ) = resolve_stream_controls(config)
     log_full_wandb = bool(config.get("log_full_wandb", True))
-    log_full_format = str(config.get("log_full_format", "png"))
-    log_full_at_s: dict[str, float | None] = dict(
-        config.get("log_full_at_s", {})
-    )
-    logged_episodes: dict[str, int] = {}
 
     pub_images = stream_active["image"]
     pub_flow = stream_active["flow"]
@@ -709,16 +572,15 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
         )
     )
     startup_failed = False
-    initial_pair: tuple[np.ndarray, ...] | None = None
+    initial_pair: tuple[np.ndarray, np.ndarray] | None = None
     try:
         with gg.GracefulShutdown() as startup_shutdown:
-            initial_pair = _wait_for_initial_images(
+            initial_pair = _wait_for_initial_image_pair(
                 image_publisher,
                 node_name=name,
                 timeout_s=first_pair_timeout_s,
                 shutdown_requested=lambda: startup_shutdown.stop,
                 logger=summary_logger,
-                optional=bool(config.get("first_image_optional", False)),
             )
     except Exception as e:
         startup_failed = True
@@ -781,7 +643,7 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
             while not image_publisher.stopping and not g.stop:
                 now = time.perf_counter()
                 # Each stream consumes each atomic pair snapshot at most once.
-                seq, images, acquired_at = image_publisher.get_image_snapshot()
+                seq, image1, image2 = image_publisher.get_image_snapshot()
                 due_topics = _fresh_due_streams(
                     now=now,
                     sequence=seq,
@@ -792,18 +654,19 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                     time.sleep(gate_sleep_s)
                     continue
 
-                frames = tuple(image for image in images if image is not None)
-                if len(frames) < len(images):
+                if image1 is None or image2 is None:
                     summary_logger.debug("Failed to get images from camera.")
                     time.sleep(POLLING_TIME_S)
                     continue
-                # A single-frame camera has no flow or seeding density
-                # (input_checks), so the pair names below serve pairs only.
-                image1, image2 = frames[0], frames[-1]
 
                 if "image" in due_topics:
-                    # One channel per frame of the grab: 2 for a pair.
-                    image_pair = np.stack(frames, axis=-1)
+                    assert (
+                        image1 is not None
+                    ), "image1 is None when trying to publish images"
+                    assert (
+                        image2 is not None
+                    ), "image2 is None when trying to publish images"
+                    image_pair = np.stack([image1, image2], axis=-1)
 
                     if publish_enabled["image"]:
                         summary_logger.debug("Publishing images.")
@@ -839,15 +702,18 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             timing_prefix=(
                                 f"timing/{name}/images_stats_compute_time_s"
                             ),
-                            channel_names=("1", "2")[: image_pair.shape[-1]],
+                            channel_names=("1", "2"),
                         )
                     # Local storage keeps each pair as one raw uint8 array:
                     # PNG encoding cannot keep up with the 30 Hz camera.
                     _log_full_payloads_if_due(
                         stream="image",
                         payloads=(
-                            _full_image_payloads(name, image_pair)
-                            if log_full_wandb or image_pair.shape[-1] == 1
+                            (
+                                (image_pair[..., 0], f"{name}/image1", "image"),
+                                (image_pair[..., 1], f"{name}/image2", "image"),
+                            )
+                            if log_full_wandb
                             else (
                                 (
                                     _as_uint8_pair(image_pair),
@@ -860,23 +726,8 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         full_log_periods=full_log_periods,
                         next_full_log=next_full_log,
                         wandb=log_full_wandb,
-                        format=log_full_format,
                         episode_active=logging_state.episode_start_time
                         is not None,
-                    )
-                    episode = image_publisher.episode_number
-                    _log_episode_payloads_if_due(
-                        stream="image",
-                        payloads=_episode_image_payloads(
-                            name, image_pair, episode
-                        ),
-                        episode=episode,
-                        acquired_at=acquired_at,
-                        episode_start_time=logging_state.episode_start_time,
-                        at_s=log_full_at_s,
-                        logged_episodes=logged_episodes,
-                        wandb=log_full_wandb,
-                        format=log_full_format,
                     )
 
                     # Advance on-grid when timely; after a stall, drop missed

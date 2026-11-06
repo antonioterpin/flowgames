@@ -124,7 +124,7 @@ def build_process_configs(
     if network_camera is not None:
         processes[Nodes.NETWORK_CAMERA] = {
             "type": "network_camera",
-            "launch_fn_name": "launch_camera",
+            "launch_fn_name": "launch_recording",
             "config": dict(network_camera),
         }
     return processes

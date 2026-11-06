@@ -22,7 +22,7 @@ from experiments.viewer_demo.shared import (
     IMAGES_TOPIC,
     AgentSpec,
     ComponentSpec,
-    load_piv_camera_config,
+    load_vision_config,
     pull_hz_for,
 )
 from experiments.viewer_demo.shared.component_rates import component_rates
@@ -125,7 +125,7 @@ def build_components(config: dict[str, Any]) -> list[ComponentSpec]:
     )
     rates = component_rates(topic_hz, _RATE_COMPONENTS)
 
-    vision_config = load_piv_camera_config(_section(config, "vision"))
+    vision_config = load_vision_config(_section(config, "vision"))
     vision_config["sampling_hz"] = {
         "image": rates["image"],
         "flow": rates["flow"],
@@ -300,7 +300,7 @@ def build_viewer_config(config: dict[str, Any]) -> dict[str, Any]:
         max(component_rates(topic_hz, _RATE_COMPONENTS).values())
     )
     publish = dict(
-        load_piv_camera_config(_section(config, "vision")).get("publish", {})
+        load_vision_config(_section(config, "vision")).get("publish", {})
     )
     selected_topics = {
         topic

@@ -1,19 +1,4 @@
-# Camera acquisition and PIV
-
-A run can use a PIV camera and a network recording camera at the same time.
-Each is a separate process with its own camera configuration, node name,
-command topic, and port. Both use `launch_camera`, with a backend selected
-independently for each process.
-
-| Role | Suggested node name | Acquisition and output |
-| --- | --- | --- |
-| PIV camera | `piv_camera` | Paired particle images and an estimated flow field; typically the laser-triggered Optolution camera. |
-| Network recording camera | `network_camera` | Single images or episode video from its own stream; no flow estimator is required. |
-
-`camera_model` selects the hardware backend for one camera instance. The
-`flowgames.vision` package provides acquisition and image processing.
-Drag-control and quieting name their PIV node and configuration section
-`vision`, with topics such as `vision.flow`.
+# Camera launcher
 
 ## Tutorial: how to configure publishing and logging
 
@@ -43,13 +28,8 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
 - `camera_config` (dict): Backend camera parameters (`camera_model`, resolution, `triggered_mode`, ...).
   - On hardware with the Optolution camera this is also where the laser keys live: `laser_port`, `laser_name`, `laser_baud_rate`, `laser_freq`, `laser_ener_percent`, `laser_interf`, `detect_laser_port`.
   - In simulation the laser keys are not required.
-  - On hardware with a camera on the network (`camera_model: network`) the
-    block carries its stream's keys instead: `url`, `timeout_s`, `skip_s`,
-    `reconnect_s` and `video_dir` (see
-    [A camera on the network](#network-cameras)).
   - Every key in this block must be a field of the model's config class
-    (`CameraConfig`, `TriggeredCameraConfig` for Optolution, or
-    `NetworkCameraConfig` for a camera on the network);
+    (`CameraConfig`, or `TriggeredCameraConfig` for Optolution);
     `get_camera_config_from_dict` drops anything else and logs a warning
     naming the known fields, so a typo leaves the default in force rather
     than raising.
@@ -67,30 +47,17 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
 - `log_full_wandb` (bool, default true): Whether the full payloads also reach W&B. False emits them on the `flowgames_payloads` scope tree (`flowgames.logging.PAYLOAD_SCOPE`), which is recorded by the run's local storage handler (`experiments.shared.run_storage`).
 - `image_topic` / `flow_topic` / `seeding_density_topic`: Output topics for published streams.
 - `first_image_pair_timeout_s` (float): Maximum time to wait for the first
-  frames before reporting `fatal` (default `60.0`). The wait also exits on
+  valid pair before reporting `fatal` (default `60.0`). The wait also exits on
   shutdown and fails immediately if the acquisition worker dies. Terminal
   diagnostics include worker liveness and the last acquisition/start error;
   cleanup calls `gg.finish()` so startup logs are flushed.
-- `first_image_optional` (bool, default false): Allow startup to complete
-  after a camera timeout or worker failure. The node logs the reason and
-  uses frames as they become available.
-- `frames_per_grab` (int, default 2): Select paired acquisition for flow and seeding-density estimation, or single-frame acquisition for image logging.
-- `log_full_at_s` (dict, `image` only): A time into each episode, in
-  seconds, at which one full image is logged, besides any periodic
-  `log_full_s`. The first fresh frame acquired at or after it is logged,
-  named by the episode, so a run's storage keeps it as
-  `images/<name>/0007.<format>` (a pair's frames as `0007_image1` and
-  `0007_image2`). For a pair, both frames must meet the deadline. `null`
-  disables it.
-- `log_full_format` (str, default `png`): The full images' file format:
-  `png`, `jpg` or `jpeg`.
 
 ### Example configuration
 
 ```python
 config = {
-    "name": "piv_camera",                  # node name in the network
-    "command_topic": "piv_camera.command",  # start/stop/episode commands
+    "name": "flowgames.vision.publisher",   # required launcher name
+    "command_topic": "vision.command",      # start/stop/episode commands
     "info_topic": "system.info",            # node lifecycle/status topic
     "first_episode_number": 0,              # first episode for the logger
     "first_image_pair_timeout_s": 60.0,     # bounded startup wait
@@ -123,130 +90,12 @@ config = {
         "flow": None,                       # full flow payload disabled
     },
     "log_full_wandb": True,                 # also send payloads to W&B
-    "image_topic": "piv_camera.images",     # output topic for images
-    "flow_topic": "piv_camera.flow",        # output topic for flow
+    "image_topic": "vision.images",         # output topic for images
+    "flow_topic": "vision.flow",            # output topic for flow
     # output topic for seeding density
-    "seeding_density_topic": "piv_camera.seeding_density",
+    "seeding_density_topic": "vision.seeding_density",
 }
 ```
-
-## Network cameras
-
-For the network recording process, set `camera_config.camera_model: network`
-to read a video stream through
-FFmpeg. The [shared model configuration](../../../src/experiments/shared/configs/camera_network.yaml)
-contains the stream URL, frame size, decoding rate, connection timeout and
-reconnect delay. Override machine defaults in `local.yaml`; experiments can
-also provide component settings.
-
-Each network camera uses one connection for image decoding and optional recording.
-This supports cameras that allow only one viewer. Hardware capture requires
-FFmpeg with support for the stream protocol; video clipping also requires
-FFprobe. Simulation uses the model's `sim_config`.
-
-Use `frames_per_grab: 1` for single-image capture. `log_full_at_s: {image: <seconds>}` saves an image once per
-episode, after the specified time. `log_full_format: jpg` selects JPEG.
-`first_image_optional: true` lets a run continue if startup receives no
-frame; later acquisition attempts can reconnect. Image files are named by
-episode under `images/<node>/`.
-
-For video, set `camera_config.video_dir`. The camera records the stream
-by copying its encoded packets, and cuts each episode into `<episode>.mp4` in the
-background. Clip boundaries depend on stream keyframes and buffering; they
-are not frame-accurate episode timestamps. If the stream reconnects during
-an episode, its clip contains only the first connection and a warning is
-logged. Temporary recordings are removed when the camera closes.
-
-Decoder and clipping settings belong to each `NetworkCameraConfig` instance:
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `ffmpeg`, `ffprobe` | `ffmpeg`, `ffprobe` | Executable names or paths. |
-| `probe_size_bytes` | `500000` | Maximum input probe size in bytes; at least 32. |
-| `analyze_duration_s` | `0.5` | Input analysis duration in seconds. |
-| `stop_timeout_s` | `2.0` | Wait after asking the decoder to stop, before killing it. |
-| `clip_flush_s` | `2.0` | Delay before cutting an episode from the ongoing recording. |
-| `clip_timeout_s` | `60.0` | Timeout for each metadata probe and clip extraction. |
-
-### Using both cameras in one run
-
-Compose each process independently. The PIV builder selects an estimator
-and its output topics; paired acquisition (`frames_per_grab: 2`) is its
-shared default. The network recording builder selects an episode capture
-mode, image time and video destination.
-
-`overrides` on the PIV builder deep-merges optional launcher settings over
-the composed defaults, such as `sampling_hz` or nested `camera_config`
-settings. `camera_config` on the network builder contains backend settings,
-such as the stream URL and frame rate. These component settings take
-precedence over the shared configuration and `local.yaml`.
-
-```python
-from experiments.shared.node_configs import (
-    load_network_camera_config,
-    load_piv_camera_config,
-)
-
-process_configs = {
-    "piv_camera": {
-        "type": "camera",
-        "launch_fn_name": "launch_camera",
-        "config": load_piv_camera_config(
-            estimator="dis_jax",
-            image_topic="piv_camera.images",
-            flow_topic="piv_camera.flow",
-        ),
-    },
-    "network_camera": {
-        "type": "camera",
-        "launch_fn_name": "launch_camera",
-        "config": load_network_camera_config(
-            mode="image",
-            capture_at_s=30.0,
-            video_dir="",
-            camera_config={"url": "srt://camera-b:8500"},
-        ),
-    },
-}
-command_topics = {
-    "piv_camera": "piv_camera.command",
-    "network_camera": "network_camera.command",
-}
-```
-
-Register both nodes on distinct ports in the run's network configuration.
-Connect each command topic from the environment to that node's `on_cmd`,
-and each node's `system.info` back to the environment's `on_info`. Declare
-`piv_camera.images` and `piv_camera.flow` as PIV publishers and connect their
-consumers. Include both entries in the environment's `command_topics` so
-both cameras receive the same episode lifecycle. Image mode also requires
-the run's payload storage handler. Each camera process owns its backend;
-the two configurations are not alternatives in a single process.
-
-### In foil_control
-
-Set `network_camera.mode=image` or `network_camera.mode=video` to enable the
-`network_camera` recording node. Image mode uses `network_camera.capture_at_s`
-and requires local storage. This experiment measures forces through the
-load cell; it does not require a PIV camera. Other experiments can compose
-both camera roles as shown above.
-Video clips go to `videos/network_camera/` within the run directory.
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon_ldmax network_camera.mode=image
-```
-
-Override a particular camera independently of `local.yaml`, for example:
-
-```bash
-uv run python -m experiments.foil_control.setup_v1.run \
-    agent=beacon_ldmax network_camera.mode=video \
-    '+network_camera.camera_config.url=srt://camera-b:8500'
-```
-
-Capture scheduling follows `network_camera.camera_config.frame_rate` when supplied,
-or the shared model's rate otherwise. See the model file for other settings.
 
 ## Source
 

@@ -18,8 +18,8 @@ from experiments.shared.agent_spec import resolve_agent_launcher
 from experiments.shared.composition import load_shared_config
 from experiments.shared.node_configs import (
     load_filter_bank_config,
-    load_piv_camera_config,
-    resolve_camera_demand,
+    load_vision_config,
+    resolve_vision_config_demand,
 )
 from experiments.shared.sim_channel import torque_sensor_config
 from experiments.shared.sine import SineSpec
@@ -62,13 +62,13 @@ def build_vision_config(
     Returns:
         The vision-node config dict.
     """
-    config = load_piv_camera_config(
+    config = load_vision_config(
         estimator=estimator,
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,
         overrides=overrides,
     )
-    config, _ = resolve_camera_demand(config, flow_required=True)
+    config, _ = resolve_vision_config_demand(config, flow_required=True)
     return config
 
 

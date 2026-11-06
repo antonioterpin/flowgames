@@ -27,7 +27,7 @@ from experiments.viewer_demo.shared.assemble import (
 from experiments.viewer_demo.shared.vision import (
     FLOW_TOPIC,
     IMAGES_TOPIC,
-    load_piv_camera_config,
+    load_vision_config,
 )
 
 __all__ = [
@@ -36,7 +36,7 @@ __all__ = [
     "PULL_HEADROOM",
     "AgentSpec",
     "ComponentSpec",
-    "load_piv_camera_config",
+    "load_vision_config",
     "pull_hz_for",
     "run_demo",
 ]
