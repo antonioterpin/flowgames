@@ -74,6 +74,9 @@ def build_process_configs(
         dreamer_configs=list(agent["dreamer_configs"]),
         dreamer_overrides=overrides,
     )
+    if agent.get("eval", False):
+        # Count reset observations too; the environment owns episode limits.
+        dreamer["steps"] += int(agent["max_episodes"]) + 1
     return {
         Nodes.MOTORS: {
             "type": "motors",
