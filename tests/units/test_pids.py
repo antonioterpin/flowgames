@@ -203,7 +203,9 @@ def test_track_current_process_registers_and_cleans_on_exit(
     ), "the atexit callback must remove the record on clean exit"
 
 
-def test_corrupt_record_is_surfaced_not_fatal() -> None:
+def test_corrupt_record_is_surfaced_not_fatal(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """A truncated record (crash mid-write) must not break the listing."""
     pids.pid_dir().mkdir(parents=True, exist_ok=True)
     (pids.pid_dir() / "999999.json").write_text("{not json")
@@ -214,6 +216,11 @@ def test_corrupt_record_is_surfaced_not_fatal() -> None:
     assert [r.name for r in records] == [
         "good"
     ], "the corrupt record must be skipped, the good one kept"
+    captured = capsys.readouterr()
+    assert (
+        "skipping unreadable record" in captured.err
+    ), "Report corrupt records"
+    assert not captured.out, "Recovery diagnostics belong on stderr"
 
 
 def test_cli_list_clean_and_kill(

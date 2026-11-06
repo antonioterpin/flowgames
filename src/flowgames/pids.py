@@ -46,6 +46,7 @@ import atexit
 import json
 import os
 import signal
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -300,7 +301,10 @@ def _load_record(path: Path) -> PidRecord | None:
     except FileNotFoundError:
         return None
     except (OSError, ValueError, KeyError, TypeError):
-        print(f"[flowgames.pids] skipping unreadable record: {path}")
+        print(
+            f"[flowgames.pids] skipping unreadable record: {path}",
+            file=sys.stderr,
+        )
         return None
 
 

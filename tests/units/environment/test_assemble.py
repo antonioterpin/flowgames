@@ -492,8 +492,9 @@ def test_force_kill_spawned_is_a_noop_without_processes(
     force_kill_spawned(_env_with({}), tag="demo")
     force_kill_spawned(SimpleNamespace(), tag="demo")
 
-    assert (
-        capsys.readouterr().out == ""
+    assert capsys.readouterr() == (
+        "",
+        "",
     ), "an empty reap must stay silent so the log is not noise"
 
 
@@ -513,9 +514,9 @@ def test_force_kill_spawned_kills_each_handle_and_its_tree(
     assert reaped == [
         4321
     ], f"the recorded pid's tree must be reaped, got {reaped}"
-    assert (
-        "reaping 1 spawned process(es)" in capsys.readouterr().out
-    ), "the reap must announce itself on stdout"
+    captured = capsys.readouterr()
+    assert "reaping 1 spawned process(es)" in captured.err, "Report recovery"
+    assert not captured.out, "Recovery diagnostics belong on stderr"
 
 
 def test_force_kill_spawned_survives_a_refusing_handle(
@@ -538,7 +539,7 @@ def test_force_kill_spawned_survives_a_refusing_handle(
         22,
     ], f"a refusing handle must not skip any tree reap, got {reaped}"
     assert (
-        "portal kill of 'vision' failed" in capsys.readouterr().out
+        "portal kill of 'vision' failed" in capsys.readouterr().err
     ), "the refusal must be reported, not swallowed"
 
 
@@ -613,8 +614,9 @@ def test_sigkill_tree_returns_when_the_process_is_already_gone(
 
     assemble._sigkill_tree(1, "vision", tag="demo")
 
-    assert (
-        capsys.readouterr().out == ""
+    assert capsys.readouterr() == (
+        "",
+        "",
     ), "an already-exited process must not be reported as a failure"
 
 
@@ -631,7 +633,7 @@ def test_sigkill_tree_reports_an_unusable_handle(
     assemble._sigkill_tree(1, "vision", tag="demo")
 
     assert (
-        "accessing process 'vision' failed" in capsys.readouterr().out
+        "accessing process 'vision' failed" in capsys.readouterr().err
     ), "an unusable handle must be reported"
 
 
@@ -660,7 +662,7 @@ def test_sigkill_tree_still_kills_the_root_when_the_walk_fails(
 
     assert root.killed, "the root must be killed even if the walk failed"
     assert (
-        "enumerating tree of 'vision' failed" in capsys.readouterr().out
+        "enumerating tree of 'vision' failed" in capsys.readouterr().err
     ), "the failed walk must be reported"
 
 
@@ -673,8 +675,9 @@ def test_sigkill_tree_tolerates_a_victim_that_already_exited(
 
     assemble._sigkill_tree(1, "vision", tag="demo")
 
-    assert (
-        capsys.readouterr().out == ""
+    assert capsys.readouterr() == (
+        "",
+        "",
     ), "a victim that exited first is not a failure"
 
 
@@ -688,7 +691,7 @@ def test_sigkill_tree_reports_a_kill_that_fails(
     assemble._sigkill_tree(1, "vision", tag="demo")
 
     assert (
-        "SIGKILL of 'vision' (pid 1) failed" in capsys.readouterr().out
+        "SIGKILL of 'vision' (pid 1) failed" in capsys.readouterr().err
     ), "a failed kill must name the process and the pid"
 
 
