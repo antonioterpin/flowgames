@@ -1,5 +1,7 @@
 # PPO agent
 type: ppo
+observations: []
+estimator: dis_jax
 max_episodes: 100
 train_epochs_per_episode: 10
 train_batch_size: 64

@@ -5,8 +5,7 @@ and the load cell's lift and drag (2, mN), and commands the 7 joint
 controls, each in [-1, 1], mapped to angles by the receiving actuator.
 The run's ``mode`` selects the reward function.
 
-Each builder below makes ``agent0``'s process config for one agent type,
-and every type sees and commands the same.
+PPO and Dreamer can additionally observe the camera's flow grid.
 """
 
 from __future__ import annotations
@@ -51,12 +50,25 @@ _OBS_SHAPES: dict[str, tuple[int, ...]] = {
 }
 
 
-def build_agents_config(mode: str) -> AgentsConfig:
+def _obs_shapes(
+    flow_shape: tuple[int, int, int] | None,
+) -> dict[str, tuple[int, ...]]:
+    """Keep the base observations and optionally append the flow grid."""
+    shapes = dict(_OBS_SHAPES)
+    if flow_shape is not None:
+        shapes[Topics.VISION_FLOW] = flow_shape
+    return shapes
+
+
+def build_agents_config(
+    mode: str, flow_shape: tuple[int, int, int] | None = None
+) -> AgentsConfig:
     """Build the environment's view of the run's one agent.
 
     Args:
         mode: The reward the agent is scored by, a key of the reward
             registry.
+        flow_shape: Optional published flow grid, including its two channels.
 
     Returns:
         The :class:`AgentsConfig` for ``agent0``, async on observations
@@ -71,7 +83,8 @@ def build_agents_config(mode: str) -> AgentsConfig:
         game={Agents.AGENT_0: mode},
         obs_specs={
             Agents.AGENT_0: [
-                {"topic": topic, "include_age": False} for topic in _OBS_SHAPES
+                {"topic": topic, "include_age": False}
+                for topic in _obs_shapes(flow_shape)
             ]
         },
         reward_specs={Agents.AGENT_0: [Topics.LOADCELL_FORCES]},
@@ -79,11 +92,14 @@ def build_agents_config(mode: str) -> AgentsConfig:
     )
 
 
-def _env_wrapper_config(obs_polling_freq: float) -> dict[str, Any]:
+def _env_wrapper_config(
+    obs_polling_freq: float, flow_shape: tuple[int, int, int] | None = None
+) -> dict[str, Any]:
     """The agent's side of the bridge: what it observes and commands.
 
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
+        flow_shape: Optional published flow grid.
 
     Returns:
         The env-wrapper config dict nested under ``env_wrapper_config``.
@@ -103,7 +119,7 @@ def _env_wrapper_config(obs_polling_freq: float) -> dict[str, Any]:
                 "size": _N_JOINTS,
             }
         },
-        "obs_shapes": dict(_OBS_SHAPES),
+        "obs_shapes": _obs_shapes(flow_shape),
     }
 
 
@@ -117,6 +133,7 @@ def build_ppo_agent_config(
     model_save_path: str,
     model_load_path: str | None = None,
     eval_only: bool = False,
+    flow_shape: tuple[int, int, int] | None = None,
 ) -> dict[str, Any]:
     """Build the PPO agent config dict for foil_control.
 
@@ -131,12 +148,13 @@ def build_ppo_agent_config(
         model_load_path: Optional saved model to evaluate or resume from.
         eval_only: Run deterministic episodes from ``model_load_path``
             instead of training.
+        flow_shape: Optional published flow grid.
 
     Returns:
         The PPO agent config dict consumed by the agent process.
     """
     return {
-        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq, flow_shape),
         "total_timesteps": max_episodes * max_steps_per_episode,
         "train_epochs_per_episode": train_epochs_per_episode,
         "train_batch_size": train_batch_size,
@@ -156,6 +174,7 @@ def build_dreamer_agent_config(
     dreamer_configs: Sequence[str],
     dreamer_overrides: Mapping[str, Any] | None = None,
     model_load_path: str | None = None,
+    flow_shape: tuple[int, int, int] | None = None,
 ) -> dict[str, Any]:
     """Build the Dreamer agent config dict for foil_control.
 
@@ -174,13 +193,14 @@ def build_dreamer_agent_config(
         dreamer_overrides: Dreamer config keys applied after the blocks.
         model_load_path: Optional checkpoint of a previous run to resume
             from.
+        flow_shape: Optional published flow grid.
 
     Returns:
         The Dreamer agent config dict consumed by the agent process.
     """
     total_timesteps = max_episodes * max_steps_per_episode
     return {
-        "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
+        "env_wrapper_config": _env_wrapper_config(obs_polling_freq, flow_shape),
         "total_timesteps": total_timesteps,
         "steps": total_timesteps,
         "verbose": 1,

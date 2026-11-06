@@ -1,5 +1,7 @@
 # Dreamer agent (DreamerV3, through the shared Dreamer agent)
 type: dreamer
+observations: []
+estimator: dis_jax
 max_episodes: 50
 # Dreamer config blocks merged in order: model sizes come from the fork's
 # ``dreamerv3/configs.yaml`` (third_party/dreamerv3), ``flowgames`` from

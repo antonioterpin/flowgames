@@ -42,6 +42,7 @@ from experiments.foil_control.setup_v1.configs.agents import (
 )
 from experiments.foil_control.setup_v1.configs.network import (
     NETWORK_CONFIG,
+    Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
 from experiments.foil_control.setup_v1.process_configs import (
@@ -51,6 +52,10 @@ from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
+from experiments.shared.node_configs import (
+    load_vision_config,
+    resolve_vision_config_demand,
+)
 from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
@@ -103,6 +108,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
     max_steps_per_episode: int,
     output_dir: str,
     obs_polling_freq: float,
+    flow_shape: tuple[int, int, int] | None = None,
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -111,6 +117,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         max_steps_per_episode: Steps per episode.
         output_dir: The run's output folder.
         obs_polling_freq: Configured observation polling rate.
+        flow_shape: Optional published flow grid.
 
     Returns:
         The agent's process config.
@@ -123,6 +130,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         load_model = agent.get("load_model")
         return build_ppo_agent_config(
             obs_polling_freq=obs_polling_freq,
+            flow_shape=flow_shape,
             max_episodes=int(agent["max_episodes"]),
             max_steps_per_episode=max_steps_per_episode,
             train_epochs_per_episode=int(agent["train_epochs_per_episode"]),
@@ -135,6 +143,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         load_model = agent.get("load_model")
         return build_dreamer_agent_config(
             obs_polling_freq=obs_polling_freq,
+            flow_shape=flow_shape,
             max_episodes=int(agent["max_episodes"]),
             max_steps_per_episode=max_steps_per_episode,
             logdir=os.path.join(output_dir, "logs"),
@@ -214,6 +223,28 @@ def _ldmax_analysis_config(
     )
 
 
+def _vision_config(config: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Compose the shared camera pipeline only when a learner observes flow."""
+    agent = config["agent"]
+    observations = agent.get("observations") or []
+    if not isinstance(observations, (list, tuple)) or any(
+        name != "flow" for name in observations
+    ):
+        raise ValueError("agent.observations must be [] or [flow].")
+    if not observations:
+        return None
+    if agent["type"] not in ("ppo", "dreamer"):
+        raise ValueError("Flow observations are supported by PPO and Dreamer.")
+    vision = load_vision_config(
+        estimator=str(agent.get("estimator", "dis_jax")),
+        image_topic=Topics.VISION_IMAGES,
+        flow_topic=Topics.VISION_FLOW,
+        overrides=config.get("vision"),
+    )
+    vision, _ = resolve_vision_config_demand(vision, flow_required=True)
+    return vision
+
+
 def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     """Build everything a run hands the environment, starting nothing.
 
@@ -251,12 +282,19 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         "myactuator", overrides=config["propellers"].get("actuator", {})
     )
     obs_polling_freq = float(config["obs_polling_freq"])
+    vision_config = _vision_config(config)
+    flow_shape = (
+        (int(vision_config["flow_height"]), int(vision_config["flow_width"]), 2)
+        if vision_config is not None
+        else None
+    )
 
     agent_config = _agent_config(
         agent,
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
         obs_polling_freq=obs_polling_freq,
+        flow_shape=flow_shape,
     )
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
@@ -280,6 +318,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             foil_config=foil_config,
             load_cell_config=load_cell_config,
             propeller_config=propeller_config,
+            vision_config=vision_config,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -298,13 +337,24 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             ),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
+            observe_flow=flow_shape is not None,
         ),
-        agents_config=build_agents_config(mode),
+        agents_config=build_agents_config(mode, flow_shape),
         reward_fns=reward_fns,
         wandb_extras={
             "agent": agent_type,
             "mode": mode,
             "reward": dict(config["reward"]),
+            **(
+                {
+                    "flow_observation": {
+                        "estimator": agent.get("estimator", "dis_jax"),
+                        "shape": flow_shape,
+                    }
+                }
+                if flow_shape is not None
+                else {}
+            ),
             **(
                 {"source_trial": agent_config["source_trial"]}
                 if "source_trial" in agent_config

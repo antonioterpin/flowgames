@@ -495,6 +495,8 @@ def test_the_shipped_config_trains_ppo_on_a_known_mode(
     ), f"mode {config['mode']!r} must name a reward in {sorted(reward_fns)}"
     expected = {
         "type": "ppo",
+        "observations": [],
+        "estimator": "dis_jax",
         "max_episodes": 100,
         "train_epochs_per_episode": 10,
         "train_batch_size": 64,
@@ -512,6 +514,8 @@ def test_the_dreamer_preset_runs_the_shared_defaults() -> None:
 
     expected = {
         "type": "dreamer",
+        "observations": [],
+        "estimator": "dis_jax",
         "max_episodes": 50,
         "dreamer_configs": ["flowgames", "size25m"],
         "dreamer_overrides": {},
@@ -556,6 +560,12 @@ def test_the_dreamer_cpu_preset_runs_on_the_cpu() -> None:
     assert (
         config.agent.dyn.rssm.deter == 512
     ), "The CPU preset must resolve to the fork's size1m model"
+    decoder = config.agent.dec.simple
+    assert (
+        decoder.depth * decoder.mults[-1]
+    ) % decoder.bspace == 0, (
+        "Decoder channel groups must accept spatial flow observations"
+    )
 
 
 def test_the_beacon_preset_uses_shared_solver_settings() -> None:

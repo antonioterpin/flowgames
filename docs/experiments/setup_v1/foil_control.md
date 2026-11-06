@@ -58,6 +58,32 @@ cap. There are no shifted wall bounds. Absolute joint travel remains capped
 at +/-10 degrees. Offsets are fixed, not accumulated; a zero command targets
 the offset pose, subject to wall correction. Rewards are unchanged.
 
+## Flow observations for learning agents
+
+PPO and Dreamer can observe the camera's flow grid alongside joint angles,
+lift and drag. Enable it with `agent.observations=[flow]`:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=dreamer objective=lift_max action=project \
+  'agent.observations=[flow]' agent.estimator=dis_jax \
+  +vision.flow_height=32 +vision.flow_width=32
+```
+
+The same options work with `agent=ppo` and `agent=dreamer_cpu`. Estimator
+names use the shared presets, as in fluidic pinball; `vision.*` overrides
+camera and flow settings. The observation shape follows the published
+`flow_height` and `flow_width` (64x64 by default), with two velocity channels.
+PPO flattens the grid with the other observations; Dreamer receives the grid.
+Use 16x16, 32x32 or 64x64 with the shipped Dreamer encoder; smaller grids can
+require a different encoder configuration.
+Rewards and action presets are independent of this option.
+
+`agent.observations=[]` keeps the camera off and preserves the original
+force/joint observations. A saved policy must use the same observation topics
+and shapes when resumed or evaluated. In simulation, the camera uses its
+configured synthetic flow; the foil force model does not generate wake images.
+
 ## Drag minimization with a soft lift constraint
 
 `objective=drag_min_lift_1pct` gives a zero-penalty band within +/- 1% of an

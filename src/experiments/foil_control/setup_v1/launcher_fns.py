@@ -12,6 +12,15 @@ from flowgames.actuation import launch_actuator
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
 
 
+def _launch_camera(*args: Any, **kwargs: Any) -> None:
+    """Load the camera stack only when flow observations are enabled."""
+    from flowgames.vision import (  # noqa: PLC0415 - optional vision process
+        launch_camera,
+    )
+
+    launch_camera(*args, **kwargs)
+
+
 def _launch_ppo_agent(*args: Any, **kwargs: Any) -> None:
     """Resolve and call the PPO launcher lazily (imports stable_baselines3)."""
     from experiments.shared.agents.ppo import (  # noqa: PLC0415 - optional extra imported at launch
@@ -45,6 +54,7 @@ def _launch_beacon_agent(*args: Any, **kwargs: Any) -> None:
 launcher_fns: dict[str, Callable[..., Any]] = {
     "launch_actuator": launch_actuator,
     "launch_load_cell": launch_load_cell,
+    "launch_camera": _launch_camera,
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
     "launch_beacon_agent": _launch_beacon_agent,

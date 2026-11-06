@@ -1,12 +1,13 @@
 # Dreamer on the CPU: JAX on one CPU device for both the policy and
-# training, with the fork's smallest model, the size it uses for
-# observations that are numbers rather than images.
+# training, with the fork's smallest model.
 defaults:
   - dreamer
   - _self_
 
 dreamer_configs: [flowgames, size1m]
 dreamer_overrides:
+  # The small model's 12 decoder channels divide into four groups.
+  agent.dec.simple.bspace: 4
   jax:
     platform: cpu
     train_devices: [0]
