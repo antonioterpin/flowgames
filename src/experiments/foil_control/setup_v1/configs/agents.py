@@ -2,7 +2,7 @@
 
 One agent, ``agent0``, sees the foil's measured joint angles (7, degrees)
 and the load cell's lift and drag (2, mN), and commands the 7 joint
-targets, each in [-1, 1], scaled by the actuator's per-joint angle limits.
+controls, each in [-1, 1], mapped to angles by the receiving actuator.
 The run's ``mode`` selects the reward function.
 
 Each builder below makes ``agent0``'s process config for one agent type,
@@ -13,23 +13,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.repeatability import ldmax_trial
 from experiments.open_loop_optimization.foil_v1.config import (
-    JOINTS,
+    ACTIONS,
     OBJECTIVES,
     OUTPUTS,
+    action_array,
     read_trials,
+    trial_action,
 )
-from flowgames.actuation.hw.kstx06plus.config import (
-    FOIL_JOINT_NODES,
-    ActuatorConfigKstx06Plus,
-)
-from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 
@@ -43,7 +40,7 @@ class Agents:
 ENV_AGENT_RPC_PORT: int = 2500
 ENV_AGENT_SERVER_NAME: str = "flowgames.agent.server"
 
-_N_JOINTS: int = len(FOIL_JOINT_NODES)
+_N_JOINTS: int = len(ACTIONS)
 
 # What the agent sees, in this order: the joint angles, then [lift, drag].
 _OBS_SHAPES: dict[str, tuple[int, ...]] = {
@@ -198,7 +195,6 @@ def build_dreamer_agent_config(
 def build_beacon_agent_config(
     *,
     obs_polling_freq: float,
-    foil_config: Mapping[str, Any],
     artifacts_dir: str,
     beacon: Mapping[str, Any],
     objective: str | None = None,
@@ -207,7 +203,6 @@ def build_beacon_agent_config(
 
     Args:
         obs_polling_freq: Observation polling rate from the run configuration.
-        foil_config: Actuator configuration, including pose constraints.
         artifacts_dir: Output directory for trial records and reports.
         beacon: Solver settings, such as ``budget`` and ``seed``.
         objective: Named force objective, ``mean_reward`` to maximize the
@@ -223,57 +218,32 @@ def build_beacon_agent_config(
         "actuator_node": Nodes.FOIL,
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "forces_topic": Topics.LOADCELL_FORCES,
-        "foil": dict(foil_config),
         "artifacts_dir": artifacts_dir,
         "beacon": dict(beacon),
         "objective": objective,
     }
 
 
-def _pose_config(
-    pose_deg: Sequence[float],
-    obs_polling_freq: float,
-    foil_config: Mapping[str, Any],
+def _action_config(
+    action: Sequence[float], obs_polling_freq: float
 ) -> dict[str, Any]:
-    """Validate physical joint angles and normalize them for the actuator."""
-    foil = ActuatorConfigKstx06Plus.from_config(dict(foil_config))
-    if foil.joint_nodes != FOIL_JOINT_NODES:
-        raise ValueError("Pose agents require all joints in joint order.")
-    limits = cast(tuple[float, ...], foil.max_angle_deg)
-    pose = [float(angle) for angle in pose_deg]
-    if len(pose) != _N_JOINTS or not all(
-        np.isfinite(angle) and abs(angle) <= limit
-        for angle, limit in zip(pose, limits, strict=True)
-    ):
-        raise ValueError(
-            f"pose_deg must be {_N_JOINTS} finite angles within "
-            f"max_angle_deg={limits}, got {list(pose_deg)}."
-        )
-    if not tip_within_limit(pose, foil.wall_limit_mm):
-        raise ValueError(
-            f"pose_deg exceeds wall_limit_mm={foil.wall_limit_mm}; "
-            "the actuator would scale the requested pose."
-        )
-    bias = [angle / limit for angle, limit in zip(pose, limits, strict=True)]
+    """Validate controls without interpreting the actuator's mapping."""
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
-        "pose_deg": pose,
-        "pose_action": bias,
-        "max_angle_deg": limits,
+        "action": action_array(action).tolist(),
     }
 
 
 def build_static_agent_config(
     *,
-    pose_deg: Sequence[float],
+    action: Sequence[float],
     obs_polling_freq: float,
-    foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Configure a zero-amplitude sine and reset commands for one foil pose."""
-    pose = _pose_config(pose_deg, obs_polling_freq, foil_config)
-    action = pose["pose_action"]
+    """Hold one normalized action during reset and every episode step."""
+    controls = _action_config(action, obs_polling_freq)
+    action = controls["action"]
     return {
-        **pose,
+        **controls,
         "sine": {"amp": 0.0, "bias": action, "freq_hz": 0.0},
         "reset_options": {
             "reset_steps": [
@@ -295,24 +265,23 @@ def build_static_agent_config(
     }
 
 
-def build_pose_replay_config(
+def build_action_replay_config(
     *,
-    pose_deg: Sequence[float],
+    action: Sequence[float],
     obs_polling_freq: float,
-    foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Configure the replay agent to hold one validated foil pose."""
-    pose = _pose_config(pose_deg, obs_polling_freq, foil_config)
+    """Configure the replay agent to hold one normalized action."""
+    controls = _action_config(action, obs_polling_freq)
     return {
-        **pose,
+        **controls,
         "agent_id": Agents.AGENT_0,
         "action_topic": Topics.FOIL_TARGET_ANGLES,
-        "motor_names": list(JOINTS),
+        "motor_names": list(ACTIONS),
         "action_format": "vector",
         "on_exhausted": "hold",
         "events": {
             joint: [(0.0, value)]
-            for joint, value in zip(JOINTS, pose["pose_action"], strict=True)
+            for joint, value in zip(ACTIONS, controls["action"], strict=True)
         },
     }
 
@@ -321,24 +290,21 @@ def build_repeatability_agent_config(
     *,
     beacon_run: str,
     obs_polling_freq: float,
-    foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Configure the replay agent to hold the best recorded foil pose.
+    """Configure the replay agent to hold the best recorded controls.
 
     Args:
         beacon_run: Run folder containing measured trials.
         obs_polling_freq: Environment observation polling rate.
-        foil_config: Resolved actuator settings used to validate the pose.
 
     Returns:
         Replay settings and the selected trial for the run metadata.
     """
     trial = ldmax_trial(Path(beacon_run))
-    pose = [float(trial.params[joint]) for joint in JOINTS]
-    replay = build_pose_replay_config(
-        pose_deg=pose,
+    action = trial_action(trial.params).tolist()
+    replay = build_action_replay_config(
+        action=action,
         obs_polling_freq=obs_polling_freq,
-        foil_config=foil_config,
     )
     return {
         **replay,
@@ -354,7 +320,6 @@ def build_repeatability_agent_config(
 def build_ldmax_analysis_agent_config(
     *,
     warm_start: str,
-    foil_config: Mapping[str, Any],
     obs_polling_freq: float,
     artifacts_dir: str,
     beacon: Mapping[str, Any],
@@ -363,7 +328,6 @@ def build_ldmax_analysis_agent_config(
 
     Args:
         warm_start: Folder containing the source trial artifacts.
-        foil_config: Resolved actuator limits and connection settings.
         obs_polling_freq: Observation polling rate.
         artifacts_dir: Destination for new trials and reports.
         beacon: Shared solver settings; budget counts new measurements.
@@ -391,25 +355,13 @@ def build_ldmax_analysis_agent_config(
     ]
     if len(measured) < 2:
         raise ValueError(
-            f"The warm start has {len(measured)} measured poses; "
+            f"The warm start has {len(measured)} measured actions; "
             "at least 2 are required."
-        )
-    for trial in trials:
-        if set(trial.params) != set(JOINTS):
-            raise ValueError(
-                f"Warm-start trial {trial.trial_id} "
-                "must contain all joint angles."
-            )
-        build_pose_replay_config(
-            pose_deg=[trial.params[joint] for joint in JOINTS],
-            obs_polling_freq=obs_polling_freq,
-            foil_config=foil_config,
         )
     return {
         "env_wrapper_config": _env_wrapper_config(obs_polling_freq),
         "actuator_node": Nodes.FOIL,
         "forces_topic": Topics.LOADCELL_FORCES,
-        "foil": dict(foil_config),
         "artifacts_dir": artifacts_dir,
         "warm_start": warm_start,
         "beacon": {"init_size": 2, **beacon},

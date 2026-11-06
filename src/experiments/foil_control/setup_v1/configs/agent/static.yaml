@@ -1,5 +1,5 @@
-# Hold a configured foil pose after settling during reset.
+# Hold normalized controls after settling during reset.
 type: static
 max_episodes: 2
-# Joint angles in geometric degrees.
-pose_deg: [5.0, 1.45, -5.0, -5.0, -2.32, 5.0, 5.0]
+# One control per joint; the actuator determines the physical angles.
+action: [1.0, 0.29, -1.0, -1.0, -0.464, 1.0, 1.0]

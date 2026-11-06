@@ -1,15 +1,14 @@
 """BEACON agent for foil control, with one fixed pose per episode.
 
 The standard environment runs on simulation or hardware. BEACON proposes
-joint angles; the reset reaches and settles at each pose before its episode.
-Completed trials are logged before the next proposal is selected.
+normalized controls; reset reaches and settles at each pose before measurement.
+Completed trials are logged before selecting the next proposal.
 """
 
 from __future__ import annotations
 
 import signal
 from collections.abc import Sequence
-from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -33,8 +32,6 @@ from experiments.open_loop_optimization.shared.solvers.base import (
     TeamScores,
     Trial,
 )
-from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
-from flowgames.actuation.shared.kstx06plus import tip_within_limit
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -59,30 +56,24 @@ def pose_evaluator(
     action_topic: str,
     actuator_node: str,
     forces_topic: str,
-    max_angle_deg: Sequence[float] | np.ndarray | None = None,
 ) -> EpisodeEvaluator:
     """Adapt foil commands and force observations to an episode evaluator.
 
     Args:
         env: The standard experiment environment.
-        action_topic: Topic accepting normalized joint angles.
+        action_topic: Topic accepting normalized controls.
         actuator_node: Component receiving candidate reset commands.
         forces_topic: Observation topic carrying lift and drag in mN.
-        max_angle_deg: Per-joint normalization scales from the actuator config.
 
     Returns:
         An evaluator holding one pose per episode and returning mean forces
         and their standard deviations.
     """
-    scales = np.asarray(
-        foil_config.load_foil_config().max_angle_deg
-        if max_angle_deg is None
-        else max_angle_deg
-    )
 
     def policy(params: Params) -> dict[str, Any]:
-        angles = np.array([float(params[j]) for j in foil_config.JOINTS])
-        return {action_topic: (angles / scales).astype(np.float32)}
+        return {
+            action_topic: foil_config.trial_action(params).astype(np.float32)
+        }
 
     def summarize(samples: Sequence[EpisodeSample]) -> TeamScores:
         forces = np.array(
@@ -126,9 +117,7 @@ def launch_beacon_agent(
 
     Args:
         config: BEACON's agent config: ``env_wrapper_config``,
-            ``forces_topic``,
-            ``foil``, ``artifacts_dir`` and ``beacon``, the
-            settings passed on to BEACON.
+            ``forces_topic``, ``artifacts_dir`` and ``beacon`` solver settings.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -139,13 +128,11 @@ def launch_beacon_agent(
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
-    foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
     objective = config.get("objective")
     if objective is not None and objective not in foil_config.OBJECTIVES:
         raise ValueError(f"Unknown foil objective: {objective!r}")
     settings = foil_config.beacon_config(
         artifacts_dir,
-        foil=foil,
         outputs=(
             ("mean_reward",)
             if objective == "mean_reward"
@@ -157,9 +144,6 @@ def launch_beacon_agent(
         "BeaconSolver",
         SOLVERS["beacon"](
             settings,
-            admissible=partial(
-                tip_within_limit, wall_limit_mm=foil.wall_limit_mm
-            ),
             objective=(
                 None if objective is None else foil_config.OBJECTIVES[objective]
             ),
@@ -174,7 +158,6 @@ def launch_beacon_agent(
             action_topic=action_topic,
             actuator_node=config["actuator_node"],
             forces_topic=config["forces_topic"],
-            max_angle_deg=np.asarray(foil.max_angle_deg),
         )
         try:
             solver.run(evaluator)

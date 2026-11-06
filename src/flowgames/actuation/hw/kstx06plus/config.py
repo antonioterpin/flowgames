@@ -251,6 +251,10 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             angle is within this many degrees of it.
         startup_timeout_s: Upper bound on each wait during startup, such as
             for every joint's first telemetry.
+        action_mapping: ``independent`` scales each normalized joint action
+            by its angle limit. ``sequential`` conditions each joint's range
+            on earlier choices and the remaining joints' feasible completions.
+            Requires the complete foil and a wall limit.
         wall_limit_mm: Maximum lateral displacement of the final link tip
             for a target pose, capped at ``WALL_LIMIT_CEILING_MM``. Targets
             beyond the limit use the selected correction method. ``None``
@@ -280,6 +284,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     position_tolerance_deg: float = 0.25
     startup_timeout_s: float = 2.0
     wall_limit_mm: float | None = None
+    action_mapping: str = "independent"
+
     wall_violation: str = "scale"
     on_overcurrent: str = "stop"
     max_overcurrent_trips: int = 3
@@ -305,6 +311,15 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         _coerce_bitrate(self)
         nodes = _coerce_joint_nodes(self)
         _coerce_joint_signs(self, nodes)
+        if self.action_mapping not in ("independent", "sequential"):
+            raise ValueError(
+                "action_mapping must be 'independent' or 'sequential'."
+            )
+        if self.action_mapping == "sequential" and self.wall_limit_mm is None:
+            raise ValueError(
+                "Sequential action mapping requires wall_limit_mm."
+            )
+
         if self.wall_violation not in ("scale", "project"):
             raise ValueError("wall_violation must be 'scale' or 'project'.")
         if self.wall_limit_mm is not None:

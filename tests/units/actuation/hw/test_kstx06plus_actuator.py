@@ -41,6 +41,7 @@ from flowgames.actuation.hw.kstx06plus.protocol import (
 )
 from flowgames.actuation.shared import kstx06plus_wall as wall_module
 from flowgames.actuation.shared.kstx06plus import link_tip_mm
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.actuation.shared.kstx06plus_wall import (
     project_into_wall,
     scale_into_wall,
@@ -1760,6 +1761,57 @@ def test_a_pose_past_the_wall_in_the_joints_motion_is_never_streamed(
     said = [str(c[0][0]) for c in spy_logger.info.call_args_list]
     held = [line for line in said if "setpoint" in line]
     assert len(held) == 1, f"The first pose held back is said once: {said}"
+
+
+@pytest.mark.parametrize("node_keys", [False, True])
+def test_sequential_controls_use_geometric_order_and_preserve_targets(
+    make_actuator: Callable[..., ActuatorKstx06Plus], node_keys: bool
+) -> None:
+    """Reordered command nodes and mounting signs preserve the same pose."""
+    nodes = (105, 101, 107, 103, 104, 106, 102)
+    limits = (6.0, 10.0, 5.0, 8.0, 7.0, 4.0, 9.0)
+    actuator = make_actuator(
+        joint_nodes=nodes,
+        joint_signs=None,
+        max_angle_deg=limits,
+        wall_limit_mm=12.0,
+        action_mapping="sequential",
+    )
+    by_node: dict[int, float] = dict(
+        zip(nodes, [1.0, 0.8, -1.0, 0.4, -0.5, 0.2, 0.7], strict=True)
+    )
+    command = (
+        by_node
+        if node_keys
+        else {i: by_node[node] for i, node in enumerate(nodes)}
+    )
+    mapper = JointActionMap(
+        [limits[nodes.index(node)] for node in NODES],
+        action_mapping="sequential",
+        wall_limit_mm=12.0,
+    )
+    expected = mapper.decode([by_node[node] for node in NODES])
+    actuator.apply(command)
+    np.testing.assert_allclose(
+        [actuator._targets[node] * actuator._signs[node] for node in NODES],
+        expected,
+        atol=1e-10,
+    )
+    before = np.array(
+        [actuator._targets[node] * actuator._signs[node] for node in NODES]
+    )
+    with pytest.raises(ValueError, match="every foil joint"):
+        actuator.apply({nodes[0]: 0.2})
+    np.testing.assert_array_equal(
+        [actuator._targets[node] * actuator._signs[node] for node in NODES],
+        before,
+    )
+    actuator.apply(dict.fromkeys(nodes, 0.0))
+    np.testing.assert_allclose(
+        [actuator._targets[node] * actuator._signs[node] for node in NODES],
+        0,
+        atol=1e-12,
+    )
 
 
 @pytest.mark.parametrize("nodes", [NODES, tuple(reversed(NODES))])

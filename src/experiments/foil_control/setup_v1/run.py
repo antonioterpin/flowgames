@@ -31,11 +31,11 @@ from omegaconf import DictConfig, OmegaConf
 from experiments.foil_control.setup_v1.build_config import build_env_config
 from experiments.foil_control.setup_v1.configs.agents import (
     Agents,
+    build_action_replay_config,
     build_agents_config,
     build_beacon_agent_config,
     build_dreamer_agent_config,
     build_ldmax_analysis_agent_config,
-    build_pose_replay_config,
     build_ppo_agent_config,
     build_repeatability_agent_config,
     build_static_agent_config,
@@ -103,7 +103,6 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
     max_steps_per_episode: int,
     output_dir: str,
     obs_polling_freq: float,
-    foil_config: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -112,7 +111,6 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         max_steps_per_episode: Steps per episode.
         output_dir: The run's output folder.
         obs_polling_freq: Configured observation polling rate.
-        foil_config: Resolved actuator settings shared with the foil node.
 
     Returns:
         The agent's process config.
@@ -147,13 +145,11 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
     if agent_type == "static":
         return build_static_agent_config(
             obs_polling_freq=obs_polling_freq,
-            pose_deg=[float(angle) for angle in agent["pose_deg"]],
-            foil_config=foil_config,
+            action=agent["action"],
         )
     if agent_type == "beacon":
         return build_beacon_agent_config(
             obs_polling_freq=obs_polling_freq,
-            foil_config=foil_config,
             artifacts_dir=output_dir,
             objective=agent.get("objective"),
             beacon={
@@ -167,18 +163,14 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
                 raise ValueError("agent.beacon_run must name a measured run")
             return build_repeatability_agent_config(
                 beacon_run=str(beacon_run),
-                foil_config=foil_config,
                 obs_polling_freq=obs_polling_freq,
             )
-        return build_pose_replay_config(
+        return build_action_replay_config(
             obs_polling_freq=obs_polling_freq,
-            pose_deg=[float(angle) for angle in agent["pose_deg"]],
-            foil_config=foil_config,
+            action=agent["action"],
         )
     if agent_type == "ldmax_analysis":
-        return _ldmax_analysis_config(
-            agent, output_dir, foil_config, obs_polling_freq
-        )
+        return _ldmax_analysis_config(agent, output_dir, obs_polling_freq)
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
         "'dreamer', 'beacon', 'static', 'replay' and 'ldmax_analysis'."
@@ -188,7 +180,6 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
 def _ldmax_analysis_config(
     agent: Mapping[str, Any],
     output_dir: str,
-    foil_config: Mapping[str, Any],
     obs_polling_freq: float,
 ) -> dict[str, Any]:
     """The L/D analysis's config, its files in the run's own folder.
@@ -196,7 +187,6 @@ def _ldmax_analysis_config(
     Args:
         agent: The run config's ``agent`` section.
         output_dir: The run's output folder.
-        foil_config: Resolved actuator settings.
         obs_polling_freq: Configured polling rate.
 
     Returns:
@@ -213,7 +203,6 @@ def _ldmax_analysis_config(
         )
     return build_ldmax_analysis_agent_config(
         warm_start=str(warm_start),
-        foil_config=foil_config,
         obs_polling_freq=obs_polling_freq,
         artifacts_dir=output_dir,
         beacon={
@@ -260,7 +249,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
         obs_polling_freq=obs_polling_freq,
-        foil_config=foil_config,
     )
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
@@ -293,9 +281,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             reference=config["reference"] if reset_home else None,
             reset_home=reset_home,
             reset_foil_targets=(
-                agent_config.get("pose_action")
-                if agent_type == "replay"
-                else None
+                agent_config.get("action") if agent_type == "replay" else None
             ),
             reset_agent=(
                 Agents.AGENT_0

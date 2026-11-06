@@ -11,20 +11,24 @@ from experiments.foil_control.setup_v1.repeatability import ldmax_trial
 def test_selects_measured_trial_with_reward_drag_floor(tmp_path: Path) -> None:
     """Keep the original trial, including its parameters and extra fields."""
     records = [
-        {"trial_id": "unmeasured", "params": {}, "scores": {}},
+        {
+            "trial_id": "unmeasured",
+            "params": {f"action_{i}": 0.0 for i in range(1, 8)},
+            "scores": {},
+        },
         {
             "trial_id": "nonfinite",
-            "params": {},
+            "params": {f"action_{i}": 0.0 for i in range(1, 8)},
             "scores": {"lift_mn": float("nan"), "drag_mn": 1.0},
         },
         {
             "trial_id": "small_drag",
-            "params": {},
+            "params": {f"action_{i}": 0.0 for i in range(1, 8)},
             "scores": {"lift_mn": 3.0, "drag_mn": 0.2},
         },
         {
             "trial_id": "best",
-            "params": {"joint_1": 2.0},
+            "params": {f"action_{i}": 0.2 for i in range(1, 8)},
             "scores": {"lift_mn": 60.0, "drag_mn": 12.0},
             "extra": {"acquisition": "novelty"},
         },

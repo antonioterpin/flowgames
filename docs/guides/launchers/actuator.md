@@ -65,6 +65,37 @@ config = {
 }
 ```
 
+## Foil action mapping
+
+The KSTX06plus node accepts `action_mapping: independent` (the default) or
+`action_mapping: sequential`. Set this in the component's actuator config.
+For the foil experiment, the launcher override is:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+    +foil.action_mapping=sequential
+```
+
+Both modes take normalized actions in `[-1, 1]` and use the configured
+`max_angle_deg` for each joint. Independent mapping multiplies each action
+by that joint's limit. Sequential mapping selects the joints in geometric
+order. Each action spans the range allowed by the earlier choices while
+leaving a feasible completion for the remaining joints. Later actions preserve
+earlier choices.
+
+Sequential mapping requires all foil joints, a positive `wall_limit_mm`,
+and a complete joint command at every step. Every complete normalized
+action maps to a target within the joint bounds and the final link tip's
+lateral limit. Whole-surface clearance requires additional geometry.
+The existing wall guard also checks the setpoints sent during motion.
+
+The receiving actuator applies the same mapping in simulation and on hardware.
+Search, static and repeatability agents send normalized controls unchanged,
+including reset commands. An all-zero action keeps the neutral pose.
+Saved normalized actions depend on the
+mapping and actuator limits used to record them; use those same settings
+when replaying them.
+
 ## Source
 
 [`src/flowgames/actuation/actuator_launcher.py`](https://github.com/antonioterpin/flowgames/blob/main/src/flowgames/actuation/actuator_launcher.py)
