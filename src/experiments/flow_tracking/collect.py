@@ -380,6 +380,11 @@ def validate_record(
     if len(parities) != 1:
         raise ValueError("Illumination phase changed within recording.")
     indices = np.flatnonzero(blocks[:-1] % 2 == parities.pop())
+    if count % 2 and len(indices) != count // 2:
+        raise ValueError(
+            f"Expected {count // 2} complete pairs from {count} frames; "
+            f"found {len(indices)}."
+        )
     return dict(
         pair_indices=indices.tolist(),
         pair_count=len(indices),

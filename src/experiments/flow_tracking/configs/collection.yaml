@@ -4,7 +4,7 @@ paper_cylinder_motor_ids: [5, 3, 4]
 propeller_rpm: [-200, 200]
 cylinder_max_rpm: 150
 settle_seconds: 30
-frame_count: 3600
+frame_count: 3601
 frame_rate: 60
 feedback_tolerance_rpm: 30
 train_repeats: 3
