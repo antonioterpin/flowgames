@@ -127,7 +127,9 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 
-def build_network_config(*, network_camera: bool = False, vision: bool = False) -> TinyNetworkConfig:
+def build_network_config(
+    *, network_camera: bool = False, vision: bool = False
+) -> TinyNetworkConfig:
     """Build the foil network with independent vision and recording nodes.
 
     Args:
@@ -156,4 +158,4 @@ def build_network_config(*, network_camera: bool = False, vision: bool = False) 
     return TinyNetworkConfig.load_from_config(config=config)
 
 
-NETWORK_CONFIG = build_network_config()
+NETWORK_CONFIG = build_network_config(vision=True)

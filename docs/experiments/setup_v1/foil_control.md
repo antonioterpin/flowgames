@@ -389,7 +389,8 @@ output paths and timing limitations.
 
 The node endpoints are configured by `FLOWGAMES_ENVIRONMENT_PORT`,
 `FLOWGAMES_FOIL_PORT`, `FLOWGAMES_LOADCELL_PORT`,
-`FLOWGAMES_PROPELLERS_PORT` and `FLOWGAMES_NETWORK_CAMERA_PORT`.
+`FLOWGAMES_PROPELLERS_PORT`, `FLOWGAMES_VISION_PORT` and
+`FLOWGAMES_NETWORK_CAMERA_PORT`.
 `FLOWGAMES_AGENT_RPC_PORT` configures the agent-environment endpoint.
 
 ## Reference collection

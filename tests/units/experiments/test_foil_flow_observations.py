@@ -312,3 +312,55 @@ def test_invalid_observation_modifications(changes: dict, message: str) -> None:
         resolve_observations({"type": "ppo", **changes}, 10)
     with pytest.raises(ValueError, match="must be positive"):
         resolve_observations({"type": "ppo"}, 0)
+
+
+@pytest.mark.parametrize("mode", ["none", "image", "video"])
+@pytest.mark.parametrize("zero_flow", [False, True])
+def test_flow_observations_and_recording_are_independent(
+    mode: str, zero_flow: bool
+) -> None:
+    """Flow masking only removes PIV; recording keeps its own lifecycle."""
+    run = _run(
+        "agent=dreamer",
+        "agent.add_observations=[flow]",
+        f"agent.zero_observations={'[flow]' if zero_flow else '[]'}",
+        f"network_camera.mode={mode}",
+        "+network_camera.camera_config.url=srt://recorder:8500",
+    )
+    for name, enabled, topic, launcher in (
+        (Nodes.VISION, not zero_flow, Topics.VISION_CMD, "launch_camera"),
+        (
+            Nodes.NETWORK_CAMERA,
+            mode != "none",
+            Topics.NETWORK_CAMERA_CMD,
+            "launch_recording",
+        ),
+    ):
+        assert (
+            name in run.process_configs
+        ) == enabled, "Start each requested role independently"
+        assert (
+            name in run.network_config.nodes
+        ) == enabled, "Network nodes follow active roles"
+        assert (
+            name in run.env_config["command_topics"]
+        ) == enabled, "Only active roles receive lifecycle commands"
+        if enabled:
+            assert (
+                run.process_configs[name]["launch_fn_name"] == launcher
+            ), "Keep role-specific launchers"
+            assert (
+                run.env_config["command_topics"][name] == topic
+            ), "Use separate command topics"
+    if mode != "none":
+        recording = run.process_configs[Nodes.NETWORK_CAMERA]["config"]
+        assert (
+            recording["camera_config"]["url"] == "srt://recorder:8500"
+        ), "Keep recording overrides independent"
+        assert (
+            "ff_estimator_config" not in recording
+        ), "The recorder has no flow estimator"
+    if not zero_flow:
+        vision = run.process_configs[Nodes.VISION]["config"]
+        assert vision["publish"]["flow"], "Keep the policy's live flow input"
+        assert "mode" not in vision, "PIV has no episode recording mode"
