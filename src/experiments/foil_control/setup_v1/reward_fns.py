@@ -16,32 +16,36 @@ from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.filters import StdFilter
 
 
-def reward_lift_to_drag(state: FlowGamesEnvironmentState) -> float:
-    """The latest lift over drag, drag floored at 1 mN.
-
-    Args:
-        state: The environment's state, holding the load cell's latest
-            ``[lift, drag]`` in mN.
-
-    Returns:
-        Lift over drag.
-
-    Raises:
-        ValueError: If no forces have arrived, or they are not finite.
-    """
+def _forces(state: FlowGamesEnvironmentState) -> tuple[float, float]:
+    """Read finite lift and drag in mN for every foil reward."""
     forces = state.latest_measurements.get(Topics.LOADCELL_FORCES)
     if forces is None:
         raise ValueError(
-            f"lift_to_drag needs the load cell's forces on "
+            f"Foil rewards need the load cell's forces on "
             f"{Topics.LOADCELL_FORCES!r}, but none have arrived."
         )
     lift, drag = (float(force) for force in np.asarray(forces, dtype=float))
     if not (np.isfinite(lift) and np.isfinite(drag)):
         raise ValueError(
-            f"lift_to_drag needs finite forces, got lift {lift} and drag "
+            f"Foil rewards need finite forces, got lift {lift} and drag "
             f"{drag} mN."
         )
-    return lift_to_drag(lift, drag)
+    return lift, drag
+
+
+def reward_lift_to_drag(state: FlowGamesEnvironmentState) -> float:
+    """Return measured lift over drag, with drag floored at 1 mN."""
+    return lift_to_drag(*_forces(state))
+
+
+def reward_lift_max(state: FlowGamesEnvironmentState) -> float:
+    """Maximize measured lift in mN."""
+    return _forces(state)[0]
+
+
+def reward_drag_min(state: FlowGamesEnvironmentState) -> float:
+    """Maximize negative measured drag in mN to minimize drag."""
+    return -_forces(state)[1]
 
 
 def reward_lift_to_drag_std(
@@ -49,6 +53,7 @@ def reward_lift_to_drag_std(
     *,
     average_readings: int,
     window_readings: int,
+    minimize: bool = False,
 ) -> float:
     """Return rolling L/D fluctuation after a moving average.
 
@@ -59,9 +64,10 @@ def reward_lift_to_drag_std(
         state: Environment state with the load-cell forces and agent history.
         average_readings: Reward samples in the preliminary moving average.
         window_readings: Smoothed rewards in the standard-deviation window.
+        minimize: Negate the fluctuation reward to minimize it.
 
     Returns:
-        Standard deviation of smoothed L/D, zero for the first sample.
+        Signed standard deviation of smoothed L/D, zero for the first sample.
     """
     ratio = np.asarray(reward_lift_to_drag(state), dtype=float)
     key = "lift_to_drag_std_filter"
@@ -73,7 +79,8 @@ def reward_lift_to_drag_std(
                 StdFilter(window_readings),
             ]
         )
-    return float(state.extra[key](ratio))
+    spread = float(state.extra[key](ratio))
+    return -spread if minimize else spread
 
 
 def build_reward_fns(
@@ -96,9 +103,17 @@ def build_reward_fns(
             raise ValueError(f"reward.{name} must be a positive integer")
     return {
         "lift_to_drag": reward_lift_to_drag,
+        "lift_max": reward_lift_max,
+        "drag_min": reward_drag_min,
         "lift_to_drag_std": partial(
             reward_lift_to_drag_std,
             average_readings=config["average_readings"],
             window_readings=config["window_readings"],
+        ),
+        "lift_to_drag_std_min": partial(
+            reward_lift_to_drag_std,
+            average_readings=config["average_readings"],
+            window_readings=config["window_readings"],
+            minimize=True,
         ),
     }

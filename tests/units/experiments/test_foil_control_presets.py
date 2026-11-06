@@ -1,0 +1,166 @@
+"""Composable foil objectives, action corrections and open-loop replay."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, cast
+
+import numpy as np
+import pytest
+from hydra import compose, initialize_config_module
+from omegaconf import OmegaConf
+
+from experiments.foil_control.setup_v1.configs.agents import Agents
+from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
+from experiments.foil_control.setup_v1.run import build_run
+from experiments.shared.agents.replay.launcher import ReplayPolicy
+from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
+
+
+def _config(*overrides: str) -> dict[str, Any]:
+    with initialize_config_module(
+        config_module="experiments.foil_control.setup_v1.configs",
+        version_base=None,
+    ):
+        config = compose(config_name="config", overrides=list(overrides))
+    return cast(dict[str, Any], OmegaConf.to_container(config, resolve=True))
+
+
+@pytest.mark.parametrize(
+    "agent", ["beacon", "replay", "dreamer", "dreamer_cpu"]
+)
+@pytest.mark.parametrize("correction", ["scale", "project"])
+@pytest.mark.parametrize(
+    ("objective", "expected"),
+    [
+        ("lift_to_drag", [10.0, 6.0]),
+        ("lift_max", [10.0, 12.0]),
+        ("drag_min", [-0.5, -2.0]),
+        ("lift_to_drag_std_min", [0.0, -2.0]),
+    ],
+)
+def test_all_presets_deliver_the_selected_reward(
+    tmp_path: Path,
+    agent: str,
+    correction: str,
+    objective: str,
+    expected: list[float],
+) -> None:
+    """Every combination keeps reward direction and actuator correction."""
+    run = build_run(
+        _config(
+            f"agent={agent}",
+            f"objective={objective}",
+            f"action={correction}",
+            "reward.average_readings=1",
+            "reward.window_readings=2",
+        ),
+        output_dir=str(tmp_path),
+    )
+    process = run.process_configs[Agents.AGENT_0]
+    agent_type = "dreamer" if agent == "dreamer_cpu" else agent
+    assert process["launch_fn_name"] == (
+        f"launch_{agent_type}_agent"
+    ), "The objective must preserve the selected agent"
+    if agent == "beacon":
+        assert process["config"]["objective"] == (
+            "mean_reward"
+        ), "BEACON must optimize the selected environment reward"
+    foil = run.process_configs[Nodes.FOIL]["config"]
+    assert foil["wall_violation"] == correction, "Apply the selected correction"
+    assert (
+        foil["action_mapping"] == "independent"
+    ), "Correct independent targets"
+    state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
+    reward = run.reward_fns[run.agents_config.agents[Agents.AGENT_0].reward_fn]
+    actual = []
+    for forces in ([10.0, 0.5], [12.0, 2.0]):
+        state = state.update_latest_measure(Topics.LOADCELL_FORCES, forces)
+        actual.append(reward(state))
+        state = state.update_agent(
+            Agents.AGENT_0, observation=dict(state.latest_measurements)
+        )
+    assert actual == pytest.approx(
+        expected
+    ), "Rewards must have the intended sign"
+
+
+@pytest.mark.parametrize("source", ["action", "csv", "npz", "events"])
+@pytest.mark.parametrize("correction", ["scale", "project"])
+def test_replay_settles_at_the_first_action_and_plays_the_sequence(
+    tmp_path: Path, source: str, correction: str
+) -> None:
+    """Fixed controls and saved trajectories share normalized reset/actions."""
+    initial = [0.1 * i for i in range(1, 8)]
+    final = [-value for value in initial]
+    names = [f"action_{i}" for i in range(1, 8)]
+    overrides = [
+        "agent=replay",
+        "objective=drag_min",
+        f"action={correction}",
+        "reference=null",
+    ]
+    if source == "action":
+        overrides.append(f"agent.action={initial}")
+    else:
+        path = tmp_path / ("actions.npz" if source == "npz" else "actions.csv")
+        if source == "npz":
+            np.savez(
+                path,
+                allow_pickle=False,
+                **dict(
+                    zip(names, zip(initial, final, strict=True), strict=True)
+                ),
+            )
+        elif source == "csv":
+            path.write_text(
+                ",".join(names)
+                + "\n"
+                + ",".join(map(str, initial))
+                + "\n"
+                + ",".join(map(str, final))
+                + "\n"
+            )
+        else:
+            path.write_text(
+                "t,motor,value\n"
+                + "".join(
+                    f"{t},{name},{value}\n"
+                    for t, values in [(0, initial), (0.5, final)]
+                    for name, value in zip(names, values, strict=True)
+                )
+            )
+        overrides.append(f"agent.trajectory_path={path}")
+        if source != "events":
+            overrides.append("agent.rate_hz=2")
+    run = build_run(_config(*overrides), output_dir=str(tmp_path))
+    config = run.process_configs[Agents.AGENT_0]["config"]
+    reset_pose = run.env_config["reset_spec"][2][0][1].data["values"]
+    np.testing.assert_allclose(reset_pose, initial)
+    policy = ReplayPolicy(config)
+    for step, elapsed in enumerate([0.0, 0.5, 10.0]):
+        actions = policy(step, elapsed)
+        assert (
+            actions is not None
+        ), "Replay holds the last action after exhaustion"
+        expected = initial if step == 0 or source == "action" else final
+        np.testing.assert_allclose(actions[Topics.FOIL_TARGET_ANGLES], expected)
+
+
+def test_std_minimization_restarts_at_each_episode(tmp_path: Path) -> None:
+    """Minimizing fluctuations preserves episode-local filter history."""
+    run = build_run(
+        _config("objective=lift_to_drag_std_min", "reward.average_readings=1"),
+        output_dir=str(tmp_path),
+    )
+    reward = run.reward_fns["lift_to_drag_std_min"]
+    state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
+    for lift in [0.0, 4.0]:
+        state = state.update_latest_measure(Topics.LOADCELL_FORCES, [lift, 1.0])
+        value = reward(state)
+        state = state.update_agent(
+            Agents.AGENT_0, observation=dict(state.latest_measurements)
+        )
+    assert value < 0, "Fluctuations must be penalized"
+    state = state.update_agent(Agents.AGENT_0, observation={})
+    assert reward(state) == 0, "The next episode must start a fresh window"

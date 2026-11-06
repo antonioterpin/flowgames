@@ -1,0 +1,4 @@
+# @package _global_
+mode: lift_to_drag
+agent:
+  objective: mean_reward

@@ -168,6 +168,9 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         return build_action_replay_config(
             obs_polling_freq=obs_polling_freq,
             action=agent["action"],
+            trajectory_path=agent.get("trajectory_path"),
+            rate_hz=agent.get("rate_hz"),
+            on_exhausted=agent.get("on_exhausted", "hold"),
         )
     if agent_type == "ldmax_analysis":
         return _ldmax_analysis_config(agent, output_dir, obs_polling_freq)

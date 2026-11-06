@@ -1,0 +1,8 @@
+# Hold normalized controls, or replay a file when trajectory_path is set.
+type: replay
+max_episodes: 2
+action: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+trajectory_path: null
+# Set a rate for dense CSV/NPZ files; leave null for timestamped events.
+rate_hz: null
+on_exhausted: hold

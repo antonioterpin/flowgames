@@ -1105,14 +1105,20 @@ def test_fluctuation_reward_uses_existing_agents_without_log_readback(
 
 
 @pytest.mark.integration
-def test_fluctuation_reward_search_runs_in_simulation(tmp_path: Path) -> None:
+@pytest.mark.parametrize("minimize", [False, True])
+def test_fluctuation_reward_search_runs_in_simulation(
+    tmp_path: Path, minimize: bool
+) -> None:
     """BEACON scores complete episodes from the environment's std reward."""
     pytest.importorskip("neuralfoil")
     run_dir = _run_in_simulation(
         tmp_path,
         "agent=beacon",
-        "agent.objective=mean_reward",
-        "mode=lift_to_drag_std",
+        *(
+            ["objective=lift_to_drag_std_min", "action=project"]
+            if minimize
+            else ["agent.objective=mean_reward", "mode=lift_to_drag_std"]
+        ),
         "reward.average_readings=3",
         "reward.window_readings=7",
         "agent.budget=3",
@@ -1137,11 +1143,50 @@ def test_fluctuation_reward_search_runs_in_simulation(tmp_path: Path) -> None:
         assert record["scores"]["mean_reward"] == pytest.approx(
             np.mean(values)
         ), "The solver uses the exact rewards delivered by the environment"
-        assert record["scores"]["mean_reward"] > 0, "Measure L/D variation"
+        direction = -1 if minimize else 1
+        assert (
+            direction * record["scores"]["mean_reward"] > 0
+        ), "Score L/D variation in the selected optimization direction"
     assert (
         records[-1]["extra"]["acquisition_mode"] == "mean_reward"
     ), "Use reward acquisition after the initial two candidates"
     _assert_progress_metrics(run_dir, "scores/mean_reward", len(records))
+
+
+@pytest.mark.integration
+def test_replay_preset_runs_saved_sequence_in_simulation(
+    tmp_path: Path,
+) -> None:
+    """Replay saved controls through resets, actuator mapping and rewards."""
+    trajectory = tmp_path / "actions.npz"
+    np.savez(
+        trajectory,
+        allow_pickle=False,
+        **{f"action_{i}": [0.1, -0.1] for i in range(1, 8)},
+    )
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=replay",
+        f"agent.trajectory_path={trajectory}",
+        "agent.rate_hz=2",
+        "objective=drag_min",
+        "action=scale",
+        "+simulation.sim_params.aero_model=constant",
+        "+simulation.sim_params.cl=0.5",
+        "+simulation.sim_params.cd=0.1",
+    )
+    assert _logged_rewards(run_dir / "log.jsonl") == {
+        0: _SIM_EPISODE_STEPS,
+        1: _SIM_EPISODE_STEPS,
+    }, "Replay must complete and record both episodes"
+    rewards = [
+        event["payload"]["agent0/reward"]
+        for line in (run_dir / "log.jsonl").read_text().splitlines()
+        if "agent0/reward" in (event := json.loads(line)).get("payload", {})
+    ]
+    assert all(
+        value < 0 for value in rewards
+    ), "Minimize measured positive drag"
 
 
 @pytest.mark.parametrize("field", ["average_readings", "window_readings"])

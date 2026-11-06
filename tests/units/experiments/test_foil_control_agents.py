@@ -287,7 +287,16 @@ def test_the_reward_floors_drag_at_1_mn(reward_fns: dict[str, Any]) -> None:
     [None, [math.nan, 9.9], [159.0, math.nan], [math.inf, 9.9]],
     ids=["missing", "lift-nan", "drag-nan", "lift-inf"],
 )
-@pytest.mark.parametrize("mode", ["lift_to_drag", "lift_to_drag_std"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "lift_to_drag",
+        "lift_max",
+        "drag_min",
+        "lift_to_drag_std",
+        "lift_to_drag_std_min",
+    ],
+)
 def test_the_reward_refuses_a_step_without_finite_forces(
     forces: Any, mode: str, reward_fns: dict[str, Any]
 ) -> None:
