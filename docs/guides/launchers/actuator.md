@@ -90,10 +90,18 @@ lateral limit. Whole-surface clearance requires additional geometry.
 The existing wall guard also checks the setpoints sent during motion.
 
 The receiving actuator applies the same mapping in simulation and on hardware.
+`offset_deg` adds a fixed geometric offset in `joint_nodes` order.
+`max_displacement_deg` clips the decoded command before adding the offset;
+both accept a scalar or per-joint values. Commands are then capped at the
+physical +/-10 degree ceiling and passed through the existing wall correction.
+Wall correction may move the result outside the displacement cap; its bounds
+and algorithms are unchanged. Startup still holds the measured pose, and
+shutdown returns to physical zero.
 Search, static and repeatability agents send normalized controls unchanged,
-including reset commands. An all-zero action keeps the neutral pose.
+including reset commands. An all-zero action targets the offset pose (neutral
+by default), subject to wall correction.
 Saved normalized actions depend on the
-mapping and actuator limits used to record them; use those same settings
+mapping, offset and actuator limits used to record them; use those same settings
 when replaying them.
 
 ## Source

@@ -206,6 +206,26 @@ def _coerce_joint_limit(
     object.__setattr__(config, field, per_joint)
 
 
+def _coerce_command_offsets(
+    config: ActuatorConfigKstx06Plus, n_joints: int
+) -> None:
+    """Normalize fixed offsets and nonnegative displacement caps."""
+    for field in ("offset_deg", "max_displacement_deg"):
+        value = getattr(config, field)
+        values = (
+            value if isinstance(value, (list, tuple)) else [value] * n_joints
+        )
+        if len(values) != n_joints or any(not is_number(v) for v in values):
+            raise ValueError(f"{field} requires one finite number per joint.")
+        if field == "offset_deg" and any(
+            abs(v) > JOINT_ANGLE_LIMIT_DEG for v in values
+        ):
+            raise ValueError("offset_deg exceeds the joint travel limit.")
+        if field == "max_displacement_deg" and any(v < 0 for v in values):
+            raise ValueError("max_displacement_deg must be non-negative.")
+        object.__setattr__(config, field, tuple(float(v) for v in values))
+
+
 # Supported responses to an over-current trip.
 _OVERCURRENT_ROUTINES = ("stop", "continue")
 
@@ -214,9 +234,9 @@ _OVERCURRENT_ROUTINES = ("stop", "continue")
 class ActuatorConfigKstx06Plus(ActuatorConfig):
     """Configuration for the KSTX06plus position-controlled joints.
 
-    A normalized command ``u`` in [-1, 1] for joint ``i`` targets the angle
-    ``u * max_angle_deg[i]``; the driver multiplies by ``joint_signs[i]``
-    on the wire, for servos whose axes are mounted the other way round.
+    Decoded commands are clipped, shifted by the fixed offset and checked
+    against physical limits. The driver applies ``joint_signs[i]`` on the
+    wire for servos whose axes are mounted the other way round.
 
     Attributes:
         channel: Kvaser CAN channel index (0-based).
@@ -228,10 +248,14 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             order. Defaults to, and must equal, how each listed joint is
             mounted (``JOINT_MOUNTING_SIGNS``): a wrong sign would mirror
             its joint without any error.
-        max_angle_deg: Angle reached at a normalized command of +/-1, in
-            degrees. A scalar is broadcast to every joint. Defaults to
+        max_angle_deg: Command amplitude at +/-1 before clipping and offset,
+            in degrees. A scalar is broadcast to every joint. Defaults to
             ``JOINT_ANGLE_DEFAULT_DEG``; each value is capped at
             ``JOINT_ANGLE_LIMIT_DEG``.
+        offset_deg: Fixed geometric offset added to commands, in joint_nodes
+            order. A scalar applies to every joint; defaults to zero.
+        max_displacement_deg: Per-joint command displacement cap before adding
+            the offset and applying wall correction. A scalar applies to all.
         max_velocity_deg_s: Highest speed of each joint's setpoint, in
             deg/s. A scalar is broadcast to every joint. Each value is
             capped at ``JOINT_VELOCITY_LIMIT_DEG_S``.
@@ -271,6 +295,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     joint_nodes: tuple[int, ...] | None = None
     joint_signs: tuple[int, ...] | None = None
     max_angle_deg: tuple[float, ...] | float = JOINT_ANGLE_DEFAULT_DEG
+    offset_deg: tuple[float, ...] | float = 0.0
+    max_displacement_deg: tuple[float, ...] | float = JOINT_ANGLE_LIMIT_DEG
     max_velocity_deg_s: tuple[float, ...] | float = JOINT_VELOCITY_LIMIT_DEG_S
     max_acceleration_deg_s2: tuple[float, ...] | float = (
         JOINT_ACCELERATION_LIMIT_DEG_S2
@@ -307,6 +333,7 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         _coerce_bitrate(self)
         nodes = _coerce_joint_nodes(self)
         _coerce_joint_signs(self, nodes)
+        _coerce_command_offsets(self, len(nodes))
         if self.action_mapping not in ("independent", "sequential"):
             raise ValueError(
                 "action_mapping must be 'independent' or 'sequential'."

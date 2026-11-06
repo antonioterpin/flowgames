@@ -52,13 +52,13 @@ def build_env_config(
         training_run_name: Name identifying this training run.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Maximum number of steps per episode.
-        reset_settle_s: Wait after every reset pose, including neutral.
+        reset_settle_s: Wait after every reset pose, including zero commands.
         experiment_name: Name of the experiment.
         propellers: Propeller layout and reset speeds.
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_agent: Agent supplying command steps at each reset.
-        reset_home: Move joints to neutral before the next episode.
-        reference: Topic and duration in seconds for a neutral baseline;
+        reset_home: Send zero joint commands before the next episode.
+        reference: Topic and duration in seconds for a zero-command baseline;
             None skips collection. The mean is stored as <topic>_reference.
 
     Returns:

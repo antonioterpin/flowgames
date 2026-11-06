@@ -395,6 +395,8 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
         "on_overcurrent": foil.on_overcurrent,
         "max_overcurrent_trips": foil.max_overcurrent_trips,
         "max_angle_deg": foil.max_angle_deg,
+        "offset_deg": foil.offset_deg,
+        "max_displacement_deg": foil.max_displacement_deg,
         "wall_limit_mm": foil.wall_limit_mm,
         "wall_violation": foil.wall_violation,
     }, "Log the resolved actuator settings"

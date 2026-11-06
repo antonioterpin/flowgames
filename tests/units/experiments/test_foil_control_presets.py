@@ -29,7 +29,7 @@ def _config(*overrides: str) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "agent", ["beacon", "replay", "dreamer", "dreamer_cpu"]
 )
-@pytest.mark.parametrize("correction", ["scale", "project"])
+@pytest.mark.parametrize("correction", ["scale", "project", "clip"])
 @pytest.mark.parametrize(
     ("objective", "expected"),
     [
@@ -55,6 +55,7 @@ def test_all_presets_deliver_the_selected_reward(
             f"agent={agent}",
             f"objective={objective}",
             f"action={correction}",
+            "+foil.offset_deg=[2,-1,0,0,0,0,0]",
             "reward.average_readings=1",
             "reward.window_readings=2",
             *(
@@ -75,7 +76,26 @@ def test_all_presets_deliver_the_selected_reward(
             "mean_reward"
         ), "BEACON must optimize the selected environment reward"
     foil = run.process_configs[Nodes.FOIL]["config"]
-    assert foil["wall_violation"] == correction, "Apply the selected correction"
+    assert foil["offset_deg"] == [
+        2,
+        -1,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ], "Forward the fixed pose"
+    if correction == "clip":
+        assert (
+            foil["wall_limit_mm"] is None
+        ), "Clip preset uses only joint bounds"
+        assert (
+            foil["max_displacement_deg"] == 1.0
+        ), "Default to a one-degree cap"
+    else:
+        assert (
+            foil["wall_violation"] == correction
+        ), "Apply the selected correction"
     assert (
         foil["action_mapping"] == "independent"
     ), "Correct independent targets"

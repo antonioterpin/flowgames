@@ -128,6 +128,44 @@ def _commands(
     return commands
 
 
+@pytest.mark.parametrize("correction", [None, "scale", "project"])
+@pytest.mark.parametrize("node_keys", [False, True])
+def test_offset_and_clipping_precede_unchanged_wall_correction(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    correction: str | None,
+    node_keys: bool,
+) -> None:
+    """Shift once, in configured joint order, before the existing wall fit."""
+    nodes = NODES[::-1]
+    actuator = make_actuator(
+        joint_nodes=nodes,
+        joint_signs=None,
+        offset_deg=[0, 0, 0, 0, 0, -1, 2],
+        max_displacement_deg=[1, 1, 1, 1, 1, 0, 0.5],
+        wall_limit_mm=2.0 if correction else None,
+        wall_violation=correction or "scale",
+    )
+    expected = np.array([2.5, -1, 1, 1, 1, 1, 1])
+    if correction == "scale":
+        expected, _ = scale_into_wall(expected, 2.0)
+    elif correction == "project":
+        expected = project_into_wall(expected, 2.0, np.full(7, 5.0))
+    command = dict.fromkeys(nodes if node_keys else range(7), 1.0)
+    for update in (command, command, {}):
+        actuator.apply(update)
+        np.testing.assert_allclose(
+            [actuator._targets[n] * s for n, s in zip(NODES, SIGNS)], expected
+        )
+    if correction is None:
+        actuator.apply({101: 0.0})
+        assert (
+            actuator._targets[101] == 2.0
+        ), "Zero command returns to the fixed offset"
+        assert (
+            actuator._targets[102] * SIGNS[1] == -1.0
+        ), "An unlisted joint keeps its target"
+
+
 @pytest.mark.parametrize("direction", [-1.0, 1.0])
 @pytest.mark.parametrize(
     ("limits", "wall_mm"),

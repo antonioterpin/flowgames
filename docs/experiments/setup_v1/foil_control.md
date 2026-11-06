@@ -12,7 +12,7 @@ These three selectors compose independently:
 |---|---|
 | `agent` | `beacon`, `replay`, `dreamer` (`dreamer_cpu` for CPU runs) |
 | `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
-| `action` | `scale`, `project` |
+| `action` | `scale`, `project`, `clip` |
 
 For example, minimize L/D fluctuations with BEACON and projected actions:
 
@@ -33,12 +33,30 @@ standard deviation of L/D, lift, and drag respectively. The
 `drag_min_lift_1pct` preset minimizes drag with a soft lift constraint around
 an explicit target, configured below.
 
-Both action presets map normalized controls independently to joint angles,
-then correct targets that exceed the configured tip clearance. `scale`
+The action presets map normalized controls independently to joint angles.
+`scale` and `project` correct targets beyond the configured tip clearance. `scale`
 uniformly scales the target; `project` projects to the feasible region,
 falling back to scaling if the projection fails. They override machine-local
 mapping/correction defaults. Without these selectors, existing agent and
 actuator defaults remain in effect, including BEACON's novelty search.
+
+To shift commands around a fixed pose, provide `foil.offset_deg` in geometric
+degrees, in `joint_nodes` order. An optional `foil.max_displacement_deg` clips
+each decoded command before adding that offset; both accept a scalar or one
+value per joint. For example:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=beacon objective=lift_max action=clip \
+  '++foil.offset_deg=[3,-2,3,-2,3,-2,3]' ++foil.max_displacement_deg=0.5
+```
+
+`clip` disables the wall constraint and defaults to a +/-1 degree displacement
+cap. The same offset and cap work with `scale` and `project`; those existing
+wall corrections run afterward and may move the final pose outside the local
+cap. There are no shifted wall bounds. Absolute joint travel remains capped
+at +/-10 degrees. Offsets are fixed, not accumulated; a zero command targets
+the offset pose, subject to wall correction. Rewards are unchanged.
 
 ## Drag minimization with a soft lift constraint
 
@@ -99,8 +117,8 @@ Devices remain running between evaluations. The load cell tares once at
 startup, before the flow starts.
 
 Each proposed pose runs for one episode. The reset returns the joints to
-neutral and sets the propeller speeds, waits `reset_settle_s`, and collects
-the configured reference. It then moves to the candidate and waits
+the zero-command pose and sets the propeller speeds, waits `reset_settle_s`,
+and collects the configured reference. It then moves to the candidate and waits
 `reset_settle_s` again. Episode timing and recording start after this sequence.
 `max_steps_per_episode` sets the measurement length. Scores use every episode
 observation, including the initial observation returned by reset.
@@ -304,7 +322,7 @@ For example, `reference.topic=foil.joint_angles reference.duration=2.0`
 measures a baseline for the joint-angle topic. Set `reference=null` to
 disable collection.
 
-Every reset pose uses the same `reset_settle_s` wait, including neutral.
+Every reset pose uses the same `reset_settle_s` wait, including the offset pose.
 Reference collection follows the first pose's settling wait and finishes
 before movement to a fixed or agent-supplied pose. That pose then settles
 for `reset_settle_s` before the episode starts. Searches that move directly

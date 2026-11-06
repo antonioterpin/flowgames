@@ -40,7 +40,10 @@ from flowgames.actuation.hw.kstx06plus.config import (
     ActuatorConfigKstx06Plus,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
+from flowgames.actuation.shared.kstx06plus_actions import (
+    JointActionMap,
+    offset_target,
+)
 from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.actuation.sim.ideal import ActuatorSim
 from flowgames.sim_water_channel.rpc import ChannelStateClient
@@ -144,6 +147,14 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             ValueError: If a key names no joint; then nothing is changed.
         """
         targets = self._to_targets(command)
+        offsets = cast("tuple[float, ...]", self.config.offset_deg)
+        displacements = cast(
+            "tuple[float, ...]", self.config.max_displacement_deg
+        )
+        targets = {
+            joint: offset_target(target, offsets[joint], displacements[joint])
+            for joint, target in targets.items()
+        }
         with self._state:
             if self._soft_wall is not None and targets:
                 targets = self._fit_wall(self._soft_wall, targets)

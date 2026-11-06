@@ -53,6 +53,38 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     return ActuatorConfigKstx06Plus(**values)
 
 
+@pytest.mark.parametrize("correction", [None, "scale", "project"])
+def test_offset_and_clipping_precede_unchanged_wall_correction(
+    make_twin: Callable[..., ActuatorSimKstx06Plus], correction: str | None
+) -> None:
+    """The twin applies the same fixed offset and per-joint caps as hardware."""
+    twin = make_twin(
+        offset_deg=[2, -1, 0, 0, 0, 0, 0],
+        max_displacement_deg=[0.5, 0, 1, 1, 1, 1, 1],
+        wall_limit_mm=2.0 if correction else None,
+        wall_violation=correction or "scale",
+    )
+    expected = np.array([2.5, -1, 1, 1, 1, 1, 1])
+    if correction == "scale":
+        expected, _ = scale_into_wall(expected, 2.0)
+    elif correction == "project":
+        expected = project_into_wall(expected, 2.0, np.full(7, 5.0))
+    commands: tuple[dict[int, float], ...] = (
+        dict.fromkeys(NODES, 1.0),
+        dict.fromkeys(range(7), 1.0),
+        {},
+    )
+    for command in commands:
+        twin.apply(command)
+        np.testing.assert_allclose(twin._targets, expected)
+    if correction is None:
+        twin.apply({101: 0.0}, wait=True)
+        expected[0] = 2.0
+        np.testing.assert_allclose(twin.get_feedback(), expected)
+        twin.stop()
+        np.testing.assert_allclose(twin.get_feedback(), 0, atol=1e-10)
+
+
 @pytest.mark.parametrize("direction", [-1.0, 1.0])
 @pytest.mark.parametrize(
     ("limits", "wall_mm"),

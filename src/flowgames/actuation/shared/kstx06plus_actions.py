@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
+from flowgames.actuation.hw.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
 from flowgames.actuation.shared.kstx06plus import (
     CHAIN_LENGTH_MM,
     JOINT_FRACTIONS,
@@ -14,6 +15,16 @@ from flowgames.actuation.shared.kstx06plus import (
 
 _LENGTHS_MM = np.diff(JOINT_FRACTIONS) * CHAIN_LENGTH_MM
 _ANGLE_TOLERANCE = 1e-10
+
+
+def offset_target(
+    angle_deg: float, offset_deg: float, displacement_deg: float
+) -> float:
+    """Clip displacement, add the offset, and cap physical travel."""
+    delta = max(-displacement_deg, min(displacement_deg, angle_deg))
+    return max(
+        -JOINT_ANGLE_LIMIT_DEG, min(JOINT_ANGLE_LIMIT_DEG, offset_deg + delta)
+    )
 
 
 class JointActionMap:

@@ -7,7 +7,32 @@ import pytest
 
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.shared.kstx06plus import link_tip_mm
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
+from flowgames.actuation.shared.kstx06plus_actions import (
+    JointActionMap,
+    offset_target,
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "offset", "limit", "expected"),
+    [
+        (0, 3, 1, 3),
+        (5, 3, 1, 4),
+        (-5, 3, 1, 2),
+        (0.25, 3, 1, 3.25),
+        (5, 3, 0, 3),
+        (5, 0, 10, 5),
+        (5, 9, 10, 10),
+        (-5, -9, 10, -10),
+    ],
+)
+def test_offset_clips_displacement_before_adding_pose(
+    command: float, offset: float, limit: float, expected: float
+) -> None:
+    """Keep a fixed origin and enforce the physical travel ceiling."""
+    assert (
+        offset_target(command, offset, limit) == expected
+    ), "Clip displacement, then offset"
 
 
 @pytest.mark.parametrize("wall", [0.1, 5.0, 25.0, 30.0])
