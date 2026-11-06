@@ -64,4 +64,5 @@ def make_env_impl(
         action_descriptions=config["action_descriptions"],
         obs_shapes=obs_shapes,
         obs_polling_freq=config["obs_polling_freq"],
+        observation_transform=config.get("observation_transform"),
     )

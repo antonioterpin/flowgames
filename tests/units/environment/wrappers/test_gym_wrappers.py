@@ -963,3 +963,94 @@ def test_scalar_observation_age_roundtrips_through_wrapper(
     assert env.observation_space.contains(
         observation
     ), "Age-bearing feedback must match the advertised observation space"
+
+
+@pytest.mark.parametrize("terminal_accepted", [True, False])
+def test_observation_transform_tracks_completed_steps_and_resets(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    terminal_accepted: bool,
+) -> None:
+    """Derived inputs advance only on complete steps and restart on reset."""
+    partial = {**make_ready_feedback(), "complete": False}
+    terminal = {
+        "ready": False,
+        "complete": False,
+        "episode_done": True,
+        "observation": None,
+        "reward": None,
+    }
+    client = FakePortalClient(
+        [
+            make_ready_feedback(),
+            partial,
+            make_ready_feedback(),
+            make_ready_feedback(),
+            terminal,
+            make_ready_feedback(),
+            make_ready_feedback(),
+        ]
+    )
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    calls = []
+
+    def transform(sensors: dict, step: int, previous: dict) -> dict:
+        calls.append(step)
+        return {
+            "derived": np.array(
+                [step / 4, previous.get("steering", [0])[0]], dtype=np.float32
+            )
+        }
+
+    network = MagicMock()
+    network.get_node_by_name.return_value.host = "localhost"
+    env = spec.make_env(
+        {
+            "env_node_name": "env",
+            "agent_id": "agent_0",
+            "action_descriptions": {
+                "steering": {"type": "continuous", "size": 1}
+            },
+            "obs_shapes": {"derived": (2,)},
+            "obs_polling_freq": 100.0,
+            "observation_transform": transform,
+        },
+        AgentsConfig(
+            obs_barrier=False,
+            env_agent_rpc_port=5555,
+            env_agent_server_name="test",
+            agents={"agent_0": AgentConfig()},
+        ),
+        network,
+    )
+    initial, _ = env.reset()
+    np.testing.assert_array_equal(initial["derived"], [0, 0])
+    action = {"steering": np.array([0.5], dtype=np.float32)}
+    observed, _, done, _ = _unpack_step(env.step(action), spec)
+    assert not done, "The first complete feedback is a normal step"
+    np.testing.assert_array_equal(observed["derived"], [0.25, 0.5])
+    action["steering"][:] = -0.5
+    np.testing.assert_array_equal(env._previous_action["steering"], [0.5])
+    env._perform_action = lambda _: FakeFuture(False)
+    with pytest.raises(RuntimeError, match="Action rejected"):
+        env.step(action)
+    env._perform_action = lambda _: FakeFuture(terminal_accepted)
+    final, _, done, _ = _unpack_step(env.step(action), spec)
+    assert done, "An episode boundary ends the step"
+    assert final is observed, "Terminal repeats keep the cached derived inputs"
+    initial, _ = env.reset()
+    np.testing.assert_array_equal(initial["derived"], [0, 0])
+    env._perform_action = client.perform_action
+    observed, _, _, _ = _unpack_step(env.step(action), spec)
+    np.testing.assert_array_equal(observed["derived"], [0.25, -0.5])
+    assert set(observed) == {
+        "derived"
+    }, "The transform controls the policy's whole input set"
+    assert calls == [
+        0,
+        1,
+        0,
+        1,
+    ], "Only complete steps and resets invoke the transform"
+    env.close()

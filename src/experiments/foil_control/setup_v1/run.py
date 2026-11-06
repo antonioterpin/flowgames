@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, cast
 
 import goggles as gg
@@ -45,6 +45,10 @@ from experiments.foil_control.setup_v1.configs.network import (
     Topics,
 )
 from experiments.foil_control.setup_v1.launcher_fns import launcher_fns
+from experiments.foil_control.setup_v1.observations import (
+    FoilObservations,
+    resolve_observations,
+)
 from experiments.foil_control.setup_v1.process_configs import (
     build_process_configs,
 )
@@ -108,7 +112,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
     max_steps_per_episode: int,
     output_dir: str,
     obs_polling_freq: float,
-    flow_shape: tuple[int, int, int] | None = None,
+    observations: FoilObservations | None = None,
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
 
@@ -117,7 +121,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         max_steps_per_episode: Steps per episode.
         output_dir: The run's output folder.
         obs_polling_freq: Configured observation polling rate.
-        flow_shape: Optional published flow grid.
+        observations: Optional changes to the default policy inputs.
 
     Returns:
         The agent's process config.
@@ -130,7 +134,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         load_model = agent.get("load_model")
         return build_ppo_agent_config(
             obs_polling_freq=obs_polling_freq,
-            flow_shape=flow_shape,
+            observations=observations,
             max_episodes=int(agent["max_episodes"]),
             max_steps_per_episode=max_steps_per_episode,
             train_epochs_per_episode=int(agent["train_epochs_per_episode"]),
@@ -143,7 +147,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         load_model = agent.get("load_model")
         return build_dreamer_agent_config(
             obs_polling_freq=obs_polling_freq,
-            flow_shape=flow_shape,
+            observations=observations,
             max_episodes=int(agent["max_episodes"]),
             max_steps_per_episode=max_steps_per_episode,
             logdir=os.path.join(output_dir, "logs"),
@@ -223,25 +227,21 @@ def _ldmax_analysis_config(
     )
 
 
-def _vision_config(config: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Compose the shared camera pipeline only when a learner observes flow."""
-    agent = config["agent"]
-    observations = agent.get("observations") or []
-    if not isinstance(observations, (list, tuple)) or any(
-        name != "flow" for name in observations
-    ):
-        raise ValueError("agent.observations must be [] or [flow].")
-    if not observations:
+def _vision_config(
+    config: Mapping[str, Any], observations: FoilObservations
+) -> dict[str, Any] | None:
+    """Resolve flow shape even when masking removes the need for a camera."""
+    if "flow" not in observations.names:
         return None
-    if agent["type"] not in ("ppo", "dreamer"):
-        raise ValueError("Flow observations are supported by PPO and Dreamer.")
+    agent = config["agent"]
     vision = load_vision_config(
         estimator=str(agent.get("estimator", "dis_jax")),
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,
         overrides=config.get("vision"),
     )
-    vision, _ = resolve_vision_config_demand(vision, flow_required=True)
+    if "flow" not in observations.zero:
+        vision, _ = resolve_vision_config_demand(vision, flow_required=True)
     return vision
 
 
@@ -282,19 +282,26 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         "myactuator", overrides=config["propellers"].get("actuator", {})
     )
     obs_polling_freq = float(config["obs_polling_freq"])
-    vision_config = _vision_config(config)
-    flow_shape = (
-        (int(vision_config["flow_height"]), int(vision_config["flow_width"]), 2)
-        if vision_config is not None
-        else None
-    )
+    observations = resolve_observations(agent, max_steps_per_episode)
+    vision_config = _vision_config(config, observations)
+    if vision_config is not None:
+        observations = replace(
+            observations,
+            flow_shape=(
+                int(vision_config["flow_height"]),
+                int(vision_config["flow_width"]),
+                2,
+            ),
+        )
+    if "flow" in observations.zero:
+        vision_config = None
 
     agent_config = _agent_config(
         agent,
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
         obs_polling_freq=obs_polling_freq,
-        flow_shape=flow_shape,
+        observations=observations,
     )
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
@@ -337,24 +344,24 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             ),
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
-            observe_flow=flow_shape is not None,
+            observe_flow=vision_config is not None,
         ),
-        agents_config=build_agents_config(mode, flow_shape),
+        agents_config=build_agents_config(mode, observations),
         reward_fns=reward_fns,
         wandb_extras={
             "agent": agent_type,
             "mode": mode,
             "reward": dict(config["reward"]),
-            **(
-                {
-                    "flow_observation": {
-                        "estimator": agent.get("estimator", "dis_jax"),
-                        "shape": flow_shape,
-                    }
-                }
-                if flow_shape is not None
-                else {}
-            ),
+            "observations": {
+                "selected": list(observations.names),
+                "zero": sorted(observations.zero),
+                "shapes": observations.shapes,
+                **(
+                    {"estimator": agent.get("estimator", "dis_jax")}
+                    if "flow" in observations.names
+                    else {}
+                ),
+            },
             **(
                 {"source_trial": agent_config["source_trial"]}
                 if "source_trial" in agent_config

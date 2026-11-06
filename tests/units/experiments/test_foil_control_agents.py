@@ -495,7 +495,9 @@ def test_the_shipped_config_trains_ppo_on_a_known_mode(
     ), f"mode {config['mode']!r} must name a reward in {sorted(reward_fns)}"
     expected = {
         "type": "ppo",
-        "observations": [],
+        "add_observations": [],
+        "remove_observations": [],
+        "zero_observations": [],
         "estimator": "dis_jax",
         "max_episodes": 100,
         "train_epochs_per_episode": 10,
@@ -514,7 +516,9 @@ def test_the_dreamer_preset_runs_the_shared_defaults() -> None:
 
     expected = {
         "type": "dreamer",
-        "observations": [],
+        "add_observations": [],
+        "remove_observations": [],
+        "zero_observations": [],
         "estimator": "dis_jax",
         "max_episodes": 50,
         "dreamer_configs": ["flowgames", "size25m"],

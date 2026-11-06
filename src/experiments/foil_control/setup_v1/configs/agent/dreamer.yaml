@@ -1,6 +1,9 @@
 # Dreamer agent (DreamerV3, through the shared Dreamer agent)
 type: dreamer
-observations: []
+# Changes to the default [joint_angles, forces] observation set.
+add_observations: []
+remove_observations: []
+zero_observations: []
 estimator: dis_jax
 max_episodes: 50
 # Dreamer config blocks merged in order: model sizes come from the fork's
