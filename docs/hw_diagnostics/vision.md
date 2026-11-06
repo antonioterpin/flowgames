@@ -107,6 +107,17 @@ uv run --no-sync flowgames-calibrate \
     --store-viz
 ```
 
+By default, the output uses each tag's innermost corner. To include more
+water horizontally, use the outer horizontal corners while retaining the
+inner vertical edges:
+
+```bash
+uv run --no-sync flowgames-calibrate --outer-x --store-viz
+```
+
+This includes the tags' widths on the left and right. All four tags must
+still decode in one frame. Extra crop margins apply after corner selection.
+
 To remove more from the edges, set extra margins in pixels:
 
 ```bash
@@ -122,6 +133,10 @@ the sensor, adds a bilinear interpolation margin, and rounds the hardware
 ROI outward to the camera's supported offsets and dimensions. Only pixels
 inside this ROI are transmitted by the camera. Sensor and output dimensions
 can differ, particularly under perspective distortion.
+
+Calibration plots always show the base area selected from the tag corners
+in green and the final cropped output in orange. The orange outline accounts
+for rectification and extra crop margins, including perspective distortion.
 
 The saved `image_width/height` describe the hardware ROI;
 `rectified_width/height` describe the returned image. Null rectified sizes

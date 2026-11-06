@@ -425,6 +425,11 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         "--store-viz", action="store_true", help="Store the visualization."
     )
     args.add_argument(
+        "--outer-x",
+        action="store_true",
+        help="Use outer horizontal tag corners and inner vertical edges.",
+    )
+    args.add_argument(
         "--attempts",
         type=int,
         default=3,
@@ -486,18 +491,28 @@ def main() -> None:  # noqa: PLR0912, PLR0915
     image, april_tags = _capture_calibration_target(camera, args.attempts)
     orig_image = image.copy()
 
-    # Crop to the inner rectangle bounded by the tags: take each tag's
-    # innermost corner (the one closest to the board centre).
+    # Keep the inner vertical bounds, optionally extending across each tag.
     board_centre = np.concatenate(list(april_tags.values())).mean(axis=0)
 
-    def _innermost(tag_corners: np.ndarray) -> np.ndarray:
+    def _target_corner(tag_corners: np.ndarray) -> np.ndarray:
         distances = np.linalg.norm(tag_corners - board_centre, axis=1)
-        return tag_corners[int(np.argmin(distances))]
+        inner = int(np.argmin(distances))
+        if not args.outer_x:
+            return tag_corners[inner]
+        # Adjacent corners preserve the tag's edge under camera perspective.
+        adjacent = [(inner - 1) % 4, (inner + 1) % 4]
+        outer = max(
+            adjacent,
+            key=lambda index: abs(
+                tag_corners[index, 0] - tag_corners[inner, 0]
+            ),
+        )
+        return tag_corners[outer]
 
-    top_left = _innermost(april_tags["top-left"])
-    top_right = _innermost(april_tags["top-right"])
-    bottom_left = _innermost(april_tags["bottom-left"])
-    bottom_right = _innermost(april_tags["bottom-right"])
+    top_left = _target_corner(april_tags["top-left"])
+    top_right = _target_corner(april_tags["top-right"])
+    bottom_left = _target_corner(april_tags["bottom-left"])
+    bottom_right = _target_corner(april_tags["bottom-right"])
     corners_cropped_roi = np.array(
         [top_left, top_right, bottom_right, bottom_left], dtype="float32"
     )
@@ -530,14 +545,6 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         parser.error(str(error))
     source_shift = np.array([[1, 0, offset_x], [0, 1, offset_y], [0, 0, 1]])
     h_cropped = H @ source_shift
-    cv2.rectangle(
-        image,
-        (offset_x, offset_y),
-        (offset_x + sensor_width, offset_y + sensor_height),
-        (0, 255, 0),
-        2,
-    )
-
     # Color the corners with thick red dots in the image
     for corner in corners_cropped_roi:
         cv2.circle(image, tuple(map(int, corner)), 10, (0, 0, 255), -1)
@@ -601,7 +608,35 @@ def main() -> None:  # noqa: PLR0912, PLR0915
 
         # Image with detected calibration pattern
         axes[1].imshow(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
-        pattern_title = "Image with calibration pattern (green: hardware ROI)"
+        base_outline = np.vstack([corners_cropped_roi, corners_cropped_roi[0]])
+        axes[1].plot(
+            base_outline[:, 0],
+            base_outline[:, 1],
+            color="lime",
+            linewidth=2,
+        )
+        pattern_title = "Calibration (green: base, orange: final crop)"
+        output_corners = np.array(
+            [
+                [
+                    [0, 0],
+                    [width - 1, 0],
+                    [width - 1, height - 1],
+                    [0, height - 1],
+                ]
+            ],
+            dtype=np.float32,
+        )
+        crop_outline = cv2.perspectiveTransform(
+            output_corners, np.linalg.inv(H)
+        )[0]
+        closed_outline = np.vstack([crop_outline, crop_outline[0]])
+        axes[1].plot(
+            closed_outline[:, 0],
+            closed_outline[:, 1],
+            color="orange",
+            linewidth=2,
+        )
         axes[1].set_title(pattern_title)
         axes[1].axis("off")
 
