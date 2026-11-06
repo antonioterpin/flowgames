@@ -4,8 +4,10 @@ defaults:
   # shared/configs/propellers/<name>.yaml.
   - propellers: foil
   - _self_
+  - objective: null
+  - action: null
 
-# Reward mode: lift_to_drag or lift_to_drag_std
+# Use objective=<name> to select a reward and its BEACON search objective.
 mode: lift_to_drag
 
 # Filter windows count reward deliveries, independently of the agent.

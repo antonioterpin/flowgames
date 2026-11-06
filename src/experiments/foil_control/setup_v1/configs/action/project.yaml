@@ -1,0 +1,3 @@
+# @package foil
+action_mapping: independent
+wall_violation: project

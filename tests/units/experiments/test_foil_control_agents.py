@@ -105,7 +105,12 @@ def _composed(*overrides: str) -> dict[str, Any]:
 @pytest.fixture
 def reward_fns() -> dict[str, Any]:
     """Build rewards using the shipped Hydra settings."""
-    return build_reward_fns(_composed()["reward"])
+    return build_reward_fns(
+        _composed(
+            "objective=drag_min_lift_1pct",
+            "reward.lift_constraint.target_mn=100",
+        )["reward"]
+    )
 
 
 def _resolved_dreamer(agent: dict[str, Any]) -> Any:
@@ -287,7 +292,19 @@ def test_the_reward_floors_drag_at_1_mn(reward_fns: dict[str, Any]) -> None:
     [None, [math.nan, 9.9], [159.0, math.nan], [math.inf, 9.9]],
     ids=["missing", "lift-nan", "drag-nan", "lift-inf"],
 )
-@pytest.mark.parametrize("mode", ["lift_to_drag", "lift_to_drag_std"])
+@pytest.mark.parametrize(
+    "mode",
+    [
+        "lift_to_drag",
+        "lift_max",
+        "drag_min",
+        "lift_to_drag_std",
+        "lift_to_drag_std_min",
+        "lift_std_min",
+        "drag_std_min",
+        "drag_min_lift_constrained",
+    ],
+)
 def test_the_reward_refuses_a_step_without_finite_forces(
     forces: Any, mode: str, reward_fns: dict[str, Any]
 ) -> None:
@@ -299,9 +316,10 @@ def test_the_reward_refuses_a_step_without_finite_forces(
 def _deliver_fluctuation_reward(
     state: FlowGamesEnvironmentState,
     reward_fns: dict[str, Any],
+    mode: str = "lift_to_drag_std",
 ) -> tuple[FlowGamesEnvironmentState, float]:
     """Deliver a reward and retain the observation as the environment does."""
-    reward = reward_fns["lift_to_drag_std"](state)
+    reward = reward_fns[mode](state)
     state = state.update_agent(
         Agents.AGENT_0,
         observation=dict(state.latest_measurements),
@@ -312,28 +330,41 @@ def _deliver_fluctuation_reward(
 
 @pytest.mark.parametrize("constant_ratio", [True, False])
 @pytest.mark.parametrize(
+    "mode",
+    [
+        "lift_to_drag_std",
+        "lift_to_drag_std_min",
+        "lift_std_min",
+        "drag_std_min",
+    ],
+)
+@pytest.mark.parametrize(
     ("average_readings", "window_readings"), [(1, 2), (3, 7), (5, 100)]
 )
-def test_fluctuation_reward_smooths_ratios_before_measuring_spread(
+def test_fluctuation_reward_smooths_values_before_measuring_spread(
     constant_ratio: bool,
     average_readings: int,
     window_readings: int,
+    mode: str,
 ) -> None:
-    """Filter L/D after its drag floor, including partial and full windows."""
+    """Smooth each force or ratio before its signed rolling deviation."""
     drag = np.linspace(0.5, 8.0, 112)
     lift = 3 * np.maximum(drag, 1) if constant_ratio else drag**2
-    ratios = lift / np.maximum(drag, 1)
+    values = {"lift_std_min": lift, "drag_std_min": drag}.get(
+        mode, lift / np.maximum(drag, 1)
+    )
     config = _composed(
         f"reward.average_readings={average_readings}",
         f"reward.window_readings={window_readings}",
     )
     rewards = build_reward_fns(config["reward"])
     averages = [
-        ratios[max(0, i + 1 - average_readings) : i + 1].mean()
+        values[max(0, i + 1 - average_readings) : i + 1].mean()
         for i in range(112)
     ]
     expected = [
-        np.std(averages[max(0, i + 1 - window_readings) : i + 1])
+        (-1 if mode.endswith("_min") else 1)
+        * np.std(averages[max(0, i + 1 - window_readings) : i + 1])
         for i in range(112)
     ]
     state = _state(None)
@@ -341,13 +372,12 @@ def test_fluctuation_reward_smooths_ratios_before_measuring_spread(
     for step, forces in enumerate(zip(lift, drag, strict=True)):
         state = state.update_agent(Agents.AGENT_0, n_steps=step)
         state = state.update_latest_measure(Topics.LOADCELL_FORCES, forces)
-        state, reward = _deliver_fluctuation_reward(state, rewards)
+        state, reward = _deliver_fluctuation_reward(state, rewards, mode)
         actual.append(reward)
 
-    assert actual == pytest.approx(expected, abs=1e-7), (
-        "Reward is the rolling deviation of smoothed ratios, "
-        "including zero when varying forces have constant L/D"
-    )
+    assert actual == pytest.approx(
+        expected, abs=1e-7
+    ), "Reward is the signed rolling deviation of the selected smoothed values"
 
 
 def test_fluctuation_history_is_local_to_each_environment_and_episode(

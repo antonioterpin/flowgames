@@ -1,0 +1,4 @@
+# @package _global_
+mode: drag_std_min
+agent:
+  objective: mean_reward

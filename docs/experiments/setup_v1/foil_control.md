@@ -4,6 +4,95 @@ Run pose searches, repeated measurements, and static holds on the KSTX06plus
 morphing foil with propeller-driven flow and load-cell force measurements.
 Before a hardware run, follow the [foil preflight checks](../../hw_diagnostics/foil-preflight.md).
 
+## Choose an agent, objective and action correction
+
+These three selectors compose independently:
+
+| Selector | Presets |
+|---|---|
+| `agent` | `beacon`, `replay`, `dreamer` (`dreamer_cpu` for CPU runs) |
+| `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
+| `action` | `scale`, `project` |
+
+For example, minimize L/D fluctuations with BEACON and projected actions:
+
+```bash
+FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
+  experiments.foil_control.setup_v1.run \
+  agent=beacon objective=lift_to_drag_std_min action=project
+```
+
+Change any selector to run another combination. Use `FLOWGAMES_SIM=false`
+for hardware, and append `--cfg job --resolve` to inspect a configuration.
+The objective presets make BEACON maximize the mean of the same reward
+Dreamer receives. Replay records that reward while playing its supplied
+actions. `lift_to_drag` maximizes the mean per-observation ratio;
+`lift_max` maximizes lift, `drag_min` minimizes drag, and
+`lift_to_drag_std_min`, `lift_std_min`, and `drag_std_min` minimize rolling
+standard deviation of L/D, lift, and drag respectively. The
+`drag_min_lift_1pct` preset minimizes drag with a soft lift constraint around
+an explicit target, configured below.
+
+Both action presets map normalized controls independently to joint angles,
+then correct targets that exceed the configured tip clearance. `scale`
+uniformly scales the target; `project` projects to the feasible region,
+falling back to scaling if the projection fails. They override machine-local
+mapping/correction defaults. Without these selectors, existing agent and
+actuator defaults remain in effect, including BEACON's novelty search.
+
+## Drag minimization with a soft lift constraint
+
+`objective=drag_min_lift_1pct` gives a zero-penalty band within +/- 1% of an
+explicit target lift. For example, a 100 mN target permits 99--101 mN:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=beacon objective=drag_min_lift_1pct action=project \
+  reward.lift_constraint.target_mn=100
+```
+
+The target is required. `reward.lift_constraint.tolerance_pct` changes the
+percentage; the band uses the target's magnitude, so negative targets work
+too (a zero target gives a zero-width band). The reward is
+`-drag - weight * penalty(violation)`, where
+`violation = max(abs(lift - target) - abs(target) * tolerance_pct / 100, 0)`
+in mN. The constraint is soft: lower drag can compensate for lift violations,
+depending on `reward.lift_constraint.weight` (default 1).
+
+Choose `reward.lift_constraint.penalty=linear` for cost equal to the
+violation, or `huber` (default) for quadratic cost near the band and linear
+cost farther away. With `delta = reward.lift_constraint.huber_delta_mn`
+(default 1 mN), Huber cost is `0.5 * violation**2` up to `delta`, and
+`delta * (violation - 0.5 * delta)` above it. Both costs are zero inside the
+band, including its endpoints. The same preset works with Dreamer and replay.
+
+## Open-loop replay
+
+Hold a fixed normalized action:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=replay objective=lift_max action=scale \
+  'agent.action=[0.2,0,0,0,0,0,0]'
+```
+
+Or replay a saved sequence:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=replay objective=drag_min action=project \
+  agent.trajectory_path=/path/to/actions.csv agent.rate_hz=30
+```
+
+Dense CSV columns or NPZ keys must be `action_1` through `action_7`, with
+normalized values in [-1, 1]. For an event CSV (`t,motor,value`), use those
+names in the motor column and leave `agent.rate_hz=null`; timestamps are
+seconds. A file takes precedence over `agent.action`. Each reset reaches
+and settles at the first file action before playback starts from time zero.
+The default `agent.on_exhausted=hold` holds the last action; `loop` repeats
+the sequence. Keep the source run's mapping and joint limits to reproduce
+its physical motion. See the [replay formats](../../guides/launchers/replay-agent.md#supported-file-formats).
+
 ## Reset and measurement
 
 Devices remain running between evaluations. The load cell tares once at
@@ -64,15 +153,22 @@ metadata.
 ## Foil rewards and search objectives
 
 In `experiments.foil_control.setup_v1.run`, `mode` selects the reward returned
-to BEACON, learning agents and static agents. Both foil modes compute
-lift-to-drag (L/D) from the filtered load-cell forces and use the same drag floor:
+to every agent. Rewards use filtered load-cell forces; L/D modes floor
+drag at 1 mN. The objective presets above select the mode and configure
+BEACON to optimize its episode mean:
 
 | Mode | Reward at each observation |
 |---|---|
 | `lift_to_drag` | The measured L/D ratio. |
+| `lift_max` | Measured lift in mN. |
+| `drag_min` | Negative measured drag in mN, so maximizing reward minimizes drag. |
 | `lift_to_drag_std` | The rolling population standard deviation of a moving average of L/D. |
+| `lift_to_drag_std_min` | Negative rolling L/D standard deviation, so maximizing reward minimizes fluctuations. |
+| `lift_std_min` | Negative rolling standard deviation of lift in mN. |
+| `drag_std_min` | Negative rolling standard deviation of drag in mN. |
+| `drag_min_lift_constrained` | Negative drag minus the soft lift penalty; selected by `objective=drag_min_lift_1pct`. |
 
-For `lift_to_drag_std`, `reward.average_readings` sets the moving-average
+For all standard-deviation modes, `reward.average_readings` sets the moving-average
 window and `reward.window_readings` sets the standard-deviation window.
 Both are positive sample counts; their defaults are in the
 [foil configuration](../../../src/experiments/foil_control/setup_v1/configs/config.yaml).
@@ -80,7 +176,7 @@ For example, set `reward.average_readings=3 reward.window_readings=50`.
 Both filters use available samples until full and restart each episode,
 so the first reward is zero. The windows count reward deliveries, and
 their duration depends on the observation rate. Force filtering applies
-before either reward is computed.
+before each reward is computed.
 
 For BEACON, `agent.objective` selects what the search optimizes:
 
@@ -122,7 +218,7 @@ and `agent.local_centres`. Joint bounds and tip clearance come from the
 actuator's `foil` configuration. Append `--cfg job --resolve` to a command
 to inspect its configuration before running.
 
-Both reward modes support `storage.enabled=false`. With storage enabled,
+All reward modes support `storage.enabled=false`. With storage enabled,
 `log.jsonl` records forces, observations and rewards, and
 `artifacts/trial_<step>.json` retains each completed evaluation. Reward
 searches record `scores/mean_reward` progress metrics. Searches with the

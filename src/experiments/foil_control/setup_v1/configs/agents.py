@@ -28,6 +28,7 @@ from experiments.open_loop_optimization.foil_v1.config import (
     read_trials,
     trial_action,
 )
+from experiments.shared.agents.replay import load_trajectory
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 
@@ -270,8 +271,17 @@ def build_action_replay_config(
     *,
     action: Sequence[float],
     obs_polling_freq: float,
+    trajectory_path: str | None = None,
+    rate_hz: float | None = None,
+    on_exhausted: str = "hold",
 ) -> dict[str, Any]:
-    """Configure the replay agent to hold one normalized action."""
+    """Replay a file or hold controls, settling at its first action on reset."""
+    if trajectory_path is not None:
+        trajectory = load_trajectory(
+            trajectory_path, rate_hz=rate_hz, motor_names=ACTIONS
+        )
+        initial = trajectory.command_at(0.0)
+        action = [initial[joint] for joint in ACTIONS]
     controls = _action_config(action, obs_polling_freq)
     return {
         **controls,
@@ -279,11 +289,19 @@ def build_action_replay_config(
         "action_topic": Topics.FOIL_TARGET_ANGLES,
         "motor_names": list(ACTIONS),
         "action_format": "vector",
-        "on_exhausted": "hold",
-        "events": {
-            joint: [(0.0, value)]
-            for joint, value in zip(ACTIONS, controls["action"], strict=True)
-        },
+        "on_exhausted": on_exhausted,
+        **(
+            {"trajectory_path": trajectory_path, "rate_hz": rate_hz}
+            if trajectory_path is not None
+            else {
+                "events": {
+                    joint: [(0.0, value)]
+                    for joint, value in zip(
+                        ACTIONS, controls["action"], strict=True
+                    )
+                }
+            }
+        ),
     }
 
 

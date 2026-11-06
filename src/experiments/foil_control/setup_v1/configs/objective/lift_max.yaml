@@ -1,0 +1,4 @@
+# @package _global_
+mode: lift_max
+agent:
+  objective: mean_reward

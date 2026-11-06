@@ -168,6 +168,9 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         return build_action_replay_config(
             obs_polling_freq=obs_polling_freq,
             action=agent["action"],
+            trajectory_path=agent.get("trajectory_path"),
+            rate_hz=agent.get("rate_hz"),
+            on_exhausted=agent.get("on_exhausted", "hold"),
         )
     if agent_type == "ldmax_analysis":
         return _ldmax_analysis_config(agent, output_dir, obs_polling_freq)
@@ -228,6 +231,11 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     agent = config["agent"]
     agent_type = str(agent["type"])
     mode = str(config["mode"])
+    reward_fns = build_reward_fns(config["reward"])
+    if mode not in reward_fns:
+        raise ValueError(
+            f"Unknown foil reward mode {mode!r}; select objective=<name>"
+        )
     max_episodes = int(agent["max_episodes"])
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
@@ -292,7 +300,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
         ),
         agents_config=build_agents_config(mode),
-        reward_fns=build_reward_fns(config["reward"]),
+        reward_fns=reward_fns,
         wandb_extras={
             "agent": agent_type,
             "mode": mode,

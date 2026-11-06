@@ -1,0 +1,12 @@
+# @package _global_
+mode: drag_min_lift_constrained
+agent:
+  objective: mean_reward
+reward:
+  lift_constraint:
+    # Required explicit target; the zero-penalty band is +/- 1% of its magnitude.
+    target_mn: null
+    tolerance_pct: 1.0
+    penalty: huber
+    weight: 1.0
+    huber_delta_mn: 1.0
