@@ -29,7 +29,9 @@ def _config(*overrides: str) -> dict[str, Any]:
 @pytest.mark.parametrize(
     "agent", ["beacon", "replay", "dreamer", "dreamer_cpu"]
 )
-@pytest.mark.parametrize("correction", ["scale", "project"])
+@pytest.mark.parametrize(
+    "correction", ["scale", "project", "centered_scale", "centered_project"]
+)
 @pytest.mark.parametrize(
     ("objective", "expected"),
     [
@@ -58,6 +60,14 @@ def test_all_presets_deliver_the_selected_reward(
             "reward.average_readings=1",
             "reward.window_readings=2",
             *(
+                [
+                    "foil.action_center_deg=[1,-1,1,-1,1,-1,1]",
+                    "foil.action_radius_deg=0.5",
+                ]
+                if correction.startswith("centered_")
+                else []
+            ),
+            *(
                 ["reward.lift_constraint.target_mn=10"]
                 if objective == "drag_min_lift_1pct"
                 else []
@@ -75,10 +85,12 @@ def test_all_presets_deliver_the_selected_reward(
             "mean_reward"
         ), "BEACON must optimize the selected environment reward"
     foil = run.process_configs[Nodes.FOIL]["config"]
-    assert foil["wall_violation"] == correction, "Apply the selected correction"
-    assert (
-        foil["action_mapping"] == "independent"
-    ), "Correct independent targets"
+    assert foil["wall_violation"] == correction.removeprefix(
+        "centered_"
+    ), "Apply the selected correction"
+    assert foil["action_mapping"] == (
+        "centered" if correction.startswith("centered_") else "independent"
+    ), "Use the selected action mapping without changing rewards"
     state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
     reward = run.reward_fns[run.agents_config.agents[Agents.AGENT_0].reward_fn]
     actual = []

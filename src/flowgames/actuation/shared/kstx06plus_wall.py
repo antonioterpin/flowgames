@@ -1,9 +1,9 @@
 """Target-pose clearance handling shared by hardware and simulation.
 
-Scaling preserves joint-angle ratios. Projection minimizes the change in
-joint angles subject to clearance and joint limits. Both methods constrain
-the final link tip at the target pose. Streamed setpoints are also scaled
-to satisfy the clearance limit.
+Scaling preserves offsets from the configured center (neutral by default).
+Projection minimizes changes within joint and optional local bounds. Both
+methods constrain the final link tip at the target pose. Streamed setpoints
+are also scaled to satisfy the clearance limit.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from scipy.optimize import minimize
 
 from flowgames.actuation.shared import trajectory
 from flowgames.actuation.shared.kstx06plus import N_JOINTS, link_tip_mm
+from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.logging import log_value, logging_state
 from flowgames.validation import is_number
 
@@ -55,14 +56,18 @@ def _validated_pose(
 
 
 def scale_into_wall(
-    joint_angles_deg: Sequence[float] | np.ndarray, wall_limit_mm: float
+    joint_angles_deg: Sequence[float] | np.ndarray,
+    wall_limit_mm: float,
+    *,
+    center_deg: Sequence[float] | np.ndarray | None = None,
 ) -> tuple[np.ndarray, float]:
-    """Scales a pose toward neutral until link 7's tip is within the wall.
+    """Scale toward a feasible center until link 7's tip is within the wall.
 
     Args:
         joint_angles_deg: Geometric joint angles, in canonical joint order.
         wall_limit_mm: How far link 7's tip may reach either side of the
             centreline, mm.
+        center_deg: Feasible anchor; omitted means the neutral pose.
 
     Returns:
         The pose to send, a new array, and the factor it was scaled by: 1.0
@@ -75,11 +80,19 @@ def scale_into_wall(
             positive finite length.
     """
     pose = _validated_pose(joint_angles_deg, wall_limit_mm)
+    center = (
+        np.zeros(N_JOINTS)
+        if center_deg is None
+        else _validated_pose(center_deg, wall_limit_mm)
+    )
+    if center_deg is not None and abs(_lateral_tip_mm(center)) > wall_limit_mm:
+        raise ValueError("center_deg must respect wall_limit_mm")
+    offset = pose - center
 
     def fits(scale: float) -> bool:
-        return abs(_lateral_tip_mm(scale * pose)) <= wall_limit_mm
+        return abs(_lateral_tip_mm(center + scale * offset)) <= wall_limit_mm
 
-    if fits(1.0):
+    if abs(_lateral_tip_mm(pose)) <= wall_limit_mm:
         return pose, 1.0
     inside, outside = 0.0, 1.0
     while outside - inside > WALL_SCALE_TOLERANCE:
@@ -88,13 +101,16 @@ def scale_into_wall(
             inside = middle
         else:
             outside = middle
-    return inside * pose, inside
+    return center + inside * offset, inside
 
 
 def project_into_wall(
     joint_angles_deg: Sequence[float] | np.ndarray,
     wall_limit_mm: float,
     max_angle_deg: Sequence[float] | np.ndarray,
+    *,
+    center_deg: Sequence[float] | np.ndarray | None = None,
+    radius_deg: Sequence[float] | np.ndarray | float | None = None,
 ) -> np.ndarray:
     """Numerically project a target onto the joint and clearance constraints.
 
@@ -106,6 +122,8 @@ def project_into_wall(
         joint_angles_deg: Requested pose, in joint order.
         wall_limit_mm: Maximum absolute lateral tip displacement, in mm.
         max_angle_deg: Positive travel limit for each joint, in degrees.
+        center_deg: Feasible center for a local action box and fallback.
+        radius_deg: Scalar or per-joint local radius, required with a center.
 
     Returns:
         A new feasible pose, unchanged when the input already satisfies both
@@ -126,8 +144,20 @@ def project_into_wall(
         raise ValueError(
             "max_angle_deg needs one positive finite limit per joint."
         )
+    lower, upper = -limits, limits
+    if center_deg is not None:
+        mapping = JointActionMap(
+            limits,
+            action_mapping="centered",
+            wall_limit_mm=wall_limit_mm,
+            action_center_deg=center_deg,
+            action_radius_deg=radius_deg,
+        )
+        lower, upper = mapping.lower, mapping.upper
+    elif radius_deg is not None:
+        raise ValueError("radius_deg requires center_deg")
     if (
-        np.all(np.abs(pose) <= limits)
+        np.all((pose >= lower) & (pose <= upper))
         and abs(_lateral_tip_mm(pose)) <= wall_limit_mm
     ):
         return pose
@@ -135,7 +165,14 @@ def project_into_wall(
     inner_limit = wall_limit_mm - min(
         _PROJECTION_MARGIN_MM, wall_limit_mm * WALL_SCALE_TOLERANCE
     )
-    start, _ = scale_into_wall(np.clip(pose, -limits, limits), inner_limit)
+    if center_deg is not None:
+        # Keep a center on the boundary feasible, including a frozen pose.
+        inner_limit = max(
+            inner_limit, abs(_lateral_tip_mm(np.asarray(center_deg)))
+        )
+    start, _ = scale_into_wall(
+        np.clip(pose, lower, upper), inner_limit, center_deg=center_deg
+    )
 
     def objective(candidate: np.ndarray) -> float:
         return float(0.5 * np.sum((candidate - pose) ** 2))
@@ -149,7 +186,7 @@ def project_into_wall(
         start,
         jac=lambda candidate: candidate - pose,
         method="SLSQP",
-        bounds=list(zip(-limits, limits, strict=True)),
+        bounds=list(zip(lower, upper, strict=True)),
         constraints={"type": "ineq", "fun": clearance},
         options={
             "ftol": _PROJECTION_TOLERANCE,
@@ -161,7 +198,7 @@ def project_into_wall(
         not result.success
         or fitted.shape != pose.shape
         or not np.all(np.isfinite(fitted))
-        or np.any(np.abs(fitted) > limits)
+        or np.any((fitted < lower) | (fitted > upper))
         or abs(_lateral_tip_mm(fitted)) > wall_limit_mm
         or objective(fitted) > objective(start) + _PROJECTION_TOLERANCE
     ):
@@ -183,6 +220,8 @@ class SoftWall:
         *,
         wall_violation: str = "scale",
         max_angle_deg: Sequence[float] | np.ndarray | None = None,
+        center_deg: Sequence[float] | np.ndarray | None = None,
+        radius_deg: Sequence[float] | np.ndarray | float | None = None,
     ) -> None:
         """Configure target correction for one actuator.
 
@@ -193,6 +232,8 @@ class SoftWall:
             logger: Summary logger for radial scaling.
             wall_violation: Target correction method: ``scale`` or ``project``.
             max_angle_deg: Joint limits required for projection, in joint order.
+            center_deg: Optional feasible center for target correction.
+            radius_deg: Local target radius used by projection.
 
         Raises:
             ValueError: If the method is invalid or joint limits are missing.
@@ -208,6 +249,8 @@ class SoftWall:
         self._held_yet = False
         self._wall_violation = wall_violation
         self._max_angle_deg = max_angle_deg
+        self._center_deg = center_deg
+        self._radius_deg = radius_deg
 
     def fit(
         self, joint_angles_deg: Sequence[float] | np.ndarray
@@ -228,7 +271,11 @@ class SoftWall:
                 self._max_angle_deg is not None
             ), "Projection needs joint limits"
             pose = project_into_wall(
-                joint_angles_deg, self._wall_limit_mm, self._max_angle_deg
+                joint_angles_deg,
+                self._wall_limit_mm,
+                self._max_angle_deg,
+                center_deg=self._center_deg,
+                radius_deg=self._radius_deg,
             )
             correction = float(np.linalg.norm(pose - joint_angles_deg))
             if logging_state.episode_start_time is not None:
@@ -238,7 +285,9 @@ class SoftWall:
                     logger_type="episodic",
                 )
             return pose, 1.0 if correction == 0.0 else None
-        pose, factor = scale_into_wall(joint_angles_deg, self._wall_limit_mm)
+        pose, factor = scale_into_wall(
+            joint_angles_deg, self._wall_limit_mm, center_deg=self._center_deg
+        )
         # log_value requires an episode's start whenever episodic logging is
         # on, and it is on by default outside a run's launcher (the operator
         # tool, a test), where no episode has started: log only within one.

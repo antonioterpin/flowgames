@@ -1764,18 +1764,30 @@ def test_a_pose_past_the_wall_in_the_joints_motion_is_never_streamed(
 
 
 @pytest.mark.parametrize("node_keys", [False, True])
-def test_sequential_controls_use_geometric_order_and_preserve_targets(
-    make_actuator: Callable[..., ActuatorKstx06Plus], node_keys: bool
+@pytest.mark.parametrize("mapping_mode", ["sequential", "centered"])
+def test_mapped_controls_use_geometric_order_and_preserve_targets(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    node_keys: bool,
+    mapping_mode: str,
 ) -> None:
     """Reordered command nodes and mounting signs preserve the same pose."""
     nodes = (105, 101, 107, 103, 104, 106, 102)
+    options = (
+        {
+            "action_center_deg": (0.2, -0.3, 0.4, -0.5, 0.6, -0.7, 0.8),
+            "action_radius_deg": (0.5, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5),
+        }
+        if mapping_mode == "centered"
+        else {}
+    )
     limits = (6.0, 10.0, 5.0, 8.0, 7.0, 4.0, 9.0)
     actuator = make_actuator(
         joint_nodes=nodes,
         joint_signs=None,
         max_angle_deg=limits,
         wall_limit_mm=12.0,
-        action_mapping="sequential",
+        action_mapping=mapping_mode,
+        **options,
     )
     by_node: dict[int, float] = dict(
         zip(nodes, [1.0, 0.8, -1.0, 0.4, -0.5, 0.2, 0.7], strict=True)
@@ -1787,7 +1799,8 @@ def test_sequential_controls_use_geometric_order_and_preserve_targets(
     )
     mapper = JointActionMap(
         [limits[nodes.index(node)] for node in NODES],
-        action_mapping="sequential",
+        action_mapping=mapping_mode,
+        **options,
         wall_limit_mm=12.0,
     )
     expected = mapper.decode([by_node[node] for node in NODES])
@@ -1809,8 +1822,44 @@ def test_sequential_controls_use_geometric_order_and_preserve_targets(
     actuator.apply(dict.fromkeys(nodes, 0.0))
     np.testing.assert_allclose(
         [actuator._targets[node] * actuator._signs[node] for node in NODES],
-        0,
+        options.get("action_center_deg", 0),
         atol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("nodes", [NODES, tuple(reversed(NODES))])
+@pytest.mark.parametrize("method", ["scale", "project"])
+def test_centered_wall_correction_keeps_hardware_targets_local(
+    make_actuator: Callable[..., ActuatorKstx06Plus],
+    nodes: tuple[int, ...],
+    method: str,
+) -> None:
+    """Target correction respects the local box and frozen geometric joints."""
+    center = np.array([3.0, -2.0, 3.0, -2.0, 3.0, -2.0, 3.0])
+    radius = np.array([0.5, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5])
+    clearance = abs(float(link_tip_mm(center)[1])) + 0.1
+    actuator = make_actuator(
+        joint_nodes=nodes,
+        joint_signs=None,
+        action_mapping="centered",
+        action_center_deg=tuple(center),
+        action_radius_deg=tuple(radius),
+        wall_limit_mm=clearance,
+        wall_violation=method,
+    )
+    actuator.apply(dict.fromkeys(nodes, 1.0), wait=True)
+    targets = np.array(
+        [actuator._targets[n] * s for n, s in zip(NODES, SIGNS, strict=True)]
+    )
+    assert np.all(np.abs(targets - center) <= radius), "Stay in the local box"
+    assert abs(link_tip_mm(targets)[1]) <= clearance, "Respect the wall"
+    assert targets[1] == center[1], "Keep the frozen joint at its center"
+    assert not np.allclose(targets, center + radius), "Exercise wall correction"
+    actuator.apply(dict.fromkeys(nodes, 0.0), wait=True)
+    np.testing.assert_allclose(
+        actuator.get_feedback(),
+        [center[NODES.index(n)] for n in nodes],
+        atol=0.25,
     )
 
 

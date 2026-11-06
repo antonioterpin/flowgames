@@ -1,6 +1,7 @@
 """Conditional foil actions preserve bounds, clearance and physical poses."""
 
 from itertools import product
+from typing import Any
 
 import numpy as np
 import pytest
@@ -91,3 +92,59 @@ def test_config_requires_a_wall_and_all_joints() -> None:
         ActuatorConfigKstx06Plus(
             joint_nodes=tuple(range(101, 108)), action_mapping="typo"
         )
+
+
+@pytest.mark.parametrize("radius", [0.5, [1.0, 0.0, 0.5, 2.0, 0.1, 0.2, 0.3]])
+def test_centered_controls_are_absolute_offsets_clipped_to_joint_travel(
+    radius: float | list[float],
+) -> None:
+    """Zero holds the center; repeated controls never accumulate motion."""
+    center = np.array([4.8, -3.0, 1.0, 0.0, -4.9, 0.0, 2.0])
+    mapper = JointActionMap(
+        [5.0] * 7,
+        action_mapping="centered",
+        action_center_deg=center,
+        action_radius_deg=radius,
+    )
+    np.testing.assert_array_equal(mapper.decode(np.zeros(7)), center)
+    for action in (np.ones(7), -np.ones(7), np.linspace(-1, 1, 7)):
+        expected = np.clip(center + np.asarray(radius) * action, -5, 5)
+        np.testing.assert_allclose(mapper.decode(action), expected)
+        np.testing.assert_allclose(mapper.decode(action), expected)
+    np.testing.assert_array_equal(mapper.decode(np.zeros(7)), center)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"action_center_deg": None}, "action_center_deg"),
+        ({"action_center_deg": [0] * 6}, "action_center_deg"),
+        ({"action_center_deg": [np.nan] * 7}, "action_center_deg"),
+        ({"action_center_deg": [True] * 7}, "action_center_deg"),
+        ({"action_center_deg": [6.0] * 7}, "max_angle_deg"),
+        (
+            {"action_center_deg": [5.0] * 7, "wall_limit_mm": 0.1},
+            "wall_limit_mm",
+        ),
+        ({"action_radius_deg": None}, "action_radius_deg"),
+        ({"action_radius_deg": -1}, "action_radius_deg"),
+        ({"action_radius_deg": True}, "action_radius_deg"),
+        ({"action_radius_deg": [1] * 6}, "action_radius_deg"),
+        ({"action_radius_deg": [np.inf] * 7}, "action_radius_deg"),
+        ({"joint_nodes": (101,)}, "all foil joints"),
+        ({"action_mapping": "independent"}, "require centered"),
+    ],
+)
+def test_centered_mapping_is_validated_before_startup(
+    overrides: dict[str, Any], match: str
+) -> None:
+    """Invalid poses or ranges must fail before opening the actuator."""
+    config = {
+        "joint_nodes": tuple(range(101, 108)),
+        "action_mapping": "centered",
+        "action_center_deg": [0.0] * 7,
+        "action_radius_deg": 1.0,
+        **overrides,
+    }
+    with pytest.raises(ValueError, match=match):
+        ActuatorConfigKstx06Plus.from_config(config)

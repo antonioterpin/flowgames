@@ -54,8 +54,8 @@ _THREAD_JOIN_TIMEOUT_S = 1.0
 class ActuatorSimKstx06Plus(ActuatorSim):
     """Simulated KSTX06plus joints, and the foil they shape.
 
-    A normalized command ``u`` for joint ``i`` targets ``u *
-    max_angle_deg[i]`` geometric degrees, as on the hardware.
+    The selected mapping converts normalized commands to geometric degrees,
+    as on the hardware.
     """
 
     def __init__(self, config: ActuatorConfigKstx06Plus) -> None:
@@ -163,6 +163,8 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             ],
             action_mapping=self.config.action_mapping,
             wall_limit_mm=self.config.wall_limit_mm,
+            action_center_deg=self.config.action_center_deg,
+            action_radius_deg=self.config.action_radius_deg,
         )
 
     @functools.cached_property
@@ -177,6 +179,8 @@ class ActuatorSimKstx06Plus(ActuatorSim):
             self._summary_logger,
             wall_violation=config.wall_violation,
             max_angle_deg=self._max_angle_deg,
+            center_deg=config.action_center_deg,
+            radius_deg=config.action_radius_deg,
         )
 
     def _fit_wall(
@@ -240,10 +244,14 @@ class ActuatorSimKstx06Plus(ActuatorSim):
                         f"0..{len(nodes) - 1} or the joint nodes {nodes}."
                     )
                 by_joint[key] = value
-        if self.config.action_mapping == "sequential" and by_joint:
+        if (
+            self.config.action_mapping in ("sequential", "centered")
+            and by_joint
+        ):
             if len(by_joint) != len(FOIL_JOINT_NODES):
                 raise ValueError(
-                    "Sequential actions must command every foil joint"
+                    "Sequential and centered actions must command "
+                    "every foil joint"
                 )
             angles = self._action_map.decode(
                 [by_joint[nodes.index(node)] for node in FOIL_JOINT_NODES]

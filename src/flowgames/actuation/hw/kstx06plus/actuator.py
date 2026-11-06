@@ -703,10 +703,11 @@ class ActuatorKstx06Plus(Actuator):
                         f"0..{len(nodes) - 1} or the joint nodes {nodes}."
                     )
                 by_node[nodes[key]] = value
-        if self.config.action_mapping == "sequential" and by_node:
+        if self.config.action_mapping in ("sequential", "centered") and by_node:
             if set(by_node) != set(FOIL_JOINT_NODES):
                 raise ValueError(
-                    "Sequential actions must command every foil joint"
+                    "Sequential and centered actions must command "
+                    "every foil joint"
                 )
             angles = self._action_map.decode(
                 [by_node[node] for node in FOIL_JOINT_NODES]
@@ -760,6 +761,8 @@ class ActuatorKstx06Plus(Actuator):
             [self._max_angle_deg[node] for node in FOIL_JOINT_NODES],
             action_mapping=self.config.action_mapping,
             wall_limit_mm=self.config.wall_limit_mm,
+            action_center_deg=self.config.action_center_deg,
+            action_radius_deg=self.config.action_radius_deg,
         )
 
     @functools.cached_property
@@ -775,6 +778,8 @@ class ActuatorKstx06Plus(Actuator):
             max_angle_deg=[
                 self._max_angle_deg[node] for node in FOIL_JOINT_NODES
             ],
+            center_deg=self.config.action_center_deg,
+            radius_deg=self.config.action_radius_deg,
         )
 
     def _fit_wall(

@@ -1,0 +1,6 @@
+# @package foil
+defaults:
+  - centered_scale
+  - _self_
+
+wall_violation: project

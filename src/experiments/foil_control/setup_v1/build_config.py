@@ -57,8 +57,9 @@ def build_env_config(
         propellers: Propeller layout and reset speeds.
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_agent: Agent supplying command steps at each reset.
-        reset_home: Move joints to neutral before the next episode.
-        reference: Topic and duration in seconds for a neutral baseline;
+        reset_home: Send zero actions before the next episode; the actuator
+            maps them to neutral or its configured center.
+        reference: Topic and duration in seconds for a baseline at zero action;
             None skips collection. The mean is stored as <topic>_reference.
 
     Returns:
