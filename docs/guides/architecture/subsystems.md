@@ -124,10 +124,7 @@ During an episode, projection logs `<name>/wall_correction_deg`; scaling logs
 `<name>/wall_scale`. Select the method for an individual foil component with
 `+foil.wall_violation=project`, or set a machine default in `local.yaml`:
 
-```yaml
-kstx06plus:
-  wall_violation: project
-```
+See the [configuration source](../../../src/experiments/shared/configs/kstx06plus.yaml) for the current fields and settings.
 
 From rest, the moving joints advance by the same fraction of their remaining
 travel and reach their targets together. The common rate is limited by each

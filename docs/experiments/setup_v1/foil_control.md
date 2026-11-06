@@ -51,7 +51,7 @@ uv run python -m experiments.foil_control.setup_v1.run \
   '++foil.offset_deg=[3,-2,3,-2,3,-2,3]' ++foil.max_displacement_deg=0.5
 ```
 
-`clip` disables the wall constraint and defaults to a +/-1 degree displacement
+`clip` disables the wall constraint and applies the configured displacement
 cap. The same offset and cap work with `scale` and `project`; those existing
 wall corrections run afterward and may move the final pose outside the local
 cap. There are no shifted wall bounds. Absolute joint travel remains capped
@@ -119,7 +119,7 @@ Use the four presets without `_flow` to omit the flow input entirely.
 The same options work with `agent=ppo` and `agent=dreamer_cpu`. Estimator
 names use the shared presets, as in fluidic pinball; `vision.*` overrides
 camera and flow settings. Flow shape follows `flow_height` and `flow_width`
-(64x64 by default), including for zeroed flow. PPO flattens the grid with
+including for zeroed flow. PPO flattens the grid with
 other inputs; Dreamer receives the grid. Use 16x16, 32x32 or 64x64 with the
 shipped Dreamer encoder; smaller grids can require a different encoder.
 
@@ -146,12 +146,12 @@ too (a zero target gives a zero-width band). The reward is
 `-drag - weight * penalty(violation)`, where
 `violation = max(abs(lift - target) - abs(target) * tolerance_pct / 100, 0)`
 in mN. The constraint is soft: lower drag can compensate for lift violations,
-depending on `reward.lift_constraint.weight` (default 1).
+depending on `reward.lift_constraint.weight`.
 
 Choose `reward.lift_constraint.penalty=linear` for cost equal to the
-violation, or `huber` (default) for quadratic cost near the band and linear
-cost farther away. With `delta = reward.lift_constraint.huber_delta_mn`
-(default 1 mN), Huber cost is `0.5 * violation**2` up to `delta`, and
+violation, or `huber` for quadratic cost near the band and linear
+cost farther away. With `delta = reward.lift_constraint.huber_delta_mn`,
+Huber cost is `0.5 * violation**2` up to `delta`, and
 `delta * (violation - 0.5 * delta)` above it. Both costs are zero inside the
 band, including its endpoints. The same preset works with Dreamer and replay.
 
@@ -178,7 +178,7 @@ normalized values in [-1, 1]. For an event CSV (`t,motor,value`), use those
 names in the motor column and leave `agent.rate_hz=null`; timestamps are
 seconds. A file takes precedence over `agent.action`. Each reset reaches
 and settles at the first file action before playback starts from time zero.
-The default `agent.on_exhausted=hold` holds the last action; `loop` repeats
+`agent.on_exhausted=hold` holds the last action; `loop` repeats
 the sequence. Keep the source run's mapping and joint limits to reproduce
 its physical motion. See the [replay formats](../../guides/launchers/replay-agent.md#supported-file-formats).
 
@@ -271,7 +271,7 @@ For BEACON, `agent.objective` selects what the search optimizes:
 
 | Objective | Search behavior |
 |---|---|
-| `null` (default) | Explore the range of episode-mean lift and drag. |
+| `null` | Explore the range of episode-mean lift and drag. |
 | `lift_to_drag` | Model episode-mean lift and drag and maximize their ratio, using the drag floor. The `agent=beacon_ldmax` preset selects this objective. |
 | `mean_reward` | Model and maximize the episode mean of the reward selected by `mode`. Force statistics remain available as trial diagnostics. |
 
@@ -409,7 +409,7 @@ for the collection command and aggregation callbacks.
 ## Sequential joint controls
 
 Set `+foil.action_mapping=sequential` to search feasible poses within the
-configured joint limits and final-tip clearance. The default is `independent`.
+configured joint limits and final-tip clearance. `independent` maps joint targets independently.
 Reuse the source run's mapping and limits when replaying saved controls;
 the same input can produce different poses under different settings.
 Measured joint angles are recorded in degrees. See

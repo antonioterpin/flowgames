@@ -28,34 +28,19 @@ This launcher runs a FilterBankPublisher that:
 
 #### Optional
 - `sampling_hz` (float | int): Publish rate in Hz. Use `sampling_hz > 0` for timer-based publishing. If omitted or `0`, publishing is event-driven in `on_input`.
-- `publish` (bool): If True, publish filtered output values. Default: True.
-- `log` (bool): If True, log input values (event-based) and output values. Output logging follows sampling mode. Default: True.
+- `publish` (bool): If True, publish filtered output values.
+- `log` (bool): If True, log input values (event-based) and output values. Output logging follows sampling mode.
 
 #### Runtime parameter
 - `filter_fn_factory` (callable): Factory returning a callable stateful filter instance. The returned callable is invoked as `filter(value) -> filtered_value`. It must also handle `value=None` and return the initial bootstrap value for episode start.
 
 ### Example configuration
 
-```python
-config = {
-    "name": "flowgames.aux.filter_bank",
-    "info_topic": "system.info",
-    "output_topic": "filter.torque",
-    "sampling_hz": 100.0,
-    "first_episode_number": 0,
-}
-```
+See the [configuration source](../../../src/experiments/shared/configs/filter_bank.yaml) for the current fields and settings.
 
 ### Event-driven example (no sampling)
 
-```python
-config = {
-    "name": "flowgames.aux.filter_bank",
-    "info_topic": "system.info",
-    "output_topic": "filter.filtered_action",
-    "first_episode_number": 0,
-}
-```
+See the [configuration source](../../../src/experiments/shared/filters.py) for the current fields and settings.
 
 ### Example factory
 

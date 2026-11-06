@@ -30,7 +30,27 @@ def _run(tmp_path: Path, *overrides: str) -> dict:
         config_module="experiments.multielementwing_control.setup_v1.configs",
         version_base=None,
     ):
-        cfg = compose(config_name="config", overrides=list(overrides))
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "agent=dreamer",
+                "active_elements=2",
+                "mode=lift_to_drag",
+                "reward.min_drag=1",
+                "reward.lift_sign=1",
+                "reward.drag_sign=1",
+                "reward.average_readings=1",
+                "reward.window_readings=2",
+                "reward.window_s=1",
+                "control_hz=10",
+                "++reward.lift_constraint.target_mn=10",
+                "++reward.lift_constraint.tolerance_pct=1",
+                "++reward.lift_constraint.weight=1",
+                "++reward.lift_constraint.penalty=huber",
+                "++reward.lift_constraint.huber_delta_mn=1",
+                *overrides,
+            ],
+        )
     return build_run(cfg, str(tmp_path))
 
 
@@ -59,7 +79,7 @@ def _sample(selected: tuple[int, ...], lift: float, drag: float) -> np.ndarray:
         ("lift_to_drag_std_min", [0.0, -2.0]),
         ("lift_std_min", [0.0, -1.0]),
         ("drag_std_min", [0.0, -0.75]),
-        ("drag_min_lift_1pct", [-0.5, -3.4]),
+        ("drag_min_lift_constrained", [-0.5, -3.4]),
     ],
 )
 def test_agents_and_objectives_use_only_the_selected_wings(
@@ -74,14 +94,15 @@ def test_agents_and_objectives_use_only_the_selected_wings(
     run = _run(
         tmp_path,
         f"agent={agent}",
-        f"objective={objective}",
+        *(["agent.objective=mean_reward"] if agent == "beacon" else []),
+        f"mode={objective}",
         "active_elements=4",
         f"reward.elements={selection}",
         "reward.average_readings=1",
         "reward.window_readings=2",
         *(
             ["reward.lift_constraint.target_mn=10"]
-            if objective == "drag_min_lift_1pct"
+            if objective == "drag_min_lift_constrained"
             else []
         ),
     )
@@ -169,7 +190,7 @@ def test_invalid_readings_and_episode_resets_clear_fluctuation_history(
     """Do not mix readings across faults or episode boundaries."""
     run = _run(
         tmp_path,
-        "objective=lift_std_min",
+        "mode=lift_std_min",
         "reward.elements=[2]",
         "reward.average_readings=1",
     )
@@ -234,7 +255,7 @@ def test_replay_formats_settle_at_the_first_recorded_pose(
     run = _run(
         tmp_path,
         "agent=replay",
-        "objective=drag_min",
+        "mode=drag_min",
         f"agent.trajectory_path={path}",
         *([] if format_name == "events" else ["agent.rate_hz=1"]),
     )
@@ -257,9 +278,7 @@ def test_replay_formats_settle_at_the_first_recorded_pose(
 
 def test_beacon_reset_waits_for_the_agent_candidate(tmp_path: Path) -> None:
     """Settle at the candidate before collecting reward samples."""
-    run = _run(
-        tmp_path, "agent=beacon", "objective=lift_max", "reset_settle_s=3"
-    )
+    run = _run(tmp_path, "agent=beacon", "mode=lift_max", "reset_settle_s=3")
     stages = run["env_config"]["reset_spec"]
     assert stages[-2] == {
         "from_agent": Agents.AGENT_0
@@ -337,7 +356,7 @@ def test_all_foil_reward_modes_and_constraint_options_are_retained(
     foil = foil_rewards(config)
     run = _run(
         tmp_path,
-        "objective=drag_min_lift_1pct",
+        "mode=drag_min_lift_constrained",
         "active_elements=4",
         f"reward.elements={elements}",
         "reward.average_readings=2",

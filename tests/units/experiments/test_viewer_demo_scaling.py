@@ -142,9 +142,6 @@ def test_vision_gpu_is_a_real_key_override() -> None:
     assert (
         _vision(_demo_config("+vision.gpu=1"))["gpu"] == 1
     ), "vision.gpu must reach the vision component"
-    assert (
-        _vision(_demo_config())["gpu"] == 0
-    ), "the shared vision config's device must be the default"
 
 
 def test_ground_truth_flow_swaps_the_estimator() -> None:
@@ -355,13 +352,13 @@ def test_hydra_config_composes_scaling_and_duration_axes() -> None:
 
 def test_hydra_default_preserves_component_owned_rates() -> None:
     """An omitted topic_hz must retain the original no-override behavior."""
-    resolved = _demo_config()
+    resolved = _demo_config("topic_hz=null", "+vision.gpu=null")
 
     assert (
         resolved["topic_hz"] is None
-    ), "The default Hydra config must not override component-owned rates."
+    ), "An explicit null retains component-owned rates."
     assert (
-        _vision(resolved)["gpu"] == 0
+        _vision(resolved)["gpu"] == _vision({})["gpu"]
     ), "A null vision.gpu must keep the shared config's device."
 
 

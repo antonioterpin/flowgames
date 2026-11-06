@@ -35,7 +35,28 @@ def _run(*overrides: str) -> dict:
         config_module="experiments.multielementwing_control.setup_v1.configs",
         version_base=None,
     ):
-        cfg = compose(config_name="config", overrides=list(overrides))
+        cfg = compose(
+            config_name="config",
+            overrides=[
+                "agent=dreamer",
+                "active_elements=2",
+                *(
+                    []
+                    if any(
+                        value in {"agent=beacon", "agent=replay"}
+                        for value in overrides
+                    )
+                    else [
+                        "++agent.observation_elements=null",
+                        "++agent.sum_observed_forces=false",
+                        "++agent.add_observations=[]",
+                        "++agent.remove_observations=[]",
+                        "++agent.zero_observations=[]",
+                    ]
+                ),
+                *overrides,
+            ],
+        )
     return build_run(cfg, "out")
 
 
@@ -133,19 +154,27 @@ def test_every_nonempty_observation_subset_selects_only_requested_values(
     ],
 )
 @pytest.mark.parametrize("flow", ["absent", "live", "zero"])
-def test_foil_presets_compose_with_live_absent_and_zero_flow(
+def test_reduced_inputs_with_live_absent_and_zero_flow(
     agent: str, profile: str, flow: str
 ) -> None:
-    """The foil preset meanings carry over to wing poses and measured drag."""
-    preset = profile + (
-        "_flow" if flow != "absent" and profile != "flow" else ""
-    )
+    """Selected inputs retain their meaning with live or masked flow."""
+    added = [] if profile == "flow" else ["drag"]
+    removed = [] if profile == "flow" else ["forces"]
+    if "time" in profile:
+        added.append("episode_time")
+    if "action_feedback" in profile:
+        added.append("previous_action")
+    elif profile != "flow":
+        removed.append("pose")
+    if flow != "absent" or profile == "flow":
+        added.append("flow")
     overrides = [
         f"agent={agent}",
-        f"observations={preset}",
+        f"agent.add_observations={added}",
+        f"agent.remove_observations={removed}",
         "active_elements=4",
         "reward.elements=[2]",
-        "objective=lift_max",
+        "mode=lift_max",
         "+vision.flow_height=16",
         "+vision.flow_width=32",
     ]
@@ -172,7 +201,7 @@ def test_foil_presets_compose_with_live_absent_and_zero_flow(
     np.testing.assert_allclose(actual[Topics.OBSERVATION], expected)
     assert (
         Topics.VISION_FLOW in actual
-    ) == has_flow, "Match the preset's flow input"
+    ) == has_flow, "Expose flow only when requested"
     if has_flow:
         np.testing.assert_array_equal(
             actual[Topics.VISION_FLOW],
@@ -269,7 +298,7 @@ def test_masks_time_and_action_need_no_sensor_values() -> None:
 def test_optional_camera_uses_the_configured_grid_and_estimator() -> None:
     """Camera shape, routing and lifecycle match foil's contract."""
     run = _run(
-        "observations=flow",
+        "agent.add_observations=[flow]",
         "agent.estimator=admm_huber_dis",
         "+vision.flow_height=16",
         "+vision.flow_width=32",
@@ -303,10 +332,10 @@ def test_optional_camera_uses_the_configured_grid_and_estimator() -> None:
 @pytest.mark.parametrize(
     "agent", ["ppo", "dreamer", "dreamer_cpu", "replay", "beacon"]
 )
-def test_default_runs_do_not_resolve_a_camera(
+def test_sensor_only_runs_do_not_resolve_a_camera(
     agent: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Default and scripted runs require no optional vision configuration."""
+    """Sensor-only and scripted runs require no vision configuration."""
     monkeypatch.setattr(
         "experiments.shared.observations.load_vision_config",
         Mock(side_effect=AssertionError("Unexpected camera")),

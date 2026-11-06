@@ -54,16 +54,7 @@ forever.
 
 ## Configuration (Hydra)
 
-```yaml
-# configs/config.yaml
-props: null   # or a {trajectory_path, motor_names, motor_ids, rate_hz,
-              # on_exhausted} block
-motor: null   # or a {trajectory_path, motor_names, motor_ids, rate_hz,
-              # on_exhausted} block
-
-n_episodes: 1
-max_steps_per_episode: 1800
-```
+See the [configuration source](../../../src/experiments/replay/setup_v0/configs/config.yaml) for the current fields and settings.
 
 - `props` expects `motor_names` / `motor_ids` of length 3 (Apisqueen
   positions 0, 1, 2).
@@ -128,3 +119,16 @@ cleanup](../../guides/manual-testing.md#resource-management-and-cleanup).
 - [shared replay launcher](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/replay/shared/launcher.py)--shared FlowGames lifecycle
 - [shared replay agent](https://github.com/antonioterpin/flowgames/blob/main/src/experiments/shared/agents/replay/launcher.py)--trajectory formats and temporization
 - [drag control](drag_control.md)--closed-loop sibling experiment
+
+## Inspect the effective configuration
+
+Read the selected presets and resolve command-line overrides before launching:
+
+```bash
+uv run python -m experiments.replay.setup_v0.run --cfg job --resolve
+```
+
+Append the same overrides you intend to use for the run. Device settings may
+also come from [local hardware configuration](../../hw_diagnostics/local-config.md).
+The config files and resolved run settings are authoritative for rates,
+budgets, device IDs, model sizes and reward tuning.

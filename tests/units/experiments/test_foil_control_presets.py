@@ -22,7 +22,21 @@ def _config(*overrides: str) -> dict[str, Any]:
         config_module="experiments.foil_control.setup_v1.configs",
         version_base=None,
     ):
-        config = compose(config_name="config", overrides=list(overrides))
+        config = compose(
+            config_name="config",
+            overrides=[
+                "agent=dreamer",
+                "mode=lift_to_drag",
+                "reward.average_readings=1",
+                "reward.window_readings=2",
+                "++reward.lift_constraint.target_mn=10",
+                "++reward.lift_constraint.tolerance_pct=1",
+                "++reward.lift_constraint.weight=1",
+                "++reward.lift_constraint.penalty=huber",
+                "++reward.lift_constraint.huber_delta_mn=1",
+                *overrides,
+            ],
+        )
     return cast(dict[str, Any], OmegaConf.to_container(config, resolve=True))
 
 
@@ -39,10 +53,10 @@ def _config(*overrides: str) -> dict[str, Any]:
         ("lift_to_drag_std_min", [0.0, -2.0]),
         ("lift_std_min", [0.0, -1.0]),
         ("drag_std_min", [0.0, -0.75]),
-        ("drag_min_lift_1pct", [-0.5, -3.4]),
+        ("drag_min_lift_constrained", [-0.5, -3.4]),
     ],
 )
-def test_all_presets_deliver_the_selected_reward(
+def test_agents_deliver_the_selected_reward(
     tmp_path: Path,
     agent: str,
     correction: str,
@@ -53,14 +67,21 @@ def test_all_presets_deliver_the_selected_reward(
     run = build_run(
         _config(
             f"agent={agent}",
-            f"objective={objective}",
-            f"action={correction}",
+            *(["agent.objective=mean_reward"] if agent == "beacon" else []),
+            f"mode={objective}",
+            *(
+                ["+foil.wall_limit_mm=null"]
+                if correction == "clip"
+                else [f"+foil.wall_violation={correction}"]
+            ),
+            "+foil.action_mapping=independent",
+            "+foil.max_displacement_deg=1.7",
             "+foil.offset_deg=[2,-1,0,0,0,0,0]",
             "reward.average_readings=1",
             "reward.window_readings=2",
             *(
                 ["reward.lift_constraint.target_mn=10"]
-                if objective == "drag_min_lift_1pct"
+                if objective == "drag_min_lift_constrained"
                 else []
             ),
         ),
@@ -88,10 +109,10 @@ def test_all_presets_deliver_the_selected_reward(
     if correction == "clip":
         assert (
             foil["wall_limit_mm"] is None
-        ), "Clip preset uses only joint bounds"
+        ), "A disabled wall limit leaves only joint bounds"
         assert (
-            foil["max_displacement_deg"] == 1.0
-        ), "Default to a one-degree cap"
+            foil["max_displacement_deg"] == 1.7
+        ), "Forward the explicit displacement cap"
     else:
         assert (
             foil["wall_violation"] == correction
@@ -124,8 +145,14 @@ def test_replay_settles_at_the_first_action_and_plays_the_sequence(
     names = [f"action_{i}" for i in range(1, 8)]
     overrides = [
         "agent=replay",
-        "objective=drag_min",
-        f"action={correction}",
+        "mode=drag_min",
+        *(
+            ["+foil.wall_limit_mm=null"]
+            if correction == "clip"
+            else [f"+foil.wall_violation={correction}"]
+        ),
+        "+foil.action_mapping=independent",
+        "+foil.max_displacement_deg=1.7",
         "reference=null",
     ]
     if source == "action":
@@ -183,7 +210,7 @@ def test_std_minimization_restarts_at_each_episode(
 ) -> None:
     """Minimizing fluctuations preserves episode-local filter history."""
     run = build_run(
-        _config(f"objective={objective}", "reward.average_readings=1"),
+        _config(f"mode={objective}", "reward.average_readings=1"),
         output_dir=str(tmp_path),
     )
     reward = run.reward_fns[objective]
@@ -224,7 +251,7 @@ def test_soft_lift_constraint_penalizes_only_outside_the_target_band(
     """Both penalties are zero in the 1% band and increase on either side."""
     run = build_run(
         _config(
-            "objective=drag_min_lift_1pct",
+            "mode=drag_min_lift_constrained",
             f"reward.lift_constraint.target_mn={target}",
             f"reward.lift_constraint.penalty={penalty}",
             "reward.lift_constraint.weight=3",
@@ -262,7 +289,7 @@ def test_invalid_lift_constraint_fails_before_startup(
     tmp_path: Path, setting: str, value: str
 ) -> None:
     """Require an explicit finite target and valid penalty settings."""
-    overrides = ["objective=drag_min_lift_1pct"]
+    overrides = ["mode=drag_min_lift_constrained"]
     if setting != "target_mn":
         overrides.append("reward.lift_constraint.target_mn=100")
     overrides.append(f"reward.lift_constraint.{setting}={value}")
@@ -276,7 +303,7 @@ def test_lift_constraint_band_can_be_overridden(tmp_path: Path) -> None:
     """Tolerance is a percentage of the explicit target's magnitude."""
     run = build_run(
         _config(
-            "objective=drag_min_lift_1pct",
+            "mode=drag_min_lift_constrained",
             "reward.lift_constraint.target_mn=200",
             "reward.lift_constraint.tolerance_pct=2",
         ),

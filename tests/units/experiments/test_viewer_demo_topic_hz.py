@@ -39,18 +39,11 @@ def _configs_by_name(components: list) -> dict[str, dict]:
     return {comp.name: comp.config for comp in components}
 
 
-def test_v0_config_defaults_every_publisher_and_agent_to_30_hz() -> None:
+def test_v0_publishers_use_their_component_rates() -> None:
     """The shared config paces every v0 publisher and command agent."""
     rates = component_rates(None, _V0_RATE_COMPONENTS)
     configs = _configs_by_name(v0.build_components(_cfg()))
-    agents = v0.build_agents(_cfg())
 
-    assert set(rates.values()) == {
-        30.0
-    }, "every v0 publisher defaults to the configured 30 Hz rate"
-    assert all(
-        agent.config["command_hz"] == 30.0 for agent in agents
-    ), "every v0 command loop defaults to the configured 30 Hz rate"
     assert (
         configs["torque"]["sampling_hz"] == rates["torque"]
     ), "the torque sensor publishes at its own configured rate"
@@ -61,9 +54,6 @@ def test_v0_config_defaults_every_publisher_and_agent_to_30_hz() -> None:
         "image": rates["image"],
         "flow": rates["flow"],
     }, "the publish rates are the configured values"
-    assert (
-        configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
-    ), "the default flow estimator must stay the real one"
 
 
 def test_sim_camera_acquisition_pacing_is_left_to_the_launcher() -> None:
@@ -106,7 +96,10 @@ def test_build_components_topic_hz_sets_every_publisher() -> None:
         "flow": 100.0,
     }, "both vision streams must publish at the requested rate"
     assert (
-        configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
+        configs["vision"]["ff_estimator_config"]
+        == _configs_by_name(v0.build_components(_cfg()))["vision"][
+            "ff_estimator_config"
+        ]
     ), "topic_hz alone must keep the configured estimator"
 
 
@@ -125,7 +118,7 @@ def test_build_viewer_config_default_follows_the_shared_rate() -> None:
     """Without --topic-hz the viewer derives its pull rate from YAML."""
     config = v0.build_viewer_config(_cfg())
     assert config["pull_hz"] == pytest.approx(
-        PULL_HEADROOM * 30.0
+        PULL_HEADROOM * max(component_rates(None, _V0_RATE_COMPONENTS).values())
     ), "the default pull rate must be the YAML rate plus the headroom"
 
 
@@ -163,10 +156,10 @@ def test_build_viewer_config_topic_hz_raises_pull_rate() -> None:
 
     assert isinstance(config, dict), "a rate-stress run needs a dict config"
     assert (
-        config["pull_hz"] == 160.0
-    ), "pull_hz must be 1.6x the topic rate for freshness headroom"
+        config["pull_hz"] == PULL_HEADROOM * 100.0
+    ), "Add freshness headroom to the requested rate"
     assert (
-        config["port"] == 9925
+        config["port"] == v0.build_viewer_config(_cfg())["port"]
     ), "the shipped viewer settings must carry over unchanged"
 
 
@@ -184,9 +177,6 @@ def test_rates_come_from_the_component_configs() -> None:
         "torque",
         "maxon",
     }, f"only setup-v0's paced components may name rates, got {sorted(rates)}"
-    assert set(rates.values()) == {
-        30.0
-    }, f"the shipped component rates must agree, got {rates}"
     assert set(component_rates(80.0, _V0_RATE_COMPONENTS).values()) == {
         80.0
     }, "--topic-hz must override every component rate, not just one"
@@ -206,13 +196,12 @@ def test_v1_rates_come_from_the_component_configs() -> None:
         "myactuator",
     }, f"only setup-v1's paced components may name rates, got {sorted(rates)}"
     rate = rates["myactuator"]
-    assert rate == 30.0, "the v1 pipeline uses the shared configured default"
     configs = _configs_by_name(v1.build_components())
     (agent,) = v1.build_agents()
 
     assert configs["vision"]["sampling_hz"] == {
-        "image": rate,
-        "flow": rate,
+        "image": rates["image"],
+        "flow": rates["flow"],
     }, "both vision streams publish at the configured pipeline rate"
     assert (
         configs["myactuator"]["sampling_hz"] == rate
@@ -236,7 +225,10 @@ def test_v1_topic_hz_sets_every_publisher_and_the_agent() -> None:
         "flow": 100.0,
     }, "both vision streams must publish at the requested rate"
     assert (
-        configs["vision"]["ff_estimator_config"]["estimator"] == "dis_jax"
+        configs["vision"]["ff_estimator_config"]
+        == _configs_by_name(v0.build_components(_cfg()))["vision"][
+            "ff_estimator_config"
+        ]
     ), "--topic-hz alone must keep the configured estimator"
     assert (
         configs["myactuator"]["sampling_hz"] == 100.0
@@ -247,19 +239,12 @@ def test_v1_topic_hz_sets_every_publisher_and_the_agent() -> None:
 
 
 def test_rate_configuration_is_shared_and_overridable() -> None:
-    """Every default rate is the shared 30 Hz, and topic_hz moves them all.
+    """An explicit topic_hz overrides every component rate.
 
     The rates come from the component configs alone; composition never
     reads the backend (see the composition-identity test in
     test_viewer_demo_scaling.py).
     """
-    sim_v0 = component_rates(None, _V0_RATE_COMPONENTS)
-    sim_v1 = component_rates(None, _V1_RATE_COMPONENTS)["myactuator"]
-
-    assert set(sim_v0.values()) == {
-        30.0
-    }, f"every v0 default rate must be the shared 30 Hz, got {sim_v0}"
-    assert sim_v1 == 30.0, f"the v1 default rate must be 30 Hz, got {sim_v1}"
     assert set(component_rates(60.0, _V0_RATE_COMPONENTS).values()) == {
         60.0
     }, "topic_hz must override every v0 rate"

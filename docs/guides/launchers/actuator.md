@@ -33,37 +33,11 @@ the known fields; a typo therefore leaves the default in force.
 
 ### Example: SIM configuration
 
-```python
-config = {
-    "name": "flowgames.actuation",
-    "publish_feedback": True,
-    "sampling_hz": 50.0,
-    "sim_publish_delay_min_s": 0.000,     # optional
-    "sim_publish_delay_max_s": 0.002,     # optional (adds up to 2ms jitter)
-    "info_topic": "system.info",          # needed to communicate to the
-                                          # environment the state of the
-                                          # actuators (e.g. "ready")
-}
-```
+See the [configuration source](../../../src/experiments/shared/configs/myactuator.yaml) for the current fields and settings.
 
 ### Example: HW configuration
 
-```python
-config = {
-    "name": "flowgames.actuation",
-    "port": "/dev/ttyUSB0",
-    "baud_rate": 115200,
-    "n_actuators": 3,
-    "max_actuation_speed": 0.30,            # unnormalized max speed command
-                                            # (default 0.25)
-    "max_attempts": 10,
-    "publish_feedback": True,               # enable publishing on HW
-    "sampling_hz": 10.0,
-    "info_topic": "system.info",            # needed to communicate to the
-                                            # environment the state of the
-                                            # actuators (e.g. "ready")
-}
-```
+See the [configuration source](../../../src/experiments/shared/configs/apisqueen.yaml) for the current fields and settings.
 
 ## Foil action mapping
 

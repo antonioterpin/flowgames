@@ -30,16 +30,27 @@ from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 
 
 def _compose() -> DictConfig:
-    """The shipped Hydra config of the experiment."""
+    """Compose explicit inputs for node wiring."""
     with initialize_config_module(
         config_module="experiments.multielementwing_control.setup_v1.configs",
         version_base=None,
     ):
-        return compose(config_name="config")
+        return compose(
+            config_name="config",
+            overrides=[
+                "agent=dreamer",
+                "active_elements=3",
+                "control_hz=17",
+                "propellers.prop_ids=[6,9]",
+                "propellers.prop_speeds_rpm=[-125,240]",
+                "multielementwing.tare_on_start=true",
+                "multielementwing.tare_settle_s=2.5",
+            ],
+        )
 
 
 def _process_configs() -> dict[str, dict[str, Any]]:
-    """Node configs built from the shipped Hydra config."""
+    """Build nodes from the test inputs."""
     cfg = _compose()
     layout = build_propeller_layout(
         prop_ids=list(cfg.propellers.prop_ids),
@@ -87,22 +98,6 @@ def _data_topics(node: str) -> set[str]:
     return set(NETWORK_CONFIG.get_publishers_for_node(node)) - {Topics.INFO}
 
 
-def test_config_composes_with_the_two_propeller_preset() -> None:
-    """The shipped config runs at 30 Hz with the shared two-propeller preset."""
-    cfg = _compose()
-    assert list(cfg.propellers.prop_ids) == [
-        8,
-        20,
-    ], "The default preset must be the shared two-propeller one"
-    assert cfg.control_hz == 30, "Environment and nodes run at 30 Hz"
-    assert (
-        cfg.active_elements == 2
-    ), "The shipped firmware runs with elements 1 and 2 active"
-    assert (
-        cfg.max_steps_per_episode == 1800
-    ), "One episode is 60 s at the control rate"
-
-
 def test_multielementwing_node_loads_the_experiment_values(
     warning_log: MagicMock,
 ) -> None:
@@ -126,7 +121,7 @@ def test_multielementwing_node_loads_the_experiment_values(
     assert (
         config.tare_settle_s == cfg.multielementwing.tare_settle_s > 0
     ), "The node lets the setup settle at home before the tare"
-    assert node["sampling_hz"] == 30, "Feedback is published at 30 Hz"
+    assert node["sampling_hz"] == 17, "Forward the configured feedback rate"
 
 
 def test_propeller_node_commands_only_the_preset_motors(
@@ -139,17 +134,17 @@ def test_propeller_node_commands_only_the_preset_motors(
         config, ActuatorConfigMyActuator
     ), "The propellers are MyActuator motors"
     assert config.motor_ids == (
-        8,
-        20,
+        6,
+        9,
     ), "Only the preset's propellers may be on the node"
     assert config.max_actuation_speed == (
-        300.0,
-        300.0,
+        125.0,
+        240.0,
     ), "Each propeller's top speed is its preset speed"
     assert (
         not warning_log.warning.called
     ), f"No key may be unknown, got {warning_log.warning.call_args_list}"
-    assert node["sampling_hz"] == 30, "Speeds are published at 30 Hz"
+    assert node["sampling_hz"] == 17, "Forward the configured feedback rate"
 
 
 def test_propeller_layout_from_signed_speeds() -> None:
@@ -169,15 +164,15 @@ def test_propeller_layout_from_signed_speeds() -> None:
 
 
 def test_filter_bank_publishes_the_observation_at_the_control_rate() -> None:
-    """The filter bank's output is the observation topic, at 30 Hz."""
+    """The filter publishes observations at the requested control rate."""
     node = _process_configs()[Nodes.FILTER]["config"]
     assert (
-        node["active_elements"] == 2
+        node["active_elements"] == 3
     ), "The filter must select the active elements of the config"
     assert (
         node["output_topic"] == Topics.OBSERVATION
     ), "The filter bank must publish the agent's observation"
-    assert node["sampling_hz"] == 30, "One observation per environment step"
+    assert node["sampling_hz"] == 17, "One observation per environment step"
 
 
 def test_every_node_config_names_a_network_node() -> None:

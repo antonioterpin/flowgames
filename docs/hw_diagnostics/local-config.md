@@ -127,10 +127,7 @@ The dashboard and diagnostics with `--detect-channel` choose the first
 physical adapter. This does not probe motors. For multiple adapters, pin
 the intended channel and disable automatic channel selection in the caller:
 
-```yaml
-myactuator:
-  channel: 0  # replace with the verified channel index
-```
+See the [configuration source](../../local.yaml.example) for the current fields and settings.
 
 Motor IDs belong to the experiment configs. The CLI `scan` command and
 dashboard startup scan discover responsive IDs using zero-speed commands;

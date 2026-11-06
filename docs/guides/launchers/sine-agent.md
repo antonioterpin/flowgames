@@ -23,75 +23,33 @@ This launcher runs agents that generate sinusoidal control signals as open-loop 
 - `amp` (float or list[float]): Amplitude of the control signal(s). Can be:
   - Single float: broadcast to all actuators (e.g., 0.5)
   - List of floats: one per actuator (e.g., [0.5, 0.3, 0.7])
-  - Constraint: abs(bias) + abs(amp) <= 1.0 per actuator. Default: 0.5.
+  - Constraint: abs(bias) + abs(amp) <= 1.0 per actuator.
 
 - `freq_hz` (float or list[float]): Frequency (Hz) of the sinusoidal oscillation(s). Can be:
   - Single float: broadcast to all actuators (e.g., 1.0)
   - List of floats: one per actuator (e.g., [1.0, 2.0, 1.5])
-  - Default: 1.0.
+  -
 
 - `bias` (float or list[float]): DC offset/bias of the control signal(s). Can be:
   - Single float: broadcast to all actuators (e.g., 0.0)
   - List of floats: one per actuator (e.g., [0.0, 0.1, -0.1])
-  - Constraint: abs(bias) + abs(amp) <= 1.0 per actuator. Default: 0.0.
+  - Constraint: abs(bias) + abs(amp) <= 1.0 per actuator.
 
-- `n_actuators` (int): Number of actuators. Default: 1.
+- `n_actuators` (int): Number of actuators.
 
 - `motor_ids` (list[int]): CAN motor IDs to address. When provided, the emitted action dict is keyed by CAN motor ID. Use this when multiple sine agents share the same action topic and must address disjoint motor subsets.
 
-### Examples
+### Broadcasting and per-actuator signals
 
-#### Single actuator (default)
+Scalar `amp`, `freq_hz` and `bias` broadcast to every controlled actuator.
+Lists provide one value per actuator. In either case the normalized command is
 
-```python
-config = {
-    "agent_id": "sine_agent_0",
-    "action_topic": "motor.action",
-    "amp": 1.0,
-    "freq_hz": 1.0,
-    "bias": 0.0,
-}
-```
+$$u_i(t) = \text{bias}_i + \text{amp}_i \sin(2\pi \text{freq\_hz}_i t).$$
 
-This generates:
-
-$$u(t) = 0.0 + 1.0 \cdot \sin(2\pi \cdot 1.0 \cdot t)$$
-
-#### Multiple actuators with Same Signal (scalar broadcast)
-
-```python
-config = {
-    "agent_id": "sine_agent_0",
-    "action_topic": "propellers.action",
-    "amp": 0.5,
-    "freq_hz": 2.0,
-    "bias": 0.0,
-    "n_actuators": 3,
-}
-```
-
-This broadcasts the same signal to 3 actuators: $[u(t), u(t), u(t)]$ where
-
-$$u(t) = 0.5 \cdot \sin(2\pi \cdot 2.0 \cdot t)$$
-
-#### Multiple actuators with Per-Actuator Signals (list parameters)
-
-```python
-config = {
-    "agent_id": "sine_agent_0",
-    "action_topic": "propellers.action",
-    "amp": [0.5, 0.3, 0.7],
-    "freq_hz": [1.0, 2.0, 1.5],
-    "bias": [0.0, 0.1, -0.1],
-    "n_actuators": 3,
-}
-```
-
-This generates independent signals for each actuator $[u_0(t), u_1(t), u_2(t)]$, where
-
-$$u_i(t) = \text{bias}_i + \text{amp}_i \cdot \sin(2\pi \cdot \text{freq\_hz}_i \cdot t)$$
-
-Physical scaling is controlled by the actuator configuration via its `max_actuation_speed` or similar parameter.
+Physical scaling comes from the actuator's `max_actuation_speed` or equivalent
+setting. Use the selected experiment's team configuration for amplitudes,
+frequencies, motor IDs and actuator counts; see the
+[team configurations](../../../src/experiments/open_loop_optimization/setup_v1/configs/teams/cyl1_solo.yaml).
 
 ## Source
 

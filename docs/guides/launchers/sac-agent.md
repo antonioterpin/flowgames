@@ -21,7 +21,7 @@ transitions, overwriting the oldest when full, and is persisted with the model.
   `"MultiInputPolicy"`)
 - `model_load_path` (str): Saved model to evaluate or resume from
 - `eval_only` (bool): Run the loaded model deterministically instead of
-  training (default: false)
+  training
 - Any SAC constructor argument, notably `learning_rate`, `buffer_size`,
   `learning_starts`, `batch_size`, `tau`, `gamma`, `train_freq`,
   `gradient_steps`, `ent_coef`, `target_update_interval`, `use_sde`
@@ -64,35 +64,7 @@ oracle's format.
 
 ### Example configuration
 
-```python
-config = {
-    "env_wrapper_config": {
-        "agent_id": "sac_agent",
-        "env_node_name": "flow_env",
-        "obs_polling_freq": 30.0,
-        "action_descriptions": {
-            "motor.action": {
-                "type": "continuous",
-                "size": 1,
-            }
-        },
-        "obs_shapes": {
-            "torque.filtered": (1,),
-            "motor.speed": (1,),
-            "action.previous": (1,),
-        },
-    },
-    "total_timesteps": 100000,
-    "policy": "MlpPolicy",
-    "model_save_path": "models/sac_flowgames",
-    # SAC hyperparameters (optional)
-    "learning_starts": 100,
-    "batch_size": 256,
-    "gradient_steps": -1,
-    "buffer_size": 100000,
-    "train_freq": (1, "episode"),
-}
-```
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/sac_agent.py) for the current fields and settings.
 
 ## Source
 

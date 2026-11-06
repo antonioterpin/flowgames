@@ -44,58 +44,17 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
   - After a stall, one current payload is logged and the deadline is re-anchored
     one full interval after completion. Overdue full tensors are never replayed.
   - Use `null` / `None` to disable full payload logging.
-- `log_full_wandb` (bool, default true): Whether the full payloads also reach W&B. False emits them on the `flowgames_payloads` scope tree (`flowgames.logging.PAYLOAD_SCOPE`), which is recorded by the run's local storage handler (`experiments.shared.run_storage`).
+- `log_full_wandb` (bool): Whether the full payloads also reach W&B. False emits them on the `flowgames_payloads` scope tree (`flowgames.logging.PAYLOAD_SCOPE`), which is recorded by the run's local storage handler (`experiments.shared.run_storage`).
 - `image_topic` / `flow_topic` / `seeding_density_topic`: Output topics for published streams.
 - `first_image_pair_timeout_s` (float): Maximum time to wait for the first
-  valid pair before reporting `fatal` (default `60.0`). The wait also exits on
+  valid pair before reporting `fatal`. The wait also exits on
   shutdown and fails immediately if the acquisition worker dies. Terminal
   diagnostics include worker liveness and the last acquisition/start error;
   cleanup calls `gg.finish()` so startup logs are flushed.
 
 ### Example configuration
 
-```python
-config = {
-    "name": "flowgames.vision.publisher",   # required launcher name
-    "command_topic": "vision.command",      # start/stop/episode commands
-    "info_topic": "system.info",            # node lifecycle/status topic
-    "first_episode_number": 0,              # first episode for the logger
-    "first_image_pair_timeout_s": 60.0,     # bounded startup wait
-    "camera_config": {                      # backend camera parameters
-        "camera_model": "optolution",
-        "image_width": 512,
-        "image_height": 512,
-        # True on the triggered hardware camera, which also carries the
-        # laser_* keys here
-        "triggered_mode": False,
-    },
-    "sampling_hz": {
-        "image": 20.0,                      # image acquisition rate
-        "flow": 30.0,                       # flow computation rate
-        "seeding_density": 5.0,             # seeding computation rate
-    },
-    "publish": {
-        "image": True,                      # publish pair to image_topic
-        "flow": True,                       # publish tensor to flow_topic
-        "seeding_density": False,           # publish to its own topic
-    },
-    "log": {
-        "image": True,                      # log image min/mean/max
-        "flow": True,                       # log flow x/y min/mean/max
-        "seeding_density": True,            # log seeding density payload
-    },
-    "log_full_s": {
-        "image": 1.0,                       # full payload every 1 s (None
-                                            # to disable)
-        "flow": None,                       # full flow payload disabled
-    },
-    "log_full_wandb": True,                 # also send payloads to W&B
-    "image_topic": "vision.images",         # output topic for images
-    "flow_topic": "vision.flow",            # output topic for flow
-    # output topic for seeding density
-    "seeding_density_topic": "vision.seeding_density",
-}
-```
+See the [configuration source](../../../src/experiments/shared/configs/camera_optolution.yaml) for the current fields and settings.
 
 ## Source
 
@@ -105,18 +64,7 @@ config = {
 
 `flow_diagnostics` adds companion arrays for each **published flow pair**:
 
-```yaml
-flow_diagnostics:
-  density_topic: /camera/flow_support
-  correlation_topic: /camera/flow_correlation
-  support:
-    threshold: 12.0
-    sigma: 5.0
-    border: 24
-  correlation:
-    window_size: 15
-    min_variance: 0.000001
-```
+See the [configuration source](../../../src/experiments/shared/configs/camera_optolution.yaml) for the current fields and settings.
 
 Declare the selected topics as publishers for the camera node in the TinyROS
 network configuration. Omit either topic to skip that computation; omit the

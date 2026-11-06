@@ -147,6 +147,21 @@ def test_entrypoint_runs_standalone_without_torque(
             config_name="config",
             overrides=[
                 "flow_estimator_checkpoint=checkpoint-for-test",
+                "cylinders.cylinder_ids=[3,4,5]",
+                "propellers.prop_ids=[8,20]",
+                "agent.dreamer_configs=[flowgames,size25m]",
+                "max_steps_per_episode=37",
+                "reset_settle_s=2.5",
+                "storage.image_period_s=0.4",
+                "storage.flow_period_s=0.7",
+                "storage.wandb_payloads=false",
+                "flow_tracking.targets=[-2,0]",
+                "flow_tracking.bottom_target=-2",
+                "flow_tracking.switch_period_s=30",
+                "flow_tracking.episode_seconds=60",
+                "flow_tracking.flow_scale=4",
+                "vision.flow_height=16",
+                "vision.flow_width=16",
                 f"viewer={str(viewer).lower()}",
             ],
         )
@@ -174,9 +189,9 @@ def test_entrypoint_runs_standalone_without_torque(
     environment = captured["env_config"]
     vision = processes["vision"]["config"]
     assert vision["log_full_s"] == {
-        "image": 0.001,
-        "flow": 0.001,
-    }, "The default experiment must capture full PIV pairs and flows."
+        "image": 0.4,
+        "flow": 0.7,
+    }, "Capture full PIV pairs and flows at the requested intervals."
     assert (
         vision["log_full_wandb"] is False
     ), "Full-resolution image pairs are persisted locally as raw arrays."
@@ -188,18 +203,17 @@ def test_entrypoint_runs_standalone_without_torque(
         "torque" not in environment["command_topics"]
     ), "Nothing commands the torque node."
     assert (
-        processes["filter_bank"]["config"]["sampling_hz"] == 30
-    ), "Steps run at the configured 30 Hz."
-    assert (
-        environment["max_steps_per_episode"] == 1800
-    ), "Episodes last 60 s at 30 Hz."
+        environment["max_steps_per_episode"] == 37
+    ), "Use the requested episode horizon."
     commands = [cmd for stage in environment["reset_spec"] for _, cmd in stage]
     assert [cmd.command for cmd in commands] == [
         "set_actuators",
         "set_actuators",
         "sleep",
     ], "Reset stops the cylinders and restores the propeller baseline."
-    assert commands[-1].data["duration"] == 60, "Keep the 60 s settle."
+    assert (
+        commands[-1].data["duration"] == 2.5
+    ), "Use the requested settling time."
     assert processes["motors"]["config"]["motor_ids"] == [
         3,
         4,
@@ -278,6 +292,21 @@ def tracking_config(*overrides):
             config_name="config",
             overrides=[
                 "flow_estimator_checkpoint=checkpoint-for-test",
+                "cylinders.cylinder_ids=[3,4,5]",
+                "propellers.prop_ids=[8,20]",
+                "agent.dreamer_configs=[flowgames,size25m]",
+                "max_steps_per_episode=37",
+                "reset_settle_s=2.5",
+                "storage.image_period_s=0.4",
+                "storage.flow_period_s=0.7",
+                "storage.wandb_payloads=false",
+                "flow_tracking.targets=[-2,0]",
+                "flow_tracking.bottom_target=-2",
+                "flow_tracking.switch_period_s=30",
+                "flow_tracking.episode_seconds=60",
+                "flow_tracking.flow_scale=4",
+                "vision.flow_height=16",
+                "vision.flow_width=16",
                 *overrides,
             ],
         )

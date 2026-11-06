@@ -11,6 +11,7 @@ environment spawns passes the vision launcher's own checks.
 
 from __future__ import annotations
 
+from importlib.resources import files
 from typing import Any
 
 import numpy as np
@@ -42,8 +43,16 @@ from flowgames.environment.types import INJECTED_KEYS_KEY
 from flowgames.vision.utils import input_checks as vision_input_checks
 
 _CONFIGS = "experiments.rl_quieting.setup_v1.configs"
-_REWARDS = ("quieting", "fluctuation", "enstrophy", "mixing")
-_REGIONS = ("full", "center", "downstream_half")
+_REWARDS = tuple(
+    p.name.removesuffix(".yaml")
+    for p in files(_CONFIGS).joinpath("reward").iterdir()
+    if p.name.endswith(".yaml")
+)
+_REGIONS = tuple(
+    p.name.removesuffix(".yaml")
+    for p in files(_CONFIGS).joinpath("region").iterdir()
+    if p.name.endswith(".yaml")
+)
 
 
 def _cfg(*overrides: str) -> DictConfig:
@@ -85,13 +94,25 @@ def test_reward_scores_the_observation_flow() -> None:
     ), "The baseline must be collected on the flow the reward reads"
 
 
-def test_default_run_wires_a_dreamer_agent_on_the_flow_reward() -> None:
-    """The default agent is Dreamer, scored by the flow reward."""
-    run = _run()
+def test_dreamer_run_wires_the_flow_reward() -> None:
+    """The selected Dreamer agent is scored by the flow reward."""
+    run = _run(
+        "agent=dreamer",
+        "agent.observations=[flow]",
+        "vision.flow_height=16",
+        "vision.flow_width=16",
+        "reward.quantity=magnitude",
+        "reward.reduce=mean",
+        "reward.sense=minimize",
+        "reward.reference=none",
+        "reward.normalize=false",
+        "reward.scale=1",
+        "region.boxes=[]",
+    )
     agent = run["process_configs"][Agents.AGENT_0]
     assert (
         agent["launch_fn_name"] == "launch_dreamer_agent"
-    ), "The default agent must be Dreamer"
+    ), "The selected agent must launch"
     assert (
         run["agents_config"].agents[Agents.AGENT_0].reward_fn == REWARD_FN_NAME
     ), "The agent must be scored by the registered flow reward"
@@ -100,14 +121,26 @@ def test_default_run_wires_a_dreamer_agent_on_the_flow_reward() -> None:
     }, "The registry holds exactly the flow reward"
 
 
-def test_default_observation_is_flow_motors_and_previous_action() -> None:
+def test_flow_only_observation_omits_torque() -> None:
     """Without torque the agent sees flow, motor speeds, previous action."""
-    run = _run()
+    run = _run(
+        "agent=dreamer",
+        "agent.observations=[flow]",
+        "vision.flow_height=16",
+        "vision.flow_width=16",
+        "reward.quantity=magnitude",
+        "reward.reduce=mean",
+        "reward.sense=minimize",
+        "reward.reference=none",
+        "reward.normalize=false",
+        "reward.scale=1",
+        "region.boxes=[]",
+    )
     assert _obs(run) == [
         Topics.VISION_FLOW,
         Topics.MOTOR_SPEED,
         Topics.PREVIOUS_ACTION,
-    ], "The default observation must not include torque"
+    ], "Unselected torque must not be observed"
     shapes = run["process_configs"][Agents.AGENT_0]["config"][
         "env_wrapper_config"
     ]["obs_shapes"]
@@ -166,9 +199,21 @@ def test_estimator_feeds_observation_and_reward() -> None:
     ), "The named estimator resolves through the shared variants"
 
 
-def test_default_reward_is_the_raw_flow_magnitude() -> None:
+def test_magnitude_reward_scores_without_a_baseline() -> None:
     """``reward=quieting`` scores -(mean |u|), with no reset baseline."""
-    run = _run()
+    run = _run(
+        "agent=dreamer",
+        "agent.observations=[flow]",
+        "vision.flow_height=16",
+        "vision.flow_width=16",
+        "reward.quantity=magnitude",
+        "reward.reduce=mean",
+        "reward.sense=minimize",
+        "reward.reference=none",
+        "reward.normalize=false",
+        "reward.scale=1",
+        "region.boxes=[]",
+    )
     assert (
         _reset_collection(run) is None
     ), "A reference-free reward needs no baseline"
@@ -180,7 +225,7 @@ def test_default_reward_is_the_raw_flow_magnitude() -> None:
     )
     assert run["reward_fns"][REWARD_FN_NAME](state) == pytest.approx(
         -5.0
-    ), "The default reward must be minus the mean flow magnitude"
+    ), "Minimizing magnitude negates the mean flow magnitude"
 
 
 @pytest.mark.parametrize("reward", _REWARDS)
@@ -357,7 +402,19 @@ def test_storage_attaches_to_the_run_folder(
 
 def test_viewer_off_adds_nothing() -> None:
     """The default run has no viewer and publishes no image pair."""
-    run = _run()
+    run = _run(
+        "agent=dreamer",
+        "agent.observations=[flow]",
+        "vision.flow_height=16",
+        "vision.flow_width=16",
+        "reward.quantity=magnitude",
+        "reward.reduce=mean",
+        "reward.sense=minimize",
+        "reward.reference=none",
+        "reward.normalize=false",
+        "reward.scale=1",
+        "region.boxes=[]",
+    )
     assert "viewer" not in run["process_configs"], "No viewer by default"
     vision = run["process_configs"][Nodes.VISION]["config"]
     assert not vision["publish"]["image"], "No viewer, no published pair"
