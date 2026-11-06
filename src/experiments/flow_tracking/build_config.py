@@ -25,7 +25,7 @@ from flowgames.environment.types import FlowGamesCmd
 def build_process_configs(
     config: Mapping[str, Any], layout: MotorLayout, *, output_dir: str
 ) -> dict[str, dict[str, Any]]:
-    """Build the camera, motors, previous-action relay and Dreamer process.
+    """Build the camera, motors, Dreamer and optional previous-action relay.
 
     Args:
         config: Resolved experiment settings.
@@ -44,6 +44,11 @@ def build_process_configs(
         flow_topic=Topics.VISION_FLOW,
         overrides={
             **config["vision"],
+            "flow_filter_configs": (
+                [{"type": "AverageFilter", "parameters": {"window_size": 3}}]
+                if config["flow_tracking"].get("include_flow_averaging", False)
+                else []
+            ),
             **storage_vision_overrides(dict(config["storage"])),
         },
     )
@@ -92,13 +97,19 @@ def build_process_configs(
             "launch_fn_name": "launch_camera",
             "config": vision,
         },
-        Nodes.FILTER: {
-            "type": "filter_bank",
-            "launch_fn_name": "launch_filter_bank",
-            "config": load_filter_bank_config(
-                previous_action_dim=layout.n_cylinders
-            ),
-        },
+        **(
+            {
+                Nodes.FILTER: {
+                    "type": "filter_bank",
+                    "launch_fn_name": "launch_filter_bank",
+                    "config": load_filter_bank_config(
+                        previous_action_dim=layout.n_cylinders
+                    ),
+                },
+            }
+            if config["flow_tracking"].get("include_previous_action", False)
+            else {}
+        ),
         Agents.AGENT_0: {
             "type": "agent",
             "launch_fn_name": "launch_dreamer_agent",
@@ -118,7 +129,7 @@ def build_env_config(
         training_run_name: Run identity used by logging.
 
     Returns:
-        Environment settings with motor, camera and filter lifecycle commands.
+        Environment settings with lifecycle commands for enabled processes.
     """
     motor_stages = [
         [
@@ -141,7 +152,11 @@ def build_env_config(
         "command_topics": {
             Nodes.MOTORS: Topics.MOTORS_CMD,
             Nodes.VISION: Topics.VISION_CMD,
-            Nodes.FILTER: Topics.FILTER_CMD,
+            **(
+                {Nodes.FILTER: Topics.FILTER_CMD}
+                if config["flow_tracking"].get("include_previous_action", False)
+                else {}
+            ),
         },
         "reset_spec": [
             *motor_stages,

@@ -22,6 +22,10 @@ flow_tracking:
   switch_period_s: 30.0
   episode_seconds: 60.0
   flow_scale: 4.0
+  include_flow_averaging: false
+  include_reward: false
+  include_motor_speeds: false
+  include_previous_action: false
 
 agent:
   max_episodes: 20
@@ -48,9 +52,6 @@ vision:
     flow: true
   log:
     flow: true
-  flow_filter_configs:
-    - type: AverageFilter
-      parameters: {window_size: 3}
   ff_estimator_config:
     load_from: ${flow_estimator_checkpoint}
 

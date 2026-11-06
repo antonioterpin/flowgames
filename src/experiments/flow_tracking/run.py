@@ -16,7 +16,10 @@ from experiments.flow_tracking.build_config import (
     build_process_configs,
     build_viewer_config,
 )
-from experiments.flow_tracking.configs.network import NETWORK_CONFIG, Topics
+from experiments.flow_tracking.configs.network import (
+    Topics,
+    build_network_config,
+)
 from experiments.flow_tracking.task import FlowTrackingTask, configure_tracking
 from experiments.shared.agents_config import Agents, build_single_agent_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
@@ -77,7 +80,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
     return dict(
         experiment_name=EXPERIMENT_NAME,
         training_run_name=training_run_name,
-        network_config=NETWORK_CONFIG,
+        network_config=build_network_config(task.include_previous_action),
         process_configs=processes,
         env_config=build_env_config(
             config, layout, training_run_name=training_run_name

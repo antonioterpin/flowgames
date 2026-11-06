@@ -22,6 +22,7 @@ from experiments.shared.agents.dreamer.key_adapter import DreamerKeyAdapter
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.environment.utils import config_validation
+from flowgames.vision.publisher import ImagePublisher
 
 
 def packet(field, elapsed=10):
@@ -45,7 +46,7 @@ def test_targets_switch_after_thirty_seconds(elapsed, index):
 
 def test_observation_packs_scaled_fields_time_and_reward():
     """Both fields share the fixed scale; time and reward follow them."""
-    task = FlowTrackingTask()
+    task = FlowTrackingTask(include_reward=True)
     flow = np.zeros((16, 16, 2), np.float32)
     obs = task.observation(packet(flow, elapsed=30))
     assert obs.ndim == 2, "A 2-D packet is logged as statistics, not values."
@@ -72,9 +73,13 @@ def test_invalid_packet_is_rejected():
         FlowTrackingTask().diagnostics(packet(np.zeros((16, 16, 2)), -1))
 
 
-def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
+@pytest.mark.parametrize("include_reward", [True, False])
+def test_dreamer_splits_packet_into_images_and_vectors(
+    monkeypatch, include_reward
+):
     """Target and flow reach Dreamer's image encoder; the rest are vectors."""
-    size = sum(int(np.prod(shape)) for shape in OBSERVATION_PARTS.values())
+    parts = FlowTrackingTask(include_reward=include_reward).observation_parts
+    size = sum(int(np.prod(shape)) for shape in parts.values())
 
     class PacketEnv(gym.Env):
         observation_space = spaces.Dict(
@@ -104,17 +109,16 @@ def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
     )
     env = runner.make_env(
         config,
-        {
-            "split_observation_keys": {
-                "vision.flow_reference": OBSERVATION_PARTS
-            }
-        },
+        {"split_observation_keys": {"vision.flow_reference": parts}},
         MagicMock(),
         MagicMock(),
         0,
     )
-    shapes = {key: env.obs_space[key].shape for key in OBSERVATION_PARTS}
-    assert shapes == OBSERVATION_PARTS, "Each part keeps its own shape."
+    shapes = {key: env.obs_space[key].shape for key in parts}
+    assert shapes == parts, "Each part keeps its own shape."
+    assert (
+        "tracking_reward" in env.obs_space
+    ) == include_reward, "Reward input is optional."
     assert (
         "vision_flow_reference" not in env.obs_space
     ), "The packed vector must not reach Dreamer."
@@ -122,6 +126,12 @@ def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
         {"motors_commanded_speed": np.zeros(3, np.float32), "reset": True}
     )
     np.testing.assert_array_equal(obs["flow"].ravel(), np.arange(512, 1024))
+    obs = env.step(
+        {"motors_commanded_speed": np.zeros(3, np.float32), "reset": False}
+    )
+    assert obs["reward"] == pytest.approx(
+        -0.5
+    ), "Learning still receives reward."
     env.close()
 
 
@@ -236,14 +246,12 @@ def test_entrypoint_runs_standalone_without_torque(
         "type": "continuous",
         "size": 3,
     }, "Actions stay continuous per cylinder."
-    assert wrapper["obs_shapes"]["motors.speed"] == (
-        3,
-    ), "Only cylinder speeds are observed."
+    assert wrapper["obs_shapes"] == {
+        "vision.flow_reference": (1025, 1),
+    }, "Only the tracking packet is observed by default."
     agent = captured["agents_config"].agents["agent0"]
     assert agent.obs_spec == [
         {"topic": "vision.flow_reference", "include_age": False},
-        {"topic": "motors.speed", "include_age": False},
-        {"topic": "agent.previous_action", "include_age": False},
     ], "The packet replaces the raw flow observation."
     np.testing.assert_array_equal(
         agent.obs_filters["motors.speed"]([1, 2, 3, 4, 5]), [1, 2, 3]
@@ -369,3 +377,157 @@ def test_standalone_checkpoint_option_is_required(monkeypatch):
     ):
         run.main.__wrapped__(cfg)
     launch.assert_not_called()
+
+
+@pytest.mark.parametrize("include_reward", [True, False])
+@pytest.mark.parametrize("include_motor_speeds", [True, False])
+@pytest.mark.parametrize("include_previous_action", [True, False])
+def test_optional_observations(
+    tmp_path, include_reward, include_motor_speeds, include_previous_action
+):
+    """Observation switches are independent and preserve the learning reward."""
+    config = tracking_config(
+        f"flow_tracking.include_reward={str(include_reward).lower()}",
+        f"flow_tracking.include_motor_speeds={str(include_motor_speeds).lower()}",
+        f"flow_tracking.include_previous_action={str(include_previous_action).lower()}",
+    )
+    built = run.build_run(config, output_dir=str(tmp_path))
+    agent = built["agents_config"].agents["agent0"]
+    wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
+    assert (
+        "filter_bank" in built["process_configs"]
+    ) == include_previous_action, (
+        "Only enabled previous-action observations need the relay process."
+    )
+    assert (
+        "filter_bank" in built["env_config"]["command_topics"]
+    ) == include_previous_action, (
+        "Lifecycle commands only address enabled processes."
+    )
+    network = built["network_config"]
+    assert (
+        "filter_bank" in network.nodes
+    ) == include_previous_action, "The network only includes enabled processes."
+    subscribers = network.get_publishers_for_node("environment")[
+        "motors.commanded_speed"
+    ]
+    assert {sub.actor for sub in subscribers} == (
+        {"motors", "filter_bank"} if include_previous_action else {"motors"}
+    ), "Motor commands reach motors and the enabled relay."
+    expected_topics = {"vision.flow_reference"}
+    if include_motor_speeds:
+        expected_topics.add("motors.speed")
+    if include_previous_action:
+        expected_topics.add("agent.previous_action")
+    assert {
+        entry["topic"] for entry in agent.obs_spec
+    } == expected_topics, "Only enabled topics are requested."
+    assert (
+        set(wrapper["obs_shapes"]) == expected_topics
+    ), "Wrapper shapes match delivered topics."
+    parts = wrapper["split_observation_keys"]["vision.flow_reference"]
+    assert (
+        "tracking_reward" in parts
+    ) == include_reward, "Reward input is optional."
+    raw = packet(np.zeros((16, 16, 2)), elapsed=30)
+    obs = agent.obs_filters["vision.flow_reference"](raw)
+    assert (
+        obs.shape == wrapper["obs_shapes"]["vision.flow_reference"]
+    ), "Packet shape matches the wrapper."
+    expected = FlowTrackingTask(include_reward=True).observation(raw).ravel()
+    np.testing.assert_array_equal(
+        obs.ravel(), expected if include_reward else expected[:-1]
+    )
+    state = FlowGamesEnvironmentState(
+        agents={}, latest_measurements={"vision.flow_reference": raw}
+    )
+    reward = built["reward_fns"][agent.reward_fn](state)
+    assert reward == pytest.approx(
+        -0.5
+    ), "Learning reward is independent of observation switches."
+    config_validation(
+        built["env_config"],
+        built["agents_config"],
+        built["network_config"],
+        built["process_configs"],
+        built["launcher_fns"],
+        built["reward_fns"],
+    )
+
+
+@pytest.mark.parametrize("source", ["constructor", "yaml", "fallback"])
+def test_optional_observations_default_to_false(source):
+    """Constructor, preset and missing-key defaults exclude optional inputs."""
+    flags = (
+        "include_reward",
+        "include_motor_speeds",
+        "include_previous_action",
+    )
+    if source == "constructor":
+        task = FlowTrackingTask()
+    else:
+        config = tracking_config()["flow_tracking"]
+        if source == "fallback":
+            for flag in flags:
+                config.pop(flag)
+        else:
+            assert all(
+                config[flag] is False for flag in flags
+            ), "Preset flags default to false."
+        task = FlowTrackingTask.from_config(config)
+    assert all(
+        getattr(task, flag) is False for flag in flags
+    ), "Optional observations default to false."
+
+
+@pytest.mark.parametrize("include_flow_averaging", [None, True, False])
+def test_configured_flow_average(tmp_path, include_flow_averaging):
+    """Use causal averages for both observations and learning reward."""
+    overrides = (
+        []
+        if include_flow_averaging is None
+        else [
+            f"flow_tracking.include_flow_averaging={str(include_flow_averaging).lower()}"
+        ]
+    )
+    built = run.build_run(tracking_config(*overrides), output_dir=str(tmp_path))
+    vision = built["process_configs"]["vision"]["config"]
+    enabled = include_flow_averaging is True
+    expected_filters = (
+        [{"type": "AverageFilter", "parameters": {"window_size": 3}}]
+        if enabled
+        else []
+    )
+    assert (
+        vision["flow_filter_configs"] == expected_filters
+    ), "The flag selects three-field averaging or no filtering."
+    expected_window = 3 if enabled else 1
+    publisher = object.__new__(ImagePublisher)
+    publisher.config = vision
+    publisher._flow_filter_epoch = object()
+    publisher._flow_filter = None
+    agent = built["agents_config"].agents["agent0"]
+    fields = []
+    for value in (0.0, 0.3, 0.9, 1.8, 2.1, 3.0):
+        field = np.zeros((16, 16, 2), np.float32)
+        field[..., 0] = value
+        fields.append(field)
+        filtered = publisher.filter_flow(field, episode_start_time=100.0)
+        expected = np.mean(fields[-expected_window:], axis=0)
+        np.testing.assert_allclose(filtered, expected)
+        raw = packet(filtered, elapsed=30)
+        observation = agent.obs_filters["vision.flow_reference"](raw).ravel()
+        np.testing.assert_allclose(
+            observation[512:1024].reshape(16, 16, 2), (expected / 4 + 1) / 2
+        )
+        state = FlowGamesEnvironmentState(
+            agents={}, latest_measurements={"vision.flow_reference": raw}
+        )
+        reward = built["reward_fns"][agent.reward_fn](state)
+        expected_reward = -(float(expected[0, 0, 0]) + 1) / 2
+        assert reward == pytest.approx(
+            expected_reward
+        ), "Reward uses the same averaged field as the observation."
+    np.testing.assert_array_equal(
+        publisher.filter_flow(fields[0], episode_start_time=200.0), fields[0]
+    )

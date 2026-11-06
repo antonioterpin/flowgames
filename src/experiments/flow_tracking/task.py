@@ -23,10 +23,6 @@ OBSERVATION_PARTS: dict[str, tuple[int, ...]] = {
     "time": (1,),
     "tracking_reward": (1,),
 }
-PACKET_SHAPE: tuple[int, int] = (
-    sum(int(np.prod(shape)) for shape in OBSERVATION_PARTS.values()) // 2,
-    2,
-)
 
 
 # Viewer panels over the signals of FlowTrackingTask.viewer_signals.
@@ -67,6 +63,9 @@ class FlowTrackingTask:
     bottom_target: float = -2.0
     episode_seconds: float = 60.0
     flow_scale: float = 4.0
+    include_reward: bool = False
+    include_motor_speeds: bool = False
+    include_previous_action: bool = False
 
     def __post_init__(self) -> None:
         if len(self.targets) != 2 or not all(
@@ -98,6 +97,11 @@ class FlowTrackingTask:
             float(config["bottom_target"]),
             float(config["episode_seconds"]),
             float(config["flow_scale"]),
+            include_reward=config.get("include_reward", False),
+            include_motor_speeds=config.get("include_motor_speeds", False),
+            include_previous_action=config.get(
+                "include_previous_action", False
+            ),
         )
 
     def target_index(self, elapsed_s: float) -> int:
@@ -134,24 +138,38 @@ class FlowTrackingTask:
         """Map [-flow_scale, flow_scale] to Dreamer's [0, 1] image range."""
         return np.clip((field / self.flow_scale + 1) / 2, 0, 1)
 
-    def observation(self, packet: np.ndarray) -> np.ndarray:
-        """Pack target flow, flow, normalized time and reward into a packet.
+    @property
+    def observation_parts(self) -> dict[str, tuple[int, ...]]:
+        """Return the configured packet parts in packing order."""
+        parts = dict(OBSERVATION_PARTS)
+        if not self.include_reward:
+            parts.pop("tracking_reward")
+        return parts
 
-        Both fields share one fixed scale so they stay comparable. Dreamer's
-        adapter flattens it and splits it into ``OBSERVATION_PARTS``.
+    @property
+    def packet_shape(self) -> tuple[int, int]:
+        """Keep packets 2-D, including when their value count is odd."""
+        size = sum(
+            int(np.prod(shape)) for shape in self.observation_parts.values()
+        )
+        columns = 2 if size % 2 == 0 else 1
+        return (size // columns, columns)
+
+    def observation(self, packet: np.ndarray) -> np.ndarray:
+        """Pack scaled fields, normalized time and optional reward.
+
+        Both fields share one fixed scale so they stay comparable.
         """
         elapsed, _, flow = self.unpack(packet)
+        parts = [
+            self._scale(self.target_field(elapsed)).ravel(),
+            self._scale(flow).ravel(),
+            [min(elapsed / self.episode_seconds, 1.0)],
+        ]
+        if self.include_reward:
+            parts.append([self.diagnostics(packet)["reward"]])
         return (
-            np.concatenate(
-                [
-                    self._scale(self.target_field(elapsed)).ravel(),
-                    self._scale(flow).ravel(),
-                    [min(elapsed / self.episode_seconds, 1.0)],
-                    [self.diagnostics(packet)["reward"]],
-                ]
-            )
-            .astype(np.float32)
-            .reshape(PACKET_SHAPE)
+            np.concatenate(parts).astype(np.float32).reshape(self.packet_shape)
         )
 
     def diagnostics(self, packet: np.ndarray) -> dict[str, float]:
@@ -212,8 +230,7 @@ def configure_tracking(
         layout: Three cylinders and fixed propeller baseline.
 
     Returns:
-        Agent wiring observing cylinder speeds, the previous action and the
-        tracking packet in place of the raw flow.
+        Agent wiring with the configured observations and tracking packet.
     """
     if layout.n_cylinders != 3:
         raise ValueError("Tracking requires three cylinders.")
@@ -228,11 +245,21 @@ def configure_tracking(
     shapes = dict(wrapper["obs_shapes"])
     shapes.pop(Topics.VISION_FLOW)
     shapes[Topics.MOTOR_SPEED] = (layout.n_cylinders,)
-    shapes[Topics.VISION_FLOW_REFERENCE] = PACKET_SHAPE
+    excluded_topics = {
+        topic
+        for topic, include in (
+            (Topics.MOTOR_SPEED, task.include_motor_speeds),
+            (Topics.PREVIOUS_ACTION, task.include_previous_action),
+        )
+        if not include
+    }
+    for topic in excluded_topics:
+        shapes.pop(topic)
+    shapes[Topics.VISION_FLOW_REFERENCE] = task.packet_shape
     wrapper.update(
         obs_shapes=shapes,
         split_observation_keys={
-            Topics.VISION_FLOW_REFERENCE: OBSERVATION_PARTS
+            Topics.VISION_FLOW_REFERENCE: task.observation_parts
         },
     )
     agent = agents.agents[Agents.AGENT_0]
@@ -259,6 +286,7 @@ def configure_tracking(
                         ),
                     }
                     for entry in agent.obs_spec
+                    if entry["topic"] not in excluded_topics
                 ],
                 obs_filters={
                     **agent.obs_filters,
