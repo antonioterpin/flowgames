@@ -13,6 +13,7 @@ reply_timeout_s: 0.04 # two ticks; a reply normally takes a few ms
 wait_timeout_s: 30.0 # longest MOVE_TO
 feedback_stale_after_s: 0.1
 tare_on_start: false # TARE needs the flow off
+tare_settle_s: 2.0 # rest at the home pose before TARE (block 6)
 tare_samples: 500
 
 # Feedback, single targets and the MOVE_TO back to the start pose.
@@ -38,6 +39,16 @@ aoa:
   max_tracking_error: 0.02 # largest |t_applied - t_target| that passes
   max_lag_ticks: 10 # largest lag the tracking analysis tries
   trailing_ticks: 3 # ticks recorded after the last SET_TARGET
+
+# Block 6 of the bench: the driver connects again with this home pose and
+# these bands, tares at the home pose, and visits both ends of every band
+# narrower than [0, 1]. Coordinates are x1 y1 t1 ... x4 y4 t4; for
+# element 1, x spans 5.66 mm, y 4 mm and t 18 degrees.
+bands:
+  home_pose: [0, 0, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  coord_min: [0, 0, 0.05, 0, 0, 0, 0, 0, 0, 0, 0, 0] # t1 from 1 degree
+  coord_max: [0.9, 0.95, 0.95, 1, 1, 1, 1, 1, 1, 1, 1, 1] # x1 5.1 mm, y1 3.8 mm, t1 17 degrees
+  tare: true # the flow must be off
 
 # Raw-protocol bring-up; its port and stream arguments are the top-level keys.
 bringup:

@@ -364,3 +364,19 @@ def test_read_waits_briefly_and_closed_port_raises() -> None:
         fake.read(1)
     with pytest.raises(serial.SerialException, match="not open"):
         fake.write(b"\x00")
+
+
+def test_reopened_port_keeps_the_pose_and_drops_unread_replies() -> None:
+    """After reopen the setup stands where it was; old replies are gone."""
+    fake = FakeTeensy(initial_pose=[0.3] * N_COORDS)
+    host = _Host(fake)
+    host.send(MsgType.PING)
+    fake.close()
+    fake.reopen()
+    assert fake.in_waiting == 0, "Replies nobody read must not survive"
+    assert (
+        host.ack(MsgType.PING).status == Status.OK
+    ), "The reopened port must answer commands"
+    assert fake.applied == pytest.approx(
+        [0.3] * N_COORDS
+    ), "Reopening the port must not move the setup"
