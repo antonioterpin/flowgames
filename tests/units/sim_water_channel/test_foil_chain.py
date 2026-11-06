@@ -1,16 +1,7 @@
-"""End-to-end: the simulated foil's joints drive the load cell's forces.
+"""Exercise the simulated joints-to-channel-to-load-cell force path.
 
-Drives the real chain a simulated foil run uses, over
-``settings.CHANNEL_RPC``: the simulated KSTX06plus pushes the foil's
-shape to a ``ChannelStateServer`` running the ``foil_force`` law, and the
-load cell node, built off hardware by its own factory, reads the forces
-through the simulated load cell. Only the node's runtime is bypassed.
-
-With fixed coefficients the forces are exact: the neutral foil's, from
-the startup, then scaled by the chord as the joints bend. With NeuralFoil
-(the ``sim-foil`` extra), bending every joint +3 deg lifts and -3 deg
-pushes down: the twin, the law and the load cell agree on which way is
-positive.
+Fixed coefficients give exact force expectations; NeuralFoil cases check
+the lift sign on bent foil shapes when the optional model is installed.
 """
 
 from __future__ import annotations

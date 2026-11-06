@@ -1,20 +1,4 @@
-"""Every shipped ``teams/*.yaml`` preset resolves within the sine norm.
-
-Both open-loop setups ship team presets under ``configs/teams/``. Each is
-composed into a run config and resolved by the setup's
-``teams_from_config``, which broadcasts the team ``sine`` default onto its
-actuators and runs every resolved sine through
-:func:`experiments.shared.sine.parse_sine` -- the
-single source of truth for the ``|amp| + |bias| <= 1`` actuator
-normalization rule.
-
-A preset that violates that rule crashes every trial subprocess with
-``ValueError`` at resolution time (so the sweep records
-``subprocess_failed`` and returns no objective). This parametrized test
-loads every preset the same way the setups do and asserts resolution
-succeeds and stays within the norm, so a bad preset is caught here instead
-of at run time.
-"""
+"""Resolve shipped team presets through the sine normalization check."""
 
 from __future__ import annotations
 
@@ -70,22 +54,7 @@ def test_team_preset_resolves_within_sine_norm(
     yaml_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A shipped team preset resolves and routes every sine via parse_sine.
-
-    Loads the preset's ``teams`` block and resolves it through the setup's
-    ``teams_from_config`` (applying broadcast sine defaults exactly as a
-    run does). Successful resolution *is* the norm assertion: a
-    ``|amp| + |bias| > 1`` preset raises ``ValueError`` inside
-    :func:`parse_sine`. A spy additionally asserts the resolver routed
-    every resolved sine through :func:`parse_sine` (one call per motor for
-    setup_v1, per team for setup_v0), so a resolver that silently bypassed
-    the rule's single owner would fail here.
-
-    Args:
-        resolver: The setup's ``teams_from_config`` resolver.
-        yaml_path: Path to the shipped ``teams/*.yaml`` preset.
-        monkeypatch: pytest fixture used to install the parse_sine spy.
-    """
+    """Resolve each preset and verify that every sine uses parse_sine."""
     loaded = OmegaConf.to_container(OmegaConf.load(yaml_path), resolve=True)
     assert isinstance(
         loaded, dict

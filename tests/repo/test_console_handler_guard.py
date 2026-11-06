@@ -1,12 +1,7 @@
-"""Guard the guard: ``scripts/check_console_handler.py`` must keep working.
+"""Check console-handler construction sites and the pre-commit scanner.
 
-goggles deduplicates handlers by name alone, first writer wins across every
-process sharing the socket, so a second hand-rolled ``gg.ConsoleHandler(...)``
-either duplicates console output (different name) or silently decides the
-level for the whole machine (different level). ``attach_console`` is the one
-allowed construction site and the pre-commit hook keeps it that way; these
-tests pin that the hook's scanner still detects violations, still exempts the
-canonical module, and still reports the repository as clean.
+The shared handler belongs in flowgames.logging; duplicate registrations
+can change console output or its verbosity across processes.
 """
 
 from __future__ import annotations

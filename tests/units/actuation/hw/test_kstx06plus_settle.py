@@ -1,17 +1,4 @@
-"""Tests for the operator tool's settle check, on a scripted joint and clock.
-
-``move`` and the self-test ask the same question of a joint sent to an
-angle: did it settle there, and how well? These tests pin the answer.
-A joint has settled once its measured angle stays within the tolerance
-of the target for the whole hold time, within the timeout; leaving the
-band, or a stale (NaN) reading, starts the hold again. The result gives
-when the settled stretch began, the final angle and its error, and the
-overshoot: how far the joint went past the target in the direction it
-was moving.
-
-The joint and the clock are scripted: each check reads the next angle
-and then sleeps one period, so every time is exact.
-"""
+"""Check settling and overshoot with scripted angles and clock."""
 
 import math
 from collections.abc import Sequence

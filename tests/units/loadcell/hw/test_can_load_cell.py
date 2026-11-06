@@ -1,20 +1,7 @@
-"""Load cell driver tests on a fake node 108.
+"""Exercise load-cell readings, taring, commands, and faults on a fake CAN node.
 
-The driver keeps the latest lift and drag and tares on request; nothing
-else reaches the node from a run. These tests pin its conversation with
-the firmware: startup (the run lock, then a first reading, or a clear
-error naming the node); the reading (lift then drag in mN, the node's NaN
-passed through, both NaN once stale or while a tare settles, other nodes'
-frames ignored); the tare (exactly ``_T_``, answered only by ``Ack`` or
-``Nack``, returning once the zero has settled); the reading callback the
-publisher's filter hangs on (every reading once, none from a tare); what
-the operator tool needs (its own lock role, any command and its reply, the
-calibration's pushes, the parameter dump); the watchdog (a command to node
-108 that the driver did not send latches a fault); and close.
-
-The fake node (``tests/support/fake_load_cell.py``) answers like the
-firmware and pushes telemetry on events rather than on a clock, so a test
-can wait until every frame sent so far has been handled.
+The fake sends telemetry on test events. Tests wait for all sent frames to
+be handled before checking the driver's state.
 """
 
 import math

@@ -108,13 +108,7 @@ def test_grid_solver_drives_real_sim_to_resonant_optimum(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Any,
 ) -> None:
-    """GridSolver over the real ActuatorSim->channel->sensor picks 1 Hz.
-
-    Args:
-        pick_free_port: Fixture returning a free localhost port, one per trial.
-        monkeypatch: pytest monkeypatch fixture, forwarded to the measurement.
-        tmp_path: pytest-provided temporary directory for the solver artifacts.
-    """
+    """GridSolver over the real ActuatorSim->channel->sensor picks 1 Hz."""
 
     def evaluator(params: dict[str, Any]) -> dict[str, float]:
         """Score one grid point by driving the real sim coupling.

@@ -1,22 +1,7 @@
-"""Tests that the environment owns exactly one W&B handler, fully configured.
+"""Check the environment's W&B handler configuration and serialization.
 
-The environment is the single attach point for the ``flowgames`` scope's W&B
-handler: experiment entry points hand it their run-identifying fields through
-``env_config["wandb_extras"]`` instead of attaching a second handler of their
-own. Two handlers on one scope means two W&B runs, each receiving every metric.
-
-The handler must also carry, at construction:
-
-- the project from ``flowgames.settings.WANDB_PROJECT`` (the
-  ``FLOWGAMES_WANDB_PROJECT`` override), not a hardcoded literal;
-- its name, so the bus rebuilds the single registration under a stable key.
-  goggles keys handlers by name and serializes only what the constructor
-  takes -- a name assigned after construction is dropped in transit.
-
-Rather than stand up the whole environment process machinery, we drive the
-``_init_loggers`` seam directly with a lightweight stub ``self`` and spy on
-the goggles calls it makes via the shared ``tests/support/goggles_spy``
-helper. The serialization round-trip runs against the real goggles.
+The handler name must survive serialization to preserve one registration.
+Logger spies exercise _init_loggers; round-trips use the real handler.
 """
 
 from __future__ import annotations

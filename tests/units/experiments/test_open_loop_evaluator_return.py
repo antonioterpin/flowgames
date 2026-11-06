@@ -1,13 +1,7 @@
-"""The subprocess evaluator returns when the trial exits, not at pipe EOF.
+"""Check that evaluators return when trial processes exit.
 
-Each trial spawns a detached goggles logging host that inherits the
-trial's stdout/stderr and keeps them open after the trial process exits,
-while it finishes syncing the trial's W&B runs. ``Popen.communicate``
-only returns at pipe EOF, so waiting on it serialized that background
-sync into the sweep as tens of idle seconds between trials.
-These tests run trials through a fake ``run_one`` that leaves behind a
-pipe-holding child, mimicking the host, and assert the evaluator still
-returns as soon as the trial itself is done.
+A detached logging host can hold inherited pipes open during background
+sync. Fake trials leave a pipe-holding child to reproduce that condition.
 """
 
 from __future__ import annotations
@@ -79,12 +73,7 @@ def _lingering_evaluator(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 def test_evaluate_returns_when_trial_exits_despite_lingering_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One trial: scores come back promptly while the child holds the pipes.
-
-    Args:
-        tmp_path: pytest-provided directory for the fake ``run_one``.
-        monkeypatch: pytest fixture for the ``PYTHONPATH`` override.
-    """
+    """One trial: scores come back promptly while the child holds the pipes."""
     evaluate = _lingering_evaluator(tmp_path, monkeypatch)
 
     start = time.monotonic()
@@ -189,12 +178,7 @@ def test_free_ports_skips_a_port_that_is_already_bound() -> None:
 def test_sequential_trials_are_not_serialized_by_lingering_children(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Back-to-back trials each start without waiting out the prior linger.
-
-    Args:
-        tmp_path: pytest-provided directory for the fake ``run_one``.
-        monkeypatch: pytest fixture for the ``PYTHONPATH`` override.
-    """
+    """Back-to-back trials each start without waiting out the prior linger."""
     evaluate = _lingering_evaluator(tmp_path, monkeypatch)
 
     start = time.monotonic()

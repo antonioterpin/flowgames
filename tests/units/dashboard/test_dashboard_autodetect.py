@@ -1,15 +1,4 @@
-"""Tests for the dashboard's startup CAN motor auto-detection.
-
-``wiring._autodetect_motors`` lets a bus scan decide the myactuator motor
-set so the dashboard shows the motors that are actually powered: configured
-entries label the ids that reply, unlisted responders are added, and
-configured ids that do not reply are hidden. When nothing is detected -- an
-empty scan or a scan failure -- the motor list is emptied so the whole
-actuator is left out of the environment like any other absent node. The scan
-must never take the dashboard down: failures are recorded (``detect_note``)
-and the web server still comes up. ``detect_nodes`` gates every probe on the
-hardware backend; in sim the env gets everything as configured.
-"""
+"""Check dashboard motor discovery, configured labels, and scan failures."""
 
 import pytest
 

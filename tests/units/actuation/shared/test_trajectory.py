@@ -1,20 +1,7 @@
-"""Tests for the online trajectory generator, one tick at a time.
+"""Check trajectory limits, target changes, and synchronized joint motion.
 
-The generator turns a stream of targets into setpoints that never break the
-velocity and acceleration limits, however the targets jump. These tests pin
-that contract on random target streams, then what makes it safe and smooth:
-the setpoint never leaves the range of the targets it was given, lands
-exactly on a fixed target and stays there, bends smoothly when the target
-changes mid-move, and draws the textbook LSPB profile when the target never
-changes. Limits that no motion could honour are refused.
-
-Joints that shape one foil move together (``step_together``): one joint
-alone moves as ``step`` moves it; every joint keeps its own limits and
-stays within the range of its own targets, however the poses jump; from
-rest, every joint moves on the straight line to its target and all land on
-the same tick, when the joint with the most to do would land alone; a joint
-already on its target stays still; and states, targets and limits must
-come one per joint.
+Random target streams exercise velocity and acceleration bounds. Fixed
+targets check the LSPB profile and simultaneous arrival from rest.
 """
 
 import itertools

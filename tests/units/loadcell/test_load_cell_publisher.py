@@ -1,15 +1,6 @@
-"""Tests for LoadCellPublisher, the load cell node (no TinyROS runtime).
+"""Check load-cell filtering, publication, health checks, and tare sequencing.
 
-The node turns the driver's readings into the one value a run publishes:
-the latest good filtered ``[lift, drag]``, never NaN, held between
-readings. It checks the run's health on every publish (a driver fault, or
-no good reading for ``max_hold_s`` outside a tare), and it tares so that
-the next episode can only start on the new zero: publishing paused, the
-driver tared, the filter reset, the first good reading published, then
-``ready()``.
-
-A stand-in load cell replaces the driver: the test hands the node
-readings through the same callback the driver would call.
+A fake driver delivers readings through the publisher's acquisition callback.
 """
 
 from __future__ import annotations

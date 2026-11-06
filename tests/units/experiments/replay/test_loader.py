@@ -1,17 +1,6 @@
-"""Tests for the replay trajectory loaders.
+"""Check replay file loading, motor mapping, and format validation.
 
-``load_trajectory`` turns a recorded file into a ``ReplayTrajectory``,
-picking the temporization mode from the file itself:
-
-- **Fixed-rate**: dense per-motor arrays indexed by ``floor(t * rate_hz)``.
-  Sources: ``.npz`` (one 1-D array per motor name) and ``.csv`` whose
-  header lists motor names. Both need an explicit ``rate_hz``.
-- **Per-event**: CSV rows ``t,motor,value``, which carry their own
-  timestamps and therefore reject ``rate_hz``.
-
-These cover which source maps onto which motors and every input the
-loader refuses; how the resulting trajectory behaves over time is covered
-by ``test_trajectory.py``.
+Trajectory timing is covered in test_trajectory.py.
 """
 
 from __future__ import annotations

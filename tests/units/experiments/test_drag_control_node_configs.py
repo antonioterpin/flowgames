@@ -1,13 +1,4 @@
-"""Tests for the drag_control node-config composition.
-
-The experiment composes every node config from the shared component
-files: device configs resolve through the shared loader (so the
-machine-local overlay applies), the vision node starts from the shared
-component defaults with the experiment's ``vision`` section merged on
-top, and the flow-estimator files carry only the algorithm. The agent's
-declared observation shapes follow the composed configs rather than
-repeating them.
-"""
+"""Check shared device configs, vision demand, and observation shapes."""
 
 from __future__ import annotations
 
@@ -225,14 +216,7 @@ _NO_VISION = {
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_no_stream_demand_omits_vision_process(setup: str) -> None:
-    """Verify no observation or diagnostic demand starts no camera.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify no observation or diagnostic demand starts no camera."""
     configs = _process_configs_for_demand(
         setup, flow_field=False, vision=_NO_VISION
     )
@@ -241,14 +225,7 @@ def test_no_stream_demand_omits_vision_process(setup: str) -> None:
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_shipped_agent_without_flow_omits_vision_process(setup: str) -> None:
-    """Verify the shipped flow-disabled config requires no vision process.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify the shipped flow-disabled config requires no vision process."""
     configs = _process_configs_for_demand(
         setup,
         flow_field=False,
@@ -261,14 +238,7 @@ def test_shipped_agent_without_flow_omits_vision_process(setup: str) -> None:
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_flow_observation_keeps_vision_and_flow_active(setup: str) -> None:
-    """Verify agent flow demand activates vision and flow publication.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify agent flow demand activates vision and flow publication."""
     configs = _process_configs_for_demand(
         setup, flow_field=True, vision=_NO_VISION
     )
@@ -280,14 +250,7 @@ def test_flow_observation_keeps_vision_and_flow_active(setup: str) -> None:
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_image_only_keeps_vision_without_flow_estimator(setup: str) -> None:
-    """Verify image-only demand retains vision without activating flow.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify image-only demand retains vision without activating flow."""
     configs = _process_configs_for_demand(
         setup,
         flow_field=False,
@@ -310,14 +273,7 @@ def test_image_only_keeps_vision_without_flow_estimator(setup: str) -> None:
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_explicit_flow_logging_keeps_vision(setup: str) -> None:
-    """Verify explicit flow diagnostics retain the vision process.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify explicit flow diagnostics retain the vision process."""
     configs = _process_configs_for_demand(
         setup,
         flow_field=False,
@@ -351,14 +307,7 @@ def test_numeric_viewer_alone_does_not_add_vision() -> None:
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_no_vision_omits_lifecycle_command(setup: str) -> None:
-    """Verify absent vision is omitted from lifecycle command dispatch.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify absent vision is omitted from lifecycle command dispatch."""
     if setup == "setup_v0":
         config = build_env_config_v0(
             training_run_name="run",
@@ -415,14 +364,7 @@ def test_shipped_vision_section_overrides_the_shared_defaults(
 
 @pytest.mark.parametrize("setup", ["setup_v0", "setup_v1"])
 def test_shipped_flow_diagnostics_follow_agent_demand(setup: str) -> None:
-    """Verify default flow diagnostics follow the agent's flow demand.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify default flow diagnostics follow the agent's flow demand."""
     with initialize_config_module(
         config_module=f"experiments.drag_control.{setup}.configs",
         version_base=None,
@@ -442,14 +384,7 @@ def test_shipped_flow_diagnostics_follow_agent_demand(setup: str) -> None:
 def test_explicit_hydra_flow_diagnostics_override_agent_default(
     setup: str,
 ) -> None:
-    """Verify explicit diagnostics override the flow-disabled default.
-
-    Args:
-        setup: Drag-control setup under test.
-
-    Returns:
-        None.
-    """
+    """Verify explicit diagnostics override the flow-disabled default."""
     with initialize_config_module(
         config_module=f"experiments.drag_control.{setup}.configs",
         version_base=None,

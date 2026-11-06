@@ -1,23 +1,8 @@
-"""The resonant benchmark law runs through the real multi-process sim pipeline.
+"""Check resonant physics through the multi-process TinyROS pipeline.
 
-The in-process tests drive ``resonant_drag_law`` over the ``CHANNEL_RPC`` push/
-pull coupling; the *environment* instead couples over TinyROS topics: an
-actuator node publishes its command, the ``ChannelPublisher`` subscribes, runs
-``SimWaterChannel(update_state_fn)`` once per publish tick, and republishes the
-sensor. This test exercises that real path -- spawning the actual
-``launch_sim_water_channel`` plus actuator/sensor nodes as ``portal`` processes
-(mirroring test_full_pipeline) -- with the resonant law as the channel's law.
-
-The channel samples the actuator's *latest* value once per periodic tick (not
-once per actuator message): the law's step-based clock must advance exactly once
-per channel tick for its time base to equal real time. A regression that also
-advanced the clock on every actuator message would run law-time fast by
-``(channel_hz + actuator_hz) / channel_hz`` and shift the apparent resonant peak
-off ``resonant_freq_hz``. The assertions therefore *pin the time base*: a unit
-sinusoid driven at ``resonant_freq_hz`` is recovered at ~unit amplitude and
-outscores both a constant command and a drive at the double-advance-favored
-frequency -- so the matched-filter peak sits at the true drive frequency. Marked
-run_explicitly (spawns processes; opt in with ``-m run_explicitly``).
+The law's clock must advance once per channel tick. Advancing it on actuator
+messages too would shift the apparent resonance; the test compares drives
+at both frequencies to detect that error. Select with -m run_explicitly.
 """
 
 from __future__ import annotations
@@ -219,13 +204,6 @@ def test_resonant_law_pins_time_base_through_real_pipeline(
     drive is recovered suppressed (~0.73 rather than ~1.0) while the
     ``_DOUBLE_ADVANCE_HZ`` drive is the one that peaks -- flipping the last
     assertion and failing the amplitude check.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for sentinel and log
-            files.
-        pick_free_port: fixture returning a free localhost port.
-        wait_file_exists: fixture blocking until a sentinel file appears or
-            a timeout elapses.
     """
     n = int(6.0 * _ACTUATOR_HZ)
     k = np.arange(n)

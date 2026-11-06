@@ -1,20 +1,7 @@
-"""Tests for the foil_force law: the simulated foil's shape to lift and drag.
+"""Check foil forces, pose updates, model failures, and lift direction.
 
-The simulated KSTX06plus pushes the foil's shape to the channel; this law
-turns it into the load cell's reading, ``[lift, drag]`` in mN. These tests
-pin the arithmetic with a model of fixed coefficients, so every answer is
-exact: force = coefficient x 1/2 rho U^2 x span x chord, with lift's sign
-and each channel's gain applied; the Reynolds number from each pose's
-chord; the neutral foil before the twin's first push; no new computation
-while the foil is still. They pin how it fails: a missing or bad setting,
-or a missing NeuralFoil, is logged once and gives no forces; a model that
-raises keeps the last forces, since a law that raises would kill the
-channel's tick. Outside the channel, ``shape_forces`` gives one shape's
-forces with the law's very numbers, plus the model's confidence, and
-raises rather than logs, for an offline search that must stop on a bad
-setting. And with NeuralFoil installed (the ``sim-foil`` extra), they pin
-its answers on the foil's own shapes: bending every joint the positive way
-gives positive lift.
+Fixed coefficients give exact force and Reynolds-number expectations.
+NeuralFoil cases run when the sim-foil extra is installed.
 """
 
 from __future__ import annotations

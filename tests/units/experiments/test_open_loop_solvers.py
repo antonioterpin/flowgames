@@ -1,16 +1,4 @@
-"""Objective-based open-loop solvers find known single- and multi-team optima.
-
-Exercises objective-based solvers and multi-team / bilevel optimization:
-
-- GridSolver on a single team over the resonant benchmark's (freq, amp) grid
-  (objective given by ``resonant_drag_law`` directly, no per-trial subprocess).
-- GridSolver with two competing teams scored per trial (optimises only the
-  configured ``objective_team``).
-- OptunaSolver searching the sine frequency for the resonant benchmark's 1 Hz
-  optimum (single team, TPE).
-- GridXOptunaSolver and NestedOptunaSolver on synthetic bilevel objectives with
-  closed-form optima, verifying the outer/inner two-team search.
-"""
+"""Check single-team, competing-team, and bilevel solvers on known optima."""
 
 from __future__ import annotations
 
@@ -113,11 +101,7 @@ def _populate_nested_outer_history(
 
 
 def test_grid_solver_optimises_only_the_objective_team(tmp_path: Any) -> None:
-    """With two teams scored per trial, the grid picks objective_team's peak.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-    """
+    """With two teams scored per trial, the grid picks objective_team's peak."""
 
     def evaluator(params: dict[str, Any]) -> dict[str, float]:
         """Score two competing teams for one grid point.
@@ -157,11 +141,7 @@ def test_grid_solver_optimises_only_the_objective_team(tmp_path: Any) -> None:
 
 
 def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
-    """OptunaSolver searches the sine frequency and converges near 1 Hz.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-    """
+    """OptunaSolver searches the sine frequency and converges near 1 Hz."""
 
     def evaluator(params: dict[str, Any]) -> dict[str, float]:
         """Score one frequency by the resonant benchmark torque.
@@ -204,11 +184,7 @@ def test_optuna_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
 
 
 def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
-    """Per outer grid cell, the inner Optuna study maximises the inner team.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-    """
+    """Per outer grid cell, the inner Optuna study maximises the inner team."""
 
     def evaluator(params: dict[str, Any]) -> dict[str, float]:
         """Score the fixed outer team and the optimised inner team.
@@ -248,11 +224,7 @@ def test_grid_x_optuna_optimises_inner_team_per_cell(tmp_path: Any) -> None:
 
 
 def test_nested_optuna_startup_defaults(tmp_path: Any) -> None:
-    """Nested TPE preserves Optuna's documented startup defaults.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-    """
+    """Nested TPE preserves Optuna's documented startup defaults."""
     cfg = _nested_config(tmp_path)
 
     assert (
@@ -266,12 +238,7 @@ def test_nested_optuna_startup_defaults(tmp_path: Any) -> None:
 def test_nested_optuna_forwards_startup_counts_to_every_sampler(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Configured startup counts reach the outer and every inner sampler.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        monkeypatch: pytest fixture used to observe sampler construction.
-    """
+    """Configured startup counts reach the outer and every inner sampler."""
     sampler_calls: list[dict[str, Any]] = []
     tpe_sampler = optuna.samplers.TPESampler
 
@@ -323,13 +290,7 @@ def test_nested_optuna_forwards_startup_counts_to_every_sampler(
 def test_nested_optuna_rejects_invalid_startup_counts(
     tmp_path: Any, field: str, invalid: Any
 ) -> None:
-    """Startup counts must be non-negative, non-Boolean integers.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        field: Startup-count field under test.
-        invalid: Invalid value supplied to that field.
-    """
+    """Startup counts must be non-negative, non-Boolean integers."""
     with pytest.raises(ValueError, match=field):
         _nested_config(tmp_path, **{field: invalid})
 
@@ -338,12 +299,7 @@ def test_nested_optuna_rejects_invalid_startup_counts(
 def test_nested_optuna_accepts_startup_only_counts(
     tmp_path: Any, startup: int
 ) -> None:
-    """Zero, equal, and above-total startup counts remain valid.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        startup: Accepted startup count; total trial count is two.
-    """
+    """Zero, equal, and above-total startup counts remain valid."""
     cfg = _nested_config(
         tmp_path,
         n_outer_trials=2,
@@ -376,15 +332,7 @@ def test_nested_optuna_warns_for_startup_only_search(
     startup: int,
     total: int,
 ) -> None:
-    """Equal or above-total startup counts warn once for that level.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        monkeypatch: pytest fixture used to observe Goggles warnings.
-        level: Outer or inner startup threshold under test.
-        startup: Startup threshold equal to or above the total.
-        total: Total trial count for the selected level.
-    """
+    """Equal or above-total startup counts warn once for that level."""
     warning = Mock()
     monkeypatch.setattr(nested_optuna_module.logger, "warning", warning)
     overrides: dict[str, Any] = {
@@ -453,16 +401,7 @@ def test_nested_optuna_resumed_outer_startup_warning(
     requested: int,
     should_warn: bool,
 ) -> None:
-    """Outer warning accounts for persisted trials using Optuna's states.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        monkeypatch: pytest fixture used to observe Goggles warnings.
-        states: Existing outer trial states in the journal-backed study.
-        startup: Configured outer startup threshold.
-        requested: New outer trials requested by this invocation.
-        should_warn: Whether every requested trial remains in startup.
-    """
+    """Outer warning accounts for persisted trials using Optuna's states."""
     _populate_nested_outer_history(tmp_path, states)
     warning = Mock()
     monkeypatch.setattr(nested_optuna_module.logger, "warning", warning)
@@ -494,13 +433,7 @@ def test_nested_optuna_does_not_warn_below_total(
     monkeypatch: pytest.MonkeyPatch,
     startup: int,
 ) -> None:
-    """Zero and positive below-total startup counts do not warn.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        monkeypatch: pytest fixture used to observe Goggles warnings.
-        startup: Startup threshold below the total of two trials.
-    """
+    """Zero and positive below-total startup counts do not warn."""
     warning = Mock()
     monkeypatch.setattr(nested_optuna_module.logger, "warning", warning)
     cfg = _nested_config(
@@ -519,12 +452,7 @@ def test_nested_optuna_does_not_warn_below_total(
 def test_nested_optuna_warns_once_for_all_startup_only_inner_studies(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Multiple inner studies produce one overall startup-only warning.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        monkeypatch: pytest fixture used to observe Goggles warnings.
-    """
+    """Multiple inner studies produce one overall startup-only warning."""
     warning = Mock()
     monkeypatch.setattr(nested_optuna_module.logger, "warning", warning)
     cfg = _nested_config(
@@ -548,9 +476,6 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
 
     Inner score ``-(b-1)^2 + 4 - a^2`` is maximised over ``b`` at ``b=1``,
     while outer score ``4 - a^2`` is maximised over ``a`` at ``a=0`` -> 4.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
     """
 
     def evaluator(params: dict[str, Any]) -> dict[str, float]:
@@ -595,12 +520,7 @@ def test_nested_optuna_solves_the_bilevel_optimum(tmp_path: Any) -> None:
 def test_nested_optuna_uses_outer_score_at_inner_best_response(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The outer objective comes from the follower-selected evaluation.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        monkeypatch: pytest fixture used to make parameter suggestions exact.
-    """
+    """The outer objective comes from the follower-selected evaluation."""
     evaluated_candidates: list[str] = []
 
     def suggest(
@@ -669,12 +589,7 @@ def test_nested_optuna_uses_outer_score_at_inner_best_response(
 def test_nested_optuna_prunes_when_best_response_lacks_outer_score(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A missing outer score prunes rather than substituting the inner score.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
-        monkeypatch: pytest fixture used to make parameter suggestions exact.
-    """
+    """A missing outer score prunes rather than substituting the inner score."""
 
     def suggest(trial: optuna.Trial, name: str, spec: dict[str, Any]) -> int:
         """Return the only configured outer and inner parameter values.
@@ -723,9 +638,6 @@ def test_grid_solver_finds_the_resonant_optimum(tmp_path: Any) -> None:
     (torque maximized by a 1 Hz, max-amplitude sinusoid) and asserts the
     optimizer selects that grid point. Fast: the objective is the law
     evaluated directly, not a per-trial subprocess sim run.
-
-    Args:
-        tmp_path: pytest-provided temporary directory for solver artifacts.
     """
     freq_key = "teams.motor.sine.freq_hz"
     amp_key = "teams.motor.sine.amp"

@@ -1,26 +1,7 @@
-"""PyTree structure and serialization tests for FlowGames types.
+"""Check environment serialization and JAX PyTree structure.
 
-Covers the contracts FlowGames relies on when its containers cross the
-JAX boundary:
-
-- ``FlowGamesAction`` / ``FlowGamesFeedback`` are registered PyTrees, so
-  they can be inputs and outputs of jitted functions.
-- ``FlowGamesAction.agent_id`` is PyTree aux_data (static): it lives in
-  the treedef, not the leaves, so changing it changes the tree structure
-  and would trigger a recompile under ``jax.jit``.
-- Changing the action dict keys, or toggling
-  ``FlowGamesFeedback.observation`` between a dict and ``None``, changes
-  the PyTree structure -- neither is jit-stable.
-- The recommended jit-stable pattern keeps a stable observation dict and
-  uses ``ready`` (a leaf) as a mask: structure is identical for ready
-  and not-ready feedback.
-- ``FlowGamesInfo`` / ``FlowGamesCmd`` are *not* PyTrees (single leaf)
-  and enforce their state/command semantics through their dict
-  round-trips and ``update`` methods.
-
-Structure is asserted directly on treedefs (``jax.jit`` keys its
-compilation cache on the treedef), which is deterministic, instead of
-timing compilations against wall-clock ratios.
+Treedef comparisons verify which fields affect JIT cache keys. Keeping a
+fixed observation dictionary and using the ready leaf preserves structure.
 """
 
 from __future__ import annotations
