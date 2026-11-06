@@ -18,6 +18,7 @@ setup_v0/open_loop_optimization
 setup_v0/replay
 setup_v1/drag_control
 setup_v1/rl_quieting
+setup_v1/multielementwing_control
 setup_v1/open_loop_optimization
 setup_v1/foil_control
 setup_v1/replay
@@ -46,7 +47,8 @@ src/experiments/
 │   ├── rewards.py                # reusable reward implementations
 │   └── experiment_lifecycle.py   # env setup + shutdown coordination
 └── <experiment>/                 # open_loop_optimization · drag_control ·
-                                  # replay · viewer_demo
+                                  # multielementwing_control · replay ·
+                                  # viewer_demo
     ├── shared/                   # shared across this experiment's setups
     ├── setup_v0/                 # serial-setup wiring
     └── setup_v1/                 # CAN-setup wiring
@@ -128,9 +130,9 @@ Setup v0 runs on the serial setup: a single Maxon EPOS2 cylinder motor and an Ap
 
 ### Available experiments (setup v1)
 
-Setup v1 experiments use CAN-connected cylinder or foil hardware. Cylinder
-experiments use MyActuator motors and torque measurements; foil experiments
-use KSTX06plus servos and a load cell.
+Setup v1 experiments use CAN-connected cylinder or foil hardware, or the
+USB multielementwing. Cylinder experiments use MyActuator motors and torque
+measurements; foil experiments use KSTX06plus servos and a load cell.
 
 | Experiment | Description |
 |---|---|
@@ -139,6 +141,7 @@ use KSTX06plus servos and a load cell.
 | [RL quieting](setup_v1/rl_quieting.md) | Dreamer controls 1-6 cylinders, rewarded by a configurable function of the camera's flow field (quantity, region, estimator) |
 | [Open-loop optimization](setup_v1/open_loop_optimization.md) | Single- or multi-cylinder drag minimization/maximization with prescribed sinusoids; shared grid, Optuna, bilevel and BEACON solvers. |
 | [Foil control](setup_v1/foil_control.md) | Foil pose searches for lift, drag or L/D fluctuations; reference measurements, repeatability runs and static holds. |
+| [Multielementwing control](setup_v1/multielementwing_control.md) | Dreamer controls the pose of 2 to 4 active elements in steady flow to maximize lift-to-drag ratio. |
 | [Replay](setup_v1/replay.md) | Open-loop trajectory replay on any subset of the CAN-bus motors. |
 
 Each experiment has dedicated documentation with the setup-specific hardware table, Hydra config schema, and example commands.
