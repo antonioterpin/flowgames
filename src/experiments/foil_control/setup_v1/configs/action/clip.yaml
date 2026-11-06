@@ -1,0 +1,4 @@
+# @package foil
+action_mapping: independent
+max_displacement_deg: 1.0
+wall_limit_mm: null

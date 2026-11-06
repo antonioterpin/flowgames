@@ -60,7 +60,10 @@ from flowgames.actuation.actuator import (
     Actuator,
 )
 from flowgames.actuation.shared import trajectory
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
+from flowgames.actuation.shared.kstx06plus_actions import (
+    JointActionMap,
+    offset_target,
+)
 from flowgames.actuation.shared.kstx06plus_wall import SoftWall, step_pose
 from flowgames.can import (
     EXTENDED_ID_FLAG,
@@ -703,11 +706,10 @@ class ActuatorKstx06Plus(Actuator):
                         f"0..{len(nodes) - 1} or the joint nodes {nodes}."
                     )
                 by_node[nodes[key]] = value
-        if self.config.action_mapping in ("sequential", "centered") and by_node:
+        if self.config.action_mapping == "sequential" and by_node:
             if set(by_node) != set(FOIL_JOINT_NODES):
                 raise ValueError(
-                    "Sequential and centered actions must command "
-                    "every foil joint"
+                    "Sequential actions must command every foil joint"
                 )
             angles = self._action_map.decode(
                 [by_node[node] for node in FOIL_JOINT_NODES]
@@ -746,6 +748,16 @@ class ActuatorKstx06Plus(Actuator):
         self._raise_if_faulted()
 
         targets = self._to_targets(command)
+        offsets = cast("tuple[float, ...]", self.config.offset_deg)
+        displacements = cast(
+            "tuple[float, ...]", self.config.max_displacement_deg
+        )
+        for i, node in enumerate(self.joint_nodes):
+            if node in targets:
+                sign = self._signs[node]
+                targets[node] = sign * offset_target(
+                    sign * targets[node], offsets[i], displacements[i]
+                )
         with self._state:
             if self._soft_wall is not None and targets:
                 targets = self._fit_wall(self._soft_wall, targets)
@@ -761,8 +773,6 @@ class ActuatorKstx06Plus(Actuator):
             [self._max_angle_deg[node] for node in FOIL_JOINT_NODES],
             action_mapping=self.config.action_mapping,
             wall_limit_mm=self.config.wall_limit_mm,
-            action_center_deg=self.config.action_center_deg,
-            action_radius_deg=self.config.action_radius_deg,
         )
 
     @functools.cached_property
@@ -778,8 +788,6 @@ class ActuatorKstx06Plus(Actuator):
             max_angle_deg=[
                 self._max_angle_deg[node] for node in FOIL_JOINT_NODES
             ],
-            center_deg=self.config.action_center_deg,
-            radius_deg=self.config.action_radius_deg,
         )
 
     def _fit_wall(

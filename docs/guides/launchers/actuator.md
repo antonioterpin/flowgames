@@ -67,8 +67,8 @@ config = {
 
 ## Foil action mapping
 
-The KSTX06plus node accepts `action_mapping: independent` (the default),
-`sequential`, or `centered`. Set this in the component's actuator config.
+The KSTX06plus node accepts `action_mapping: independent` (the default) or
+`action_mapping: sequential`. Set this in the component's actuator config.
 For the foil experiment, the launcher override is:
 
 ```bash
@@ -76,7 +76,7 @@ uv run python -m experiments.foil_control.setup_v1.run \
     +foil.action_mapping=sequential
 ```
 
-All modes take normalized actions in `[-1, 1]` and use the configured
+Both modes take normalized actions in `[-1, 1]` and use the configured
 `max_angle_deg` for each joint. Independent mapping multiplies each action
 by that joint's limit. Sequential mapping selects the joints in geometric
 order. Each action spans the range allowed by the earlier choices while
@@ -89,28 +89,19 @@ action maps to a target within the joint bounds and the final link tip's
 lateral limit. Whole-surface clearance requires additional geometry.
 The existing wall guard also checks the setpoints sent during motion.
 
-Centered mapping uses
-`target = clip(action_center_deg + action_radius_deg * action, -max_angle_deg, max_angle_deg)`.
-The center is seven geometric angles in degrees, joint 1 through 7, and must
-already satisfy the joint and wall limits. The radius is a nonnegative scalar
-or seven values in geometric order; zero freezes a joint. Each command is an
-absolute offset from the supplied pose.
-This mode requires the complete foil and complete joint commands.
-
-With centered mapping, wall scaling reduces offsets toward the supplied center.
-Projection stays inside both joint travel and the local center/radius box;
-failed projections fall back to scaling toward the center. Targets therefore
-stay local even at the wall. The streamed motion guard still enforces clearance
-during travel from startup or between poses; it does not impose the local box
-on those intermediate setpoints. Hardware startup holds the measured pose,
-simulation starts neutral, and shutdown returns to physical neutral.
-
 The receiving actuator applies the same mapping in simulation and on hardware.
+`offset_deg` adds a fixed geometric offset in `joint_nodes` order.
+`max_displacement_deg` clips the decoded command before adding the offset;
+both accept a scalar or per-joint values. Commands are then capped at the
+physical +/-10 degree ceiling and passed through the existing wall correction.
+Wall correction may move the result outside the displacement cap; its bounds
+and algorithms are unchanged. Startup still holds the measured pose, and
+shutdown returns to physical zero.
 Search, static and repeatability agents send normalized controls unchanged,
-including reset commands. An all-zero action reaches the supplied center in
-centered mode and the neutral pose otherwise.
+including reset commands. An all-zero action targets the offset pose (neutral
+by default), subject to wall correction.
 Saved normalized actions depend on the
-mapping, center, radius and actuator limits used to record them; use those settings
+mapping, offset and actuator limits used to record them; use those same settings
 when replaying them.
 
 ## Source

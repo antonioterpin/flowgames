@@ -18,3 +18,5 @@ wall_limit_mm: 25.0
 
 # Sequential controls condition each joint range on earlier choices.
 action_mapping: independent
+offset_deg: 0.0
+max_displacement_deg: 10.0

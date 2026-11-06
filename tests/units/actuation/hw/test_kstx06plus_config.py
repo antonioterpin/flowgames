@@ -52,6 +52,38 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     return ActuatorConfigKstx06Plus(**values)
 
 
+@pytest.mark.parametrize("field", ["offset_deg", "max_displacement_deg"])
+@pytest.mark.parametrize(
+    "value", [True, "1", math.nan, math.inf, [1, 2], [False] * 7]
+)
+def test_offset_and_displacement_reject_invalid_values(
+    field: str, value: Any
+) -> None:
+    """Reject malformed command settings before starting the actuator."""
+    with pytest.raises(ValueError, match=field):
+        _config(**{field: value})
+
+
+def test_offset_and_displacement_bounds_and_broadcasting() -> None:
+    """Offsets can be signed; displacement caps include zero to fix a joint."""
+    config = _config(offset_deg=-2, max_displacement_deg=[0, 1, 2, 3, 4, 5, 6])
+    assert config.offset_deg == (-2.0,) * 7, "Broadcast the fixed pose"
+    assert config.max_displacement_deg == (
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+    ), "Keep per-joint caps"
+    assert _config().offset_deg == (0.0,) * 7, "Default commands stay unchanged"
+    with pytest.raises(ValueError, match="offset_deg"):
+        _config(offset_deg=11)
+    with pytest.raises(ValueError, match="max_displacement_deg"):
+        _config(max_displacement_deg=-1)
+
+
 @pytest.mark.parametrize(
     "limit", [0.0, -1.0, math.inf, math.nan, True, WALL_LIMIT_CEILING_MM + 1]
 )

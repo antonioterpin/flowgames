@@ -53,6 +53,38 @@ def _config(**overrides: Any) -> ActuatorConfigKstx06Plus:
     return ActuatorConfigKstx06Plus(**values)
 
 
+@pytest.mark.parametrize("correction", [None, "scale", "project"])
+def test_offset_and_clipping_precede_unchanged_wall_correction(
+    make_twin: Callable[..., ActuatorSimKstx06Plus], correction: str | None
+) -> None:
+    """The twin applies the same fixed offset and per-joint caps as hardware."""
+    twin = make_twin(
+        offset_deg=[2, -1, 0, 0, 0, 0, 0],
+        max_displacement_deg=[0.5, 0, 1, 1, 1, 1, 1],
+        wall_limit_mm=2.0 if correction else None,
+        wall_violation=correction or "scale",
+    )
+    expected = np.array([2.5, -1, 1, 1, 1, 1, 1])
+    if correction == "scale":
+        expected, _ = scale_into_wall(expected, 2.0)
+    elif correction == "project":
+        expected = project_into_wall(expected, 2.0, np.full(7, 5.0))
+    commands: tuple[dict[int, float], ...] = (
+        dict.fromkeys(NODES, 1.0),
+        dict.fromkeys(range(7), 1.0),
+        {},
+    )
+    for command in commands:
+        twin.apply(command)
+        np.testing.assert_allclose(twin._targets, expected)
+    if correction is None:
+        twin.apply({101: 0.0}, wait=True)
+        expected[0] = 2.0
+        np.testing.assert_allclose(twin.get_feedback(), expected)
+        twin.stop()
+        np.testing.assert_allclose(twin.get_feedback(), 0, atol=1e-10)
+
+
 @pytest.mark.parametrize("direction", [-1.0, 1.0])
 @pytest.mark.parametrize(
     ("limits", "wall_mm"),
@@ -613,30 +645,18 @@ def test_a_pose_past_the_wall_in_the_joints_motion_is_never_pushed(
 
 
 @pytest.mark.parametrize("node_keys", [False, True])
-@pytest.mark.parametrize("mapping_mode", ["sequential", "centered"])
-def test_mapped_controls_use_geometric_order_and_preserve_targets(
-    make_twin: Callable[..., ActuatorSimKstx06Plus],
-    node_keys: bool,
-    mapping_mode: str,
+def test_sequential_controls_use_geometric_order_and_preserve_targets(
+    make_twin: Callable[..., ActuatorSimKstx06Plus], node_keys: bool
 ) -> None:
     """Node keys and positional keys select the same physical pose."""
     nodes = NODES
-    options = (
-        {
-            "action_center_deg": (0.2, -0.3, 0.4, -0.5, 0.6, -0.7, 0.8),
-            "action_radius_deg": (0.5, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5),
-        }
-        if mapping_mode == "centered"
-        else {}
-    )
     limits = (6.0, 10.0, 5.0, 8.0, 7.0, 4.0, 9.0)
     actuator = make_twin(
         joint_nodes=nodes,
         joint_signs=None,
         max_angle_deg=limits,
         wall_limit_mm=12.0,
-        action_mapping=mapping_mode,
-        **options,
+        action_mapping="sequential",
     )
     by_node: dict[int, float] = dict(
         zip(nodes, [1.0, 0.8, -1.0, 0.4, -0.5, 0.2, 0.7], strict=True)
@@ -648,8 +668,7 @@ def test_mapped_controls_use_geometric_order_and_preserve_targets(
     )
     mapper = JointActionMap(
         [limits[nodes.index(node)] for node in NODES],
-        action_mapping=mapping_mode,
-        **options,
+        action_mapping="sequential",
         wall_limit_mm=12.0,
     )
     expected = mapper.decode([by_node[node] for node in NODES])
@@ -671,35 +690,9 @@ def test_mapped_controls_use_geometric_order_and_preserve_targets(
     actuator.apply(dict.fromkeys(nodes, 0.0))
     np.testing.assert_allclose(
         [actuator._targets[actuator.joint_nodes.index(node)] for node in NODES],
-        options.get("action_center_deg", 0),
+        0,
         atol=1e-12,
     )
-
-
-@pytest.mark.parametrize("method", ["scale", "project"])
-def test_centered_wall_correction_keeps_simulated_targets_local(
-    make_twin: Callable[..., ActuatorSimKstx06Plus],
-    method: str,
-) -> None:
-    """The simulated receiver applies correction around the supplied pose."""
-    center = np.array([3.0, -2.0, 3.0, -2.0, 3.0, -2.0, 3.0])
-    radius = np.array([0.5, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5])
-    clearance = abs(float(link_tip_mm(center)[1])) + 0.1
-    twin = make_twin(
-        action_mapping="centered",
-        action_center_deg=tuple(center),
-        action_radius_deg=tuple(radius),
-        wall_limit_mm=clearance,
-        wall_violation=method,
-    )
-    twin.apply(dict.fromkeys(NODES, 1.0), wait=True)
-    targets = np.asarray(twin._targets)
-    assert np.all(np.abs(targets - center) <= radius), "Stay in the local box"
-    assert abs(link_tip_mm(targets)[1]) <= clearance, "Respect the wall"
-    assert targets[1] == center[1], "Keep the frozen joint at its center"
-    assert not np.allclose(targets, center + radius), "Exercise wall correction"
-    twin.apply(dict.fromkeys(NODES, 0.0), wait=True)
-    np.testing.assert_allclose(twin.get_feedback(), center, atol=1e-9)
 
 
 def test_projection_at_default_range_matches_hardware_geometry(

@@ -32,12 +32,8 @@ from experiments.foil_control.setup_v1.run import (
 from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.shared.composition import load_shared_config
 from flowgames.actuation.hw.kstx06plus.config import ActuatorConfigKstx06Plus
-from flowgames.actuation.shared.kstx06plus import link_tip_mm
 from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
-from flowgames.actuation.shared.kstx06plus_wall import (
-    project_into_wall,
-    scale_into_wall,
-)
+from flowgames.actuation.shared.kstx06plus_wall import scale_into_wall
 from flowgames.actuation.sim.kstx06plus.actuator import shape_payload
 from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 from flowgames.sim_water_channel.foil_force import ShapeForces, shape_forces
@@ -399,9 +395,8 @@ def test_the_agent_is_scored_by_the_mode_and_the_run_says_so() -> None:
         "on_overcurrent": foil.on_overcurrent,
         "max_overcurrent_trips": foil.max_overcurrent_trips,
         "max_angle_deg": foil.max_angle_deg,
-        "action_mapping": foil.action_mapping,
-        "action_center_deg": foil.action_center_deg,
-        "action_radius_deg": foil.action_radius_deg,
+        "offset_deg": foil.offset_deg,
+        "max_displacement_deg": foil.max_displacement_deg,
         "wall_limit_mm": foil.wall_limit_mm,
         "wall_violation": foil.wall_violation,
     }, "Log the resolved actuator settings"
@@ -631,90 +626,6 @@ def _logged_rewards(log: Path) -> dict[int, int]:
             episode = int(scope.split(".")[1].removeprefix("episode"))
             counts[episode] = counts.get(episode, 0) + 1
     return counts
-
-
-@pytest.mark.integration
-@pytest.mark.parametrize("method", ["scale", "project"])
-def test_centered_search_measures_local_poses_with_the_original_reward(
-    tmp_path: Path, method: str
-) -> None:
-    """Search near the reset pose while keeping the original lift reward."""
-    center = np.array([3.0, -2.0, 3.0, -2.0, 3.0, -2.0, 3.0])
-    radius = np.array([0.5, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5])
-    clearance = abs(float(link_tip_mm(center)[1])) + 0.1
-    run_dir = _run_in_simulation(
-        tmp_path,
-        "agent=beacon",
-        "objective=lift_max",
-        f"action=centered_{method}",
-        f"foil.action_center_deg={center.tolist()}",
-        f"foil.action_radius_deg={radius.tolist()}",
-        f"+foil.wall_limit_mm={clearance}",
-        "agent.budget=3",
-        "agent.init_size=2",
-        "agent.candidate_pool_size=100",
-        "agent.gp_n_iter=5",
-        f"reference.topic={Topics.FOIL_JOINT_ANGLES}",
-        "+simulation.sim_params.aero_model=constant",
-        "+simulation.sim_params.cl=0.5",
-        "+simulation.sim_params.cd=0.1",
-    )
-    trials = read_trials(run_dir)
-    assert len(trials) == 3, "Complete the local search budget"
-    events = [
-        event
-        for line in (run_dir / "log.jsonl").read_text().splitlines()
-        if isinstance((event := json.loads(line)).get("payload"), dict)
-    ]
-    mapper = JointActionMap(
-        [5.0] * 7,
-        action_mapping="centered",
-        wall_limit_mm=clearance,
-        action_center_deg=center,
-        action_radius_deg=radius,
-    )
-    for index, angle in enumerate(center):
-        baselines = [
-            value
-            for event in events
-            for key, value in event.get("payload", {}).items()
-            if key.endswith(f"foil.joint_angles_reference_{index}")
-        ]
-        assert len(baselines) == 3, "Collect the baseline at each reset"
-        np.testing.assert_allclose(baselines, angle, atol=1e-6)
-    for episode, trial in enumerate(trials):
-        assert trial.scores["mean_reward"] == pytest.approx(
-            trial.scores["lift_mn"]
-        ), "Centering actions must preserve the original lift reward"
-        requested = mapper.decode(
-            [trial.params[f"action_{i}"] for i in range(1, 8)]
-        )
-        target = (
-            project_into_wall(
-                requested,
-                clearance,
-                [5.0] * 7,
-                center_deg=center,
-                radius_deg=radius,
-            )
-            if method == "project"
-            else scale_into_wall(requested, clearance, center_deg=center)[0]
-        )
-        for index, angle in enumerate(target):
-            readings = [
-                event["payload"][f"agent0/foil.joint_angles_{index}"]
-                for event in events
-                if event.get("scope") == f"flowgames.episode{episode}.agent0"
-                and f"agent0/foil.joint_angles_{index}"
-                in event.get("payload", {})
-            ]
-            assert (
-                len(readings) == _SIM_EPISODE_STEPS
-            ), "Record every joint observation"
-            np.testing.assert_allclose(readings, angle, atol=1e-5)
-            assert (
-                abs(angle - center[index]) <= radius[index]
-            ), "Keep the target local"
 
 
 @pytest.mark.integration

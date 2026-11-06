@@ -1,6 +1,0 @@
-# @package foil
-action_mapping: centered
-# Supply seven geometric joint angles in degrees, joint 1 first.
-action_center_deg: null
-action_radius_deg: 1.0
-wall_violation: scale

@@ -1,6 +1,5 @@
 """Euclidean pose projection, feasibility checks and failure handling."""
 
-from itertools import product
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -9,7 +8,6 @@ import pytest
 
 from flowgames.actuation.shared import kstx06plus_wall as wall
 from flowgames.actuation.shared.kstx06plus import link_tip_mm
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 
 POSE = np.array([9.0, 6.0, 8.0, 3.0, 7.0, 2.0, 5.0])
 LIMITS = np.full(7, 10.0)
@@ -216,83 +214,3 @@ def test_wall_rejects_an_unknown_method_or_missing_projection_limits(
     """Invalid configuration fails before a target is fitted."""
     with pytest.raises(ValueError, match=r"wall_violation|max_angle_deg"):
         wall.SoftWall("foil", WALL_MM, MagicMock(), wall_violation=method)
-
-
-@pytest.mark.parametrize("method", ["scale", "project"])
-@pytest.mark.parametrize("sign", [-1, 1])
-def test_centered_wall_correction_preserves_the_local_action_box(
-    method: str, sign: int
-) -> None:
-    """Correct corner and interior targets without moving a frozen joint."""
-    center = sign * np.array([3.0, -2.0, 3.0, -2.0, 3.0, -2.0, 3.0])
-    radius = np.array([0.5, 0.0, 0.5, 0.5, 0.5, 0.5, 0.5])
-    clearance = abs(float(link_tip_mm(center)[1])) + 0.1
-    mapper = JointActionMap(
-        [5.0] * 7,
-        action_mapping="centered",
-        wall_limit_mm=clearance,
-        action_center_deg=center,
-        action_radius_deg=radius,
-    )
-    guard = wall.SoftWall(
-        "foil",
-        clearance,
-        MagicMock(),
-        wall_violation=method,
-        max_angle_deg=[5.0] * 7,
-        center_deg=center,
-        radius_deg=radius,
-    )
-    actions = np.vstack(
-        [
-            list(product([-1.0, 1.0], repeat=7)),
-            np.random.default_rng(4).uniform(-1, 1, (30, 7)),
-        ]
-    )
-    corrected = 0
-    for action in actions:
-        requested = mapper.decode(action)
-        fitted, factor = guard.fit(requested)
-        corrected += factor != 1.0
-        assert np.all(
-            (fitted >= mapper.lower) & (fitted <= mapper.upper)
-        ), "Wall correction must stay inside the local action box"
-        assert abs(link_tip_mm(fitted)[1]) <= clearance, "Respect tip clearance"
-        assert fitted[1] == center[1], "Zero radius must freeze the joint"
-        if method == "scale" and factor is not None:
-            np.testing.assert_allclose(
-                fitted, center + factor * (requested - center)
-            )
-    assert corrected > 0, "Exercise targets that need correction"
-    np.testing.assert_array_equal(guard.fit(center)[0], center)
-
-
-@pytest.mark.parametrize("success", [False, True])
-def test_centered_projection_failure_falls_back_toward_the_center(
-    monkeypatch: pytest.MonkeyPatch, success: bool
-) -> None:
-    """An invalid solver result cannot leave the local bounds."""
-    center = np.array([3.0, -2.0, 3.0, -2.0, 3.0, -2.0, 3.0])
-    clearance = abs(float(link_tip_mm(center)[1])) + 0.1
-    requested = center + 0.5
-    monkeypatch.setattr(
-        wall,
-        "minimize",
-        lambda *args, **kwargs: SimpleNamespace(success=success, x=np.zeros(7)),
-    )
-    fitted = wall.project_into_wall(
-        requested, clearance, [5.0] * 7, center_deg=center, radius_deg=0.5
-    )
-    expected, _ = wall.scale_into_wall(requested, clearance, center_deg=center)
-    np.testing.assert_allclose(fitted, expected, atol=1e-6)
-    assert np.all(np.abs(fitted - center) <= 0.5), "Fallback stays local"
-
-
-def test_projection_accepts_a_frozen_center_on_the_wall() -> None:
-    """A feasible center need not have extra margin from the wall."""
-    center = np.full(7, 2.0)
-    clearance = abs(float(link_tip_mm(center)[1]))
-    fitted = wall.project_into_wall(
-        center + 0.5, clearance, [5.0] * 7, center_deg=center, radius_deg=0.0
-    )
-    np.testing.assert_array_equal(fitted, center)

@@ -6,7 +6,6 @@ import math
 from dataclasses import dataclass
 
 from flowgames.actuation.actuator import ActuationMode, ActuatorConfig
-from flowgames.actuation.shared.kstx06plus_actions import JointActionMap
 from flowgames.can import CanBitrate
 from flowgames.validation import is_number
 
@@ -207,52 +206,37 @@ def _coerce_joint_limit(
     object.__setattr__(config, field, per_joint)
 
 
+def _coerce_command_offsets(
+    config: ActuatorConfigKstx06Plus, n_joints: int
+) -> None:
+    """Normalize fixed offsets and nonnegative displacement caps."""
+    for field in ("offset_deg", "max_displacement_deg"):
+        value = getattr(config, field)
+        values = (
+            value if isinstance(value, (list, tuple)) else [value] * n_joints
+        )
+        if len(values) != n_joints or any(not is_number(v) for v in values):
+            raise ValueError(f"{field} requires one finite number per joint.")
+        if field == "offset_deg" and any(
+            abs(v) > JOINT_ANGLE_LIMIT_DEG for v in values
+        ):
+            raise ValueError("offset_deg exceeds the joint travel limit.")
+        if field == "max_displacement_deg" and any(v < 0 for v in values):
+            raise ValueError("max_displacement_deg must be non-negative.")
+        object.__setattr__(config, field, tuple(float(v) for v in values))
+
+
 # Supported responses to an over-current trip.
 _OVERCURRENT_ROUTINES = ("stop", "continue")
-
-
-def _coerce_action_mapping(
-    config: ActuatorConfigKstx06Plus, nodes: tuple[int, ...]
-) -> None:
-    """Validate the mapping and normalize its optional local action box."""
-    if config.action_mapping not in ("independent", "sequential", "centered"):
-        raise ValueError(
-            "action_mapping must be independent, sequential or centered."
-        )
-    if config.action_mapping == "sequential" and config.wall_limit_mm is None:
-        raise ValueError("Sequential action mapping requires wall_limit_mm.")
-    if config.action_mapping == "centered":
-        if set(nodes) != set(FOIL_JOINT_NODES):
-            raise ValueError("Centered mapping requires all foil joints")
-        angle_limits = config.max_angle_deg
-        assert isinstance(angle_limits, tuple), "Joint limits are normalized"
-        mapping = JointActionMap(
-            [angle_limits[nodes.index(node)] for node in FOIL_JOINT_NODES],
-            action_mapping="centered",
-            wall_limit_mm=config.wall_limit_mm,
-            action_center_deg=config.action_center_deg,
-            action_radius_deg=config.action_radius_deg,
-        )
-        object.__setattr__(
-            config, "action_center_deg", tuple(mapping.center.tolist())
-        )
-        object.__setattr__(
-            config, "action_radius_deg", tuple(mapping.radius.tolist())
-        )
-    elif (
-        config.action_center_deg is not None
-        or config.action_radius_deg is not None
-    ):
-        raise ValueError("Action center and radius require centered mapping")
 
 
 @dataclass(frozen=True)
 class ActuatorConfigKstx06Plus(ActuatorConfig):
     """Configuration for the KSTX06plus position-controlled joints.
 
-    The selected action mapping converts normalized commands to geometric
-    joint angles; the driver multiplies by ``joint_signs[i]``
-    on the wire, for servos whose axes are mounted the other way round.
+    Decoded commands are clipped, shifted by the fixed offset and checked
+    against physical limits. The driver applies ``joint_signs[i]`` on the
+    wire for servos whose axes are mounted the other way round.
 
     Attributes:
         channel: Kvaser CAN channel index (0-based).
@@ -264,11 +248,14 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             order. Defaults to, and must equal, how each listed joint is
             mounted (``JOINT_MOUNTING_SIGNS``): a wrong sign would mirror
             its joint without any error.
-        max_angle_deg: Absolute joint travel limit in degrees; independent
-            mapping reaches it at +/-1. A scalar applies to every joint.
-            Defaults to
+        max_angle_deg: Command amplitude at +/-1 before clipping and offset,
+            in degrees. A scalar is broadcast to every joint. Defaults to
             ``JOINT_ANGLE_DEFAULT_DEG``; each value is capped at
             ``JOINT_ANGLE_LIMIT_DEG``.
+        offset_deg: Fixed geometric offset added to commands, in joint_nodes
+            order. A scalar applies to every joint; defaults to zero.
+        max_displacement_deg: Per-joint command displacement cap before adding
+            the offset and applying wall correction. A scalar applies to all.
         max_velocity_deg_s: Highest speed of each joint's setpoint, in
             deg/s. A scalar is broadcast to every joint. Each value is
             capped at ``JOINT_VELOCITY_LIMIT_DEG_S``.
@@ -287,12 +274,7 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         action_mapping: ``independent`` scales each normalized joint action
             by its angle limit. ``sequential`` conditions each joint's range
             on earlier choices and the remaining joints' feasible completions.
-            Requires the complete foil and a wall limit. ``centered`` adds
-            bounded offsets to a supplied pose and requires the complete foil.
-        action_center_deg: Seven geometric angles for centered mapping, in
-            joint order 101--107 regardless of command order. Must be feasible.
-        action_radius_deg: Maximum offset from the center in degrees, scalar
-            or seven values in geometric order. Zero freezes that joint.
+            Requires the complete foil and a wall limit.
         wall_limit_mm: Maximum lateral displacement of the final link tip
             for a target pose, capped at ``WALL_LIMIT_CEILING_MM``. Targets
             beyond the limit use the selected correction method. ``None``
@@ -313,6 +295,8 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     joint_nodes: tuple[int, ...] | None = None
     joint_signs: tuple[int, ...] | None = None
     max_angle_deg: tuple[float, ...] | float = JOINT_ANGLE_DEFAULT_DEG
+    offset_deg: tuple[float, ...] | float = 0.0
+    max_displacement_deg: tuple[float, ...] | float = JOINT_ANGLE_LIMIT_DEG
     max_velocity_deg_s: tuple[float, ...] | float = JOINT_VELOCITY_LIMIT_DEG_S
     max_acceleration_deg_s2: tuple[float, ...] | float = (
         JOINT_ACCELERATION_LIMIT_DEG_S2
@@ -323,8 +307,6 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
     startup_timeout_s: float = 2.0
     wall_limit_mm: float | None = None
     action_mapping: str = "independent"
-    action_center_deg: tuple[float, ...] | None = None
-    action_radius_deg: tuple[float, ...] | float | None = None
 
     wall_violation: str = "scale"
     on_overcurrent: str = "stop"
@@ -351,6 +333,15 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
         _coerce_bitrate(self)
         nodes = _coerce_joint_nodes(self)
         _coerce_joint_signs(self, nodes)
+        _coerce_command_offsets(self, len(nodes))
+        if self.action_mapping not in ("independent", "sequential"):
+            raise ValueError(
+                "action_mapping must be 'independent' or 'sequential'."
+            )
+        if self.action_mapping == "sequential" and self.wall_limit_mm is None:
+            raise ValueError(
+                "Sequential action mapping requires wall_limit_mm."
+            )
 
         if self.wall_violation not in ("scale", "project"):
             raise ValueError("wall_violation must be 'scale' or 'project'.")
@@ -384,7 +375,6 @@ class ActuatorConfigKstx06Plus(ActuatorConfig):
             ),
         ):
             _coerce_joint_limit(self, field, len(nodes), ceiling, ceiling_name)
-        _coerce_action_mapping(self, nodes)
         for name in (
             "feedback_stale_after_s",
             "wait_timeout_s",
