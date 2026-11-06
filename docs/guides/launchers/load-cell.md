@@ -39,7 +39,7 @@ Key names must match the fields of `LoadCellConfig` or the launcher-level
 keys listed above. Keys the environment injects when it spawns the node are
 accepted through the environment's `injected_keys` record.
 `parse_load_cell_config` drops anything else and logs a warning naming the
-known fields, so a typo leaves the default in force rather than raising.
+known fields; a typo therefore leaves the default in force.
 ```
 
 ### Experiment filtering
@@ -81,7 +81,7 @@ config = {
 
 ## Simulation
 
-In a simulated run (`FLOWGAMES_SIM=true`) the factory builds `SimLoadCell` instead of the CAN driver. A thread reads the simulated water channel's `sim_topic` at `sim_rate_hz` and hands each `[lift, drag]`, plus any noise, to the node, as the CAN driver's read thread does. A tare does nothing: the simulated cell has no zero drift, and on the setup a tare happens with the flow off. Without a channel the load cell reads zeros.
+In a simulated run (`FLOWGAMES_SIM=true`) the factory builds `SimLoadCell`. A thread reads the simulated water channel's `sim_topic` at `sim_rate_hz` and hands each `[lift, drag]`, plus any noise, to the node, as the CAN driver's read thread does. A tare does nothing: the simulated cell has no zero drift, and on the setup a tare happens with the flow off. Without a channel the load cell reads zeros.
 
 The forces come from the channel's `foil_force` law, which turns the shape the simulated KSTX06plus pushes into lift and drag with NeuralFoil. NeuralFoil is an optional extra, about 600 MB, so install it first:
 

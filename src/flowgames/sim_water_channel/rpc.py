@@ -1,12 +1,9 @@
 """Out-of-band RPC access to the simulated water channel state.
 
-In simulation the channel is not a bus node: it hosts the physics state and
-exposes it over a ``portal`` RPC server. Actuator sim backends push their
-command in (:meth:`ChannelStateClient.set_actuators`); sensor / camera sim
-backends pull their value out (:meth:`ChannelStateClient.get_state`). This
-keeps the sim coupling entirely off the TinyROS network -- the component
-network is identical in simulation and on hardware, the only difference being
-that in sim the backends read the channel instead of real hardware.
+The simulated channel hosts physics state on a ``portal`` RPC server.
+Actuator backends push commands through ChannelStateClient.set_actuators;
+sensor and camera backends read values through ChannelStateClient.get_state.
+Hardware and simulation use the same component network.
 """
 
 from __future__ import annotations
@@ -131,9 +128,8 @@ class ChannelStateServer:
     def _run_ticks(self) -> None:
         """Advance the physics on a steady schedule until stopped.
 
-        Uses the shared periodic-deadline helper, so a slow update drops
-        the missed slots instead of accumulating catch-up debt -- the law
-        sees a uniform time base rather than a burst.
+        The shared periodic-deadline helper drops missed slots after a
+        slow update and resumes the regular schedule.
         """
         period = 1.0 / self.update_hz
         deadline = time.perf_counter() + period

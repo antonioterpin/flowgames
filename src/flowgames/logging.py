@@ -74,13 +74,11 @@ def attach_console(*, scopes: Sequence[str] = ("flowgames",)) -> None:
     whichever process attached first. Routing every attach through here keeps
     the handler byte-identical, which makes that dedup a harmless no-op.
 
-    For the same reason the level is not a parameter: it always follows
-    ``flowgames.settings.DEBUG`` (``FLOWGAMES_DEBUG``), so the environment
-    variable stays meaningful no matter which call site attaches first.
+    The level follows ``flowgames.settings.DEBUG`` (``FLOWGAMES_DEBUG``)
+    consistently across callers.
 
-    Scopes are *not* part of the dedup key -- goggles adds them to the handler
-    on every attach -- so widening them is safe and takes effect even when the
-    handler itself is deduplicated.
+    Each attach adds its scopes to the existing handler, so callers can
+    widen the set of observed scopes.
 
     Args:
         scopes: Scope trees the console handler subscribes to. Defaults to the

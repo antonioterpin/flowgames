@@ -1,14 +1,8 @@
 """Kvaser CAN plumbing shared across hardware subsystems.
 
-Actuators and sensors can share one Kvaser bus (the MyActuator motors, the
-KSTX06plus joints and a load cell, for example), so the pieces every CAN
-driver needs live here rather than in any one driver: the bitrate names a
-YAML config uses, their canlib constants, the frame flags canlib sets, and
-Kvaser channel discovery with its diagnosis of a missing adapter.
-
-The discovery functions take the caller's canlib module rather than
-importing their own, so each driver resolves channels through the same
-handle it opens them with (and which its tests replace with a fake).
+This module provides shared bitrate names, canlib constants, frame flags
+and Kvaser channel discovery for actuator and sensor drivers. Discovery
+uses the caller's canlib handle, including replacement handles in tests.
 
 ``CanBusLock`` keeps operator tools off a channel while a run uses it:
 every process on a channel hears the others' frames, so a tool's command

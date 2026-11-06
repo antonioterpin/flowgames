@@ -13,7 +13,7 @@ This document describes how the FlowGames environment initializes, operates, and
 
 Initialization constructs the environment object and wires together all static components. No hardware processes are started at this stage.
 
-All configuration elements are provided explicitly as inputs to the environment, rather than being hardcoded or imported globally. This keeps the environment fully self-contained, simplifies testing by allowing dependencies to be injected or mocked, and enables running multiple environments in parallel on different setups.
+The environment receives its configuration and dependencies as explicit inputs. Tests can replace those dependencies, and separate environments can use different setups.
 
 What happens during initialization (in order):
 
@@ -98,7 +98,7 @@ Agents submit actions using `FlowGamesAction`, which contains an `agent_id` and 
 Key semantics:
 
 - There is no binding between an agent and a fixed set of action topics.
-- The environment does not interpret the semantic meaning of actions; it only routes them by topic name.
+- The environment routes actions by topic name.
 - Validation is limited to checking that target topics belong to `allowed_action_topics`.
 - Submitting an action stores it in the environment state and generates an FSM event. The FSM may respond with `APPLY_ACTION` outcomes, which trigger per-agent action application.
 
@@ -113,7 +113,7 @@ The environment relies on an explicit event-driven FSM to enforce correct orderi
 - The environment reports events to the FSM, which replies with what is valid to do next.
 - The FSM is the single source of truth for agent progress.
 - It encodes logical permissions, not environment logic.
-- It does not store the values of actions or observations--only tracks which have been received.
+- It tracks which actions and observations have been received.
 - The environment interacts with the FSM only through event handlers returning `FSMOutcome` instructions.
 
 ### Agent phases
@@ -134,7 +134,7 @@ Phases are stable until an explicit FSM event triggers a transition.
 **Special case (`async_obs` agents):** these agents never enter the phase cycle at all. They are initialized to `WAITING_FOR_OBS` and never leave it: `on_obs_requested` answers them before the readiness check and returns `RETURN_OBS` unconditionally, and the environment skips `on_obs_consumed` for them. Two consequences:
 
 - Repeated `get_obs` calls are always valid. An `async_obs` agent may request consecutive observations **without calling `perform_action` in between**; a sync-obs agent doing the same is denied with reason `observation not available`. (Outside the FSM, both are still answered `ready=false` during an episode transition or shutdown.)
-- The phase table above does not describe them, so an `async_obs` agent's phase carries no information about its progress.
+- For `async_obs` agents, delivery status describes progress; see the observation response fields below.
 
 ### Barrier participation
 
@@ -205,18 +205,18 @@ Observations can complete only after every `reward_spec` topic has arrived at le
 The environment implements only minimal, instantaneous logic:
 
 - Any computation that derives new quantities from observations (e.g. filter banks) is performed by external nodes.
-- The environment does not keep a history of observations or rewards. Temporal accumulation is delegated to agents or dedicated external nodes.
+- Agents or dedicated external nodes retain observation and reward histories.
 - Post-processing of rewards (normalization, scaling, clipping) is delegated to agents.
 
 ### Observations
 
 - Observations are produced from incoming TinyROS topics, plus the optional environment clock topic below.
 - When the FSM approves, the environment constructs the observation dict from `state.latest_measurements`.
-- If any required topic is missing when the FSM approves, the environment raises an error. For `async_obs` agents, missing topics are omitted rather than raised on, which is what makes a partial delivery possible.
+- If any required topic is missing when the FSM approves, the environment raises an error. For `async_obs` agents, the response contains the available topics and marks partial deliveries as incomplete.
 
 **The environment subscribes on every agent's behalf.** It subscribes to the topics the network config assigns to it, caches the latest value per topic in `state.latest_measurements`, and serves `get_obs` out of that cache. Agents hold no bus subscription of their own -- they reach these values only through the agent RPC interface. Actions the environment publishes are echoed into the same cache, so an agent can list another agent's action topic in its `obs_spec` and observe the commanded value alongside the measured one.
 
-The cache holds one slot per topic, with no TTL: a value stays until it is overwritten or until the cache is cleared at an episode boundary. Rather than evicting, the environment reports each topic's `obs_freshness` (`fresh` / `pending` / `stale`) relative to the agent's last complete delivery -- see [communication.md](communication.md).
+The cache holds one slot per topic until a newer value arrives or an episode boundary clears it. The environment reports each topic's `obs_freshness` (`fresh` / `pending` / `stale`) relative to the agent's last complete delivery -- see [communication.md](communication.md).
 
 ### Environment clock
 
@@ -249,7 +249,7 @@ See `flowgames/environment/clock.py` for the implementation.
 
 ### History
 
-The environment does not store past observations. If an agent needs a history (e.g. last K images), the recommended approach is agent-local storage (e.g. recurrent networks). Alternatives include a dedicated external node publishing a "history" topic or an environment wrapper, but agent-local storage is preferred.
+Agents that need a history, such as the last K images, should store it locally. A dedicated node or environment wrapper can also maintain history when several consumers need it.
 
 ---
 
@@ -260,7 +260,7 @@ The environment reset procedure is defined by `reset_spec`, a list of reset step
 ### Step semantics
 
 - A step is complete only after all addressed nodes report `ready`.
-- The next step does not start until the current step has fully completed.
+- The next step starts after the current step completes.
 - Component acknowledgements are bounded by `component_ready_timeout_s`
   (120 s by default).
 - Environment-local data collection is bounded by

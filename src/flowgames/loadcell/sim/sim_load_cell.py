@@ -1,6 +1,6 @@
 """The simulated load cell: lift and drag from the simulated water channel.
 
-In simulation the load cell reads the channel instead of CAN node 108. A
+The simulated load cell reads forces from the water channel. A
 thread pulls the channel's state every ``1 / sim_rate_hz`` and hands each
 ``[lift, drag]`` in mN, with the noise set, to ``on_reading``, as the CAN
 driver's read thread does; the channel's law, ``foil_force``, writes them
