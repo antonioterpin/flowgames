@@ -1,0 +1,7 @@
+type: replay
+max_episodes: 10
+# Null holds the configured home pose unless a trajectory is supplied.
+action: null
+trajectory_path: null
+rate_hz: null
+on_exhausted: hold

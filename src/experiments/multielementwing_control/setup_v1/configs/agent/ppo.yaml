@@ -1,0 +1,18 @@
+# PPO agent
+type: ppo
+# Changes to the default [pose, forces] observation set.
+add_observations: []
+remove_observations: []
+zero_observations: []
+estimator: dis_jax
+# Physical wings observed independently of reward.elements; null selects all.
+observation_elements: null
+# False keeps separate force channels; true sums selected lift and drag.
+sum_observed_forces: false
+max_episodes: 100
+train_epochs_per_episode: 10
+train_batch_size: 64
+# Optional saved model to evaluate or resume from (absolute path).
+load_model: null
+# Run the loaded model deterministically instead of training.
+eval: false
