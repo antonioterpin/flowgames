@@ -529,6 +529,9 @@ dialog::backdrop {
     grid-template-columns: repeat(3, 1fr);
     gap: 20px;
 }
+.detail-media > .media-block:first-child {
+    grid-row: span 2;
+}
 .detail-media .tile-label {
     font-size: 12px;
 }
@@ -681,6 +684,9 @@ dialog::backdrop {
         max-height: 70vh;
         overflow-y: auto;
     }
+    .detail-media > .media-block:first-child {
+        grid-row: auto;
+    }
     .detail-heading {
         gap: 10px;
     }
@@ -713,15 +719,15 @@ select:focus-visible {
     outline: 3px solid #8cb9ff;
     outline-offset: 3px;
 }
-body[data-piv-gain="2"] .image-stage img {
+body[data-piv-gain="2"] .raw-image img {
     filter: brightness(2);
 }
-body[data-piv-gain="4"] .image-stage img {
+body[data-piv-gain="4"] .raw-image img {
     filter: brightness(4);
 }
-body[data-piv-gain="8"] .image-stage img {
+body[data-piv-gain="8"] .raw-image img {
     filter: brightness(8);
 }
-body[data-piv-gain="16"] .image-stage img {
+body[data-piv-gain="16"] .raw-image img {
     filter: brightness(16);
 }

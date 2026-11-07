@@ -59,12 +59,13 @@ function timestamp(record) {
     if (!record) return "No match at this time";
     return `${fixed(record.time, 3)} s · Δ ${record.offset >= 0 ? "+" : ""}${fixed(record.offset, 3)} s`;
 }
-async function frameData(record, channel, flow) {
-    const key = `${state.report.generation}/${record.id}/${flow ? "flow" : channel}`;
+async function frameData(record, channel, flow, preprocessed) {
+    const view = preprocessed ? "preprocessed" : "raw";
+    const key = `${state.report.generation}/${record.id}/${flow ? "flow" : channel}/${view}`;
     if (state.cache.has(key)) return state.cache.get(key);
     const promise = (async () => {
         const response = await api(
-            `/api/frames/${record.id}?generation=${state.report.generation}&channel=${channel}`,
+            `/api/frames/${record.id}?generation=${state.report.generation}&channel=${channel}&view=${view}`,
         );
         if (flow) return response.json();
         const url = URL.createObjectURL(await response.blob());
@@ -142,14 +143,17 @@ function drawFlow(canvas, data) {
     ctx.stroke();
     ctx.setLineDash([]);
 }
-function mediaBlock(record, channel, flow) {
+function mediaBlock(record, channel, flow, preprocessed = false) {
     const block = element("div", "media-block"),
         label = element(
             "div",
             "tile-label",
-            flow ? "Flow magnitude" : `PIV ${channel ? "B" : "A"}`,
+            flow
+                ? "Flow magnitude"
+                : `${preprocessed ? "Preprocessed" : "Raw"} ${channel ? "B" : "A"}`,
         );
     const stage = element("div", flow ? "flow-stage" : "image-stage");
+    if (!flow && !preprocessed) stage.classList.add("raw-image");
     const display = element(flow ? "canvas" : "img"),
         message = element("p", "", record ? "Loading…" : "No saved match");
     if (flow)
@@ -158,7 +162,7 @@ function mediaBlock(record, channel, flow) {
             "Flow magnitude and scaled velocity arrows",
         );
     else {
-        display.alt = `Recorded PIV exposure ${channel ? "B" : "A"}`;
+        display.alt = `${preprocessed ? "Preprocessed" : "Raw"} PIV exposure ${channel ? "B" : "A"}`;
         display.hidden = true;
     }
     stage.append(display, message);
@@ -169,7 +173,12 @@ function mediaBlock(record, channel, flow) {
         enqueue(async () => {
             if (epoch !== state.epoch || !block.isConnected) return;
             try {
-                const data = await frameData(record, channel, flow);
+                const data = await frameData(
+                    record,
+                    channel,
+                    flow,
+                    preprocessed,
+                );
                 if (epoch !== state.epoch || !block.isConnected) return;
                 if (flow) drawFlow(display, data);
                 else {
@@ -199,6 +208,8 @@ function showDetail(episode, snapshot) {
         mediaBlock(snapshot.flow, 0, true),
         mediaBlock(snapshot.image_a, 0, false),
         mediaBlock(snapshot.image_b, 1, false),
+        mediaBlock(snapshot.image_a, 0, false, true),
+        mediaBlock(snapshot.image_b, 1, false, true),
     ];
     $("detail-media").replaceChildren(...nodes.map((n) => n.block));
     $("detail").showModal();
@@ -403,14 +414,20 @@ function renderReport() {
             );
             const flow = mediaBlock(snapshot.flow, 0, true),
                 imageA = mediaBlock(snapshot.image_a, 0, false),
-                imageB = mediaBlock(snapshot.image_b, 1, false);
+                imageB = mediaBlock(snapshot.image_b, 1, false),
+                processedA = mediaBlock(snapshot.image_a, 0, false, true),
+                processedB = mediaBlock(snapshot.image_b, 1, false, true);
             const pair = element("div", "pair");
             pair.append(imageA.block, imageB.block);
-            tile.append(flow.block, pair);
+            const processedPair = element("div", "pair");
+            processedPair.append(processedA.block, processedB.block);
+            tile.append(flow.block, pair, processedPair);
             tile.loadMedia = () => {
                 flow.load();
                 imageA.load();
                 imageB.load();
+                processedA.load();
+                processedB.load();
             };
             tile.addEventListener("click", () => showDetail(episode, snapshot));
             tile.addEventListener("keydown", (e) => {

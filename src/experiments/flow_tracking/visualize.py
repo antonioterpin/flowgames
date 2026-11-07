@@ -1,4 +1,4 @@
-"""Small local HTTP server for plots, JPEG previews and raw flow vectors."""
+"""Serve tracking plots, raw and preprocessed images, and flow vectors."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import numpy as np
 from flask import Flask, Response, jsonify, request
 from matplotlib import colormaps
 from PIL import Image
+from ruamel.yaml import YAML
 from werkzeug.serving import make_server
 
 from ._recording import RunIndex
@@ -23,13 +24,66 @@ ROOT = Path(__file__).resolve().parents[3]
 PAPER_TIMES = [1, 10, 20, 29, 31, 33, 45, 59]
 
 
+def preprocessing_steps(run: Path) -> list[dict]:
+    """Use saved preprocessing overrides or the selected estimator preset."""
+    config = run / ".hydra/config.yaml"
+    settings = (
+        (YAML(typ="safe").load(config.read_text()) or {})
+        if config.is_file()
+        else {}
+    )
+    estimator = settings.get("vision", {}).get("ff_estimator_config") or {}
+    if not isinstance(estimator, dict):
+        raise ValueError("Preview requires an inline estimator configuration.")
+    steps = (estimator.get("config") or {}).get("preprocess")
+    if steps is None:
+        from experiments.shared.node_configs import (  # noqa: PLC0415 - on demand
+            load_estimator_config,
+        )
+
+        preset = load_estimator_config(
+            settings.get("flow_estimator", "pinball_dis_router")
+        )
+        steps = preset.get("config", {}).get("preprocess", [])
+    return steps
+
+
+def preprocess_image(pixels: np.ndarray, steps: list[dict]) -> np.ndarray:
+    """Apply the estimator transforms to one full-resolution exposure on CPU."""
+    import jax  # noqa: PLC0415 - raw previews do not initialize JAX
+
+    if pixels.ndim != 2:
+        raise ValueError("Preprocessing requires a grayscale exposure.")
+    with jax.default_device(jax.devices("cpu")[0]):
+        from flowgym.common.preprocess import (  # noqa: PLC0415 - CPU context
+            build_preprocessing_steps,
+        )
+
+        result = jax.numpy.asarray(pixels, dtype=jax.numpy.float32)[None]
+        for step, transform in zip(
+            steps, build_preprocessing_steps(steps), strict=True
+        ):
+            if step["name"] == "crop_special" and (
+                result.shape[-2] < step["target_height"]
+                or result.shape[-1] < step["target_width"]
+            ):
+                raise ValueError("Saved image is smaller than the model crop.")
+            result = transform(result)
+        return np.asarray(result[0])
+
+
 # Keep routes and their preview cache scoped to this app instance.
 def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
-    """Build the read-only API without hardware or experiment imports."""
+    """Build the read-only API with lazy image preprocessing."""
     app = Flask(
         __name__, static_folder="visualization", static_url_path="/static"
     )
     render_slots = threading.BoundedSemaphore(2)
+    preprocess_lock = threading.Lock()
+
+    @lru_cache(maxsize=1)
+    def preview_steps() -> list[dict]:
+        return preprocessing_steps(index.run)
 
     @app.after_request
     def headers(response):
@@ -84,23 +138,32 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
             return jsonify(error=str(error)), 503
 
     @lru_cache(maxsize=48)
-    def image_bytes(path: str, modified: int, channel: int) -> bytes:
+    def image_bytes(
+        path: str, modified: int, channel: int, preprocessed: bool
+    ) -> bytes:
         if Path(path).suffix == ".npy":
             # Shared legacy names can be truncated by the live writer. A
             # regular read raises on incomplete data; mmap could cause SIGBUS.
             pixels = np.load(path, allow_pickle=False)
             if pixels.ndim == 3 and pixels.shape[-1] == 2:
                 pixels = pixels[..., channel]
-            if pixels.ndim not in (2, 3) or (
-                pixels.ndim == 3 and pixels.shape[-1] not in (3, 4)
-            ):
-                raise ValueError("Unsupported image shape")
-            if pixels.dtype != np.uint8:
-                pixels = np.clip(np.nan_to_num(pixels), 0, 255).astype(np.uint8)
-            image = Image.fromarray(np.asarray(pixels))
         else:
             with Image.open(path) as source:
-                image = source.copy()
+                pixels = np.asarray(
+                    source
+                    if source.mode in ("L", "RGB")
+                    else source.convert("RGB")
+                )
+        if preprocessed:
+            with preprocess_lock:
+                pixels = preprocess_image(pixels, preview_steps())
+        if pixels.ndim not in (2, 3) or (
+            pixels.ndim == 3 and pixels.shape[-1] not in (3, 4)
+        ):
+            raise ValueError("Unsupported image shape")
+        if pixels.dtype != np.uint8:
+            pixels = np.clip(np.nan_to_num(pixels), 0, 255).astype(np.uint8)
+        image = Image.fromarray(np.asarray(pixels))
         image.thumbnail((640, 640))
         image = image.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
         if image.mode not in ("L", "RGB"):
@@ -116,10 +179,15 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
         try:
             generation = int(request.args.get("generation", "-1"))
             channel = int(request.args.get("channel", "0"))
+            view = request.args.get("view", "raw")
             if channel not in (0, 1):
                 raise ValueError("Image channel must be 0 or 1")
+            if view not in ("raw", "preprocessed"):
+                raise ValueError("Image view must be raw or preprocessed")
             record, path, modified = index.frame(frame_id, generation)
             if record.kind == "flow":
+                if view != "raw":
+                    raise ValueError("Preprocessing applies only to images")
                 flow = np.load(path, allow_pickle=False)
                 if (
                     flow.ndim != 3
@@ -134,7 +202,9 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
                     shape=list(flow.shape),
                     vectors=flow.tolist(),
                 )
-            data = image_bytes(str(path), modified, channel)
+            data = image_bytes(
+                str(path), modified, channel, view == "preprocessed"
+            )
             # A live writer may replace a shared filename while it is decoded.
             if path.stat().st_mtime_ns != modified:
                 raise ValueError(
@@ -143,6 +213,8 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
             return Response(data, mimetype="image/jpeg")
         except KeyError:
             return jsonify(error="Frame is no longer available."), 404
+        except ImportError as error:
+            return jsonify(error=f"Preprocessing unavailable: {error}"), 503
         except (OSError, ValueError, EOFError) as error:
             return jsonify(error=str(error)), 409
         finally:
@@ -153,6 +225,7 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
 
 def main() -> None:
     """Start a refresh-driven report for the latest or selected run."""
+    os.environ["JAX_PLATFORMS"] = "cpu"
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--run",

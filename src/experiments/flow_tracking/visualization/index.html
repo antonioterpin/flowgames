@@ -56,9 +56,9 @@
                         required
                 /></label>
                 <label
-                    >PIV display gain<select
+                    >Raw PIV display gain<select
                         id="image-gain"
-                        aria-label="PIV image display brightness"
+                        aria-label="Raw PIV image display brightness"
                     >
                         <option value="1">1× (raw)</option>
                         <option value="2">2×</option>
@@ -132,10 +132,11 @@
                     Flow snapshots follow the paper: viridis magnitude 0–6
                     px/pair, white arrows at a fixed scale, every second vector,
                     and one vertical reflection. PIV images A/B are saved
-                    exposures, vertically reflected to match the view; no model
-                    preprocessing is reapplied. PIV display gain brightens all
-                    images equally for inspection; choose 1× for the raw
-                    grayscale view.
+                    exposures. Preprocessed A/B show those exposures after the
+                    estimator's crop and intensity processing. Both views are
+                    vertically reflected after processing. Raw PIV display gain
+                    brightens only the raw images; choose 1x for their original
+                    grayscale values. Preprocessed images always use 1x gain.
                 </p>
                 <p>
                     Selections use the nearest surviving record within the
