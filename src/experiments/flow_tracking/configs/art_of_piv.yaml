@@ -1,4 +1,6 @@
-# Separate source environment for FlowGym repository tools.
+# ART of PIV selector training recipe.
+# Git commit required by --source for the dataset builder and training CLI.
+# Its uv.lock fixes the training dependencies used by prepare and train.
 flowgym_revision: a4e5056e691833f07caaca0012797ac70b39b189
 flowgym_extras: [cuda12, wandb]
 seed: 0

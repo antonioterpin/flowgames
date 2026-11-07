@@ -148,6 +148,15 @@ log_value(value, prefix="motors/measured_speed", logger_type="episodic")
   observations retain their original values and shapes; `log_value` itself
   performs no reduction.
 
+### Collection recordings
+
+Collection exports use a synchronous `LocalStorageHandler` for images,
+acquisition arrays, and metadata. Each capture or export owns its handler and
+closes it after the last event. This makes payloads available to validation
+before the command returns. Each directory's `log.jsonl` records the payload
+paths; completion metadata is written last. These offline writes use the
+handler directly, independently of the shared transport host.
+
 ### Large observation summaries
 
 Goggles' dictionary logger expands a vector into one scalar event per element.

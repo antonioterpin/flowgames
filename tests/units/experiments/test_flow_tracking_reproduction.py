@@ -8,8 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 import yaml
+from PIL import Image
 
-from experiments.flow_tracking import art, collect
+from experiments.flow_tracking import art_of_piv, collect
 
 
 def manifest(tmp_path, rows):
@@ -19,7 +20,7 @@ def manifest(tmp_path, rows):
         for key in ("frame1", "frame2"):
             frame = tmp_path / row[key]
             frame.parent.mkdir(parents=True, exist_ok=True)
-            frame.touch()
+            Image.fromarray(np.zeros((720, 768), dtype=np.uint8)).save(frame)
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=collect.FIELDS)
         writer.writeheader()
@@ -66,7 +67,7 @@ def test_paper_numbering_and_split_plans():
 def test_manifest_is_portable_and_rejects_frame_reuse(tmp_path):
     """Moving a dataset preserves identity; reuse is rejected."""
     path = manifest(tmp_path, [row("a"), row("b", "val", 1)])
-    _, summary = art.audit_manifest(path)
+    _, summary = art_of_piv.audit_manifest(path)
     assert summary["counts"] == {
         "train": [1, 0],
         "val": [0, 1],
@@ -78,11 +79,11 @@ def test_manifest_is_portable_and_rejects_frame_reuse(tmp_path):
     shutil.copytree(tmp_path / "b", relocated / "b")
     shutil.copyfile(path, relocated / "pairs.csv")
     assert (
-        art.audit_manifest(relocated / "pairs.csv")[1] == summary
+        art_of_piv.audit_manifest(relocated / "pairs.csv")[1] == summary
     ), "Relative manifests survive relocation"
     manifest(tmp_path, [row("a"), row("a", "val")])
     with pytest.raises(ValueError, match="reused"):
-        art.audit_manifest(path)
+        art_of_piv.audit_manifest(path)
 
 
 def test_manifest_rejects_recording_split_leakage(tmp_path):
@@ -93,16 +94,16 @@ def test_manifest_rejects_recording_split_leakage(tmp_path):
     )
     path = manifest(tmp_path, [first, second])
     with pytest.raises(ValueError, match="crosses splits"):
-        art.audit_manifest(path)
+        art_of_piv.audit_manifest(path)
 
 
 def test_library_order_and_crop_are_verified():
     """Reject incompatible deployment preprocessing."""
-    art.verify_library()
-    config = art.router_config()
+    art_of_piv.verify_library()
+    config = art_of_piv.router_config()
     config["config"]["preprocess"][0]["fraction_v"] = 0
     with pytest.raises(ValueError, match="crop origin"):
-        art.verify_library(config)
+        art_of_piv.verify_library(config)
 
 
 def test_checkpoint_selection_uses_validation_and_earliest_tie(tmp_path):
@@ -114,7 +115,7 @@ def test_checkpoint_selection_uses_validation_and_earliest_tie(tmp_path):
             json.dumps({"metrics": {"mean_error": error}})
         )
     assert (
-        art.select_checkpoint(tmp_path).name == "500"
+        art_of_piv.select_checkpoint(tmp_path).name == "500"
     ), "Earliest best validation checkpoint wins"
 
 
@@ -174,6 +175,26 @@ def test_pairing_refuses_missing_blocks():
         )
 
 
+@pytest.mark.parametrize("first_block", [0, 1])
+def test_phase_detection_pairs_correlated_short_exposures(
+    monkeypatch, first_block
+):
+    """Recover short pairs for either starting block parity."""
+    rng = np.random.default_rng(7)
+    frames = []
+    for _ in range(4):
+        first = rng.uniform(20, 200, (96, 96)).astype(np.float32)
+        frames.extend((first, np.roll(first, 1, axis=1)))
+    monkeypatch.setattr(collect, "preprocess_pair_image", lambda image: image)
+    indices, phase = collect.short_pair_indices(
+        np.stack(frames[:7]), np.arange(first_block, first_block + 7)
+    )
+    np.testing.assert_array_equal(indices, [0, 2, 4])
+    assert (
+        phase["short_start_block_parity"] == first_block
+    ), "Short-pulse phase follows camera block parity."
+
+
 @pytest.mark.parametrize("builder_fails", [False, True])
 def test_prepare_uses_builder_and_preprocesses_only_once(
     tmp_path, monkeypatch, builder_fails
@@ -193,25 +214,25 @@ def test_prepare_uses_builder_and_preprocesses_only_once(
             "{}"
         )
     calls = []
-    monkeypatch.setattr(art, "source_command", lambda *args: [])
+    monkeypatch.setattr(art_of_piv, "source_command", lambda *args: [])
 
     def builder(*args):
         calls.append(args)
         if builder_fails:
-            raise art.subprocess.CalledProcessError(1, args[2])
+            raise art_of_piv.subprocess.CalledProcessError(1, args[2])
 
-    monkeypatch.setattr(art, "_run_source", builder)
-    recipe = yaml.safe_load(art.CONFIG.read_text())
+    monkeypatch.setattr(art_of_piv, "_run_source", builder)
+    recipe = yaml.safe_load(art_of_piv.CONFIG.read_text())
     output = tmp_path / "prepared"
     if builder_fails:
         original = path.read_bytes()
-        with pytest.raises(art.subprocess.CalledProcessError):
-            art.prepare(path, output, source, recipe)
+        with pytest.raises(art_of_piv.subprocess.CalledProcessError):
+            art_of_piv.prepare(path, output, source, recipe)
         assert len(calls) == 1, "No command follows builder failure"
         assert path.read_bytes() == original, "Source manifest is preserved"
         assert not (output / "dataset").exists(), "No dataset is fabricated"
         return
-    art.prepare(path, output, source, recipe)
+    art_of_piv.prepare(path, output, source, recipe)
     training = yaml.safe_load((output / "router.yaml").read_text())
     dataset = yaml.safe_load((output / "train.yaml").read_text())
     assert (
@@ -231,14 +252,14 @@ def test_prepare_uses_builder_and_preprocesses_only_once(
 
 def test_source_requires_clean_pinned_revision(tmp_path, monkeypatch):
     """Reject an unrecorded training implementation."""
-    recipe = yaml.safe_load(art.CONFIG.read_text())
+    recipe = yaml.safe_load(art_of_piv.CONFIG.read_text())
     monkeypatch.setattr(
-        art.subprocess,
+        art_of_piv.subprocess,
         "check_output",
         lambda args, **_: "wrong" if "rev-parse" in args else "",
     )
     with pytest.raises(ValueError, match="pinned revision"):
-        art.source_command(tmp_path, recipe, [])
+        art_of_piv.source_command(tmp_path, recipe, [])
 
 
 def test_export_bundle_uses_relative_artifact_paths(tmp_path):
@@ -247,7 +268,7 @@ def test_export_bundle_uses_relative_artifact_paths(tmp_path):
     checkpoint.mkdir()
     (checkpoint / "weights").write_bytes(b"fixture")
     output = tmp_path / "deployment"
-    art.export_deployment(checkpoint, output)
+    art_of_piv.export_deployment(checkpoint, output)
     config = yaml.safe_load((output / "estimator.yaml").read_text())
     assert (
         config["load_from"] == "checkpoint"
@@ -271,7 +292,12 @@ def test_acquisition_failure_releases_both_devices(tmp_path, monkeypatch):
     )
 
     config = collect.read_config()
-    camera_values = dict(config["camera"], homography=np.eye(3).tolist())
+    camera_values = dict(
+        config["camera"],
+        image_height=896,
+        image_width=1028,
+        homography=np.eye(3).tolist(),
+    )
     monkeypatch.setattr(
         composition,
         "load_shared_config",
@@ -332,10 +358,10 @@ def test_deployment_bundle_survives_relocation(tmp_path):
     checkpoint.mkdir()
     (checkpoint / "fixture").write_bytes(b"weights")
     bundle = tmp_path / "bundle"
-    art.export_deployment(checkpoint, bundle)
+    art_of_piv.export_deployment(checkpoint, bundle)
     moved = tmp_path / "new-location"
     shutil.move(bundle, moved)
-    config = art.load_deployment(moved / "estimator.yaml")
+    config = art_of_piv.load_deployment(moved / "estimator.yaml")
     assert (
         Path(config["load_from"]) == moved / "checkpoint"
     ), "No original bundle path is retained"
@@ -349,10 +375,14 @@ def test_training_uses_upstream_entrypoint_without_custom_optimizer(
 ):
     """The train command only delegates to the pinned supervised trainer."""
     calls = []
-    monkeypatch.setattr(art, "audit_dataset", lambda _: {})
-    monkeypatch.setattr(art, "_run_source", lambda *args: calls.append(args))
-    art.train(
-        tmp_path, tmp_path / "source", yaml.safe_load(art.CONFIG.read_text())
+    monkeypatch.setattr(art_of_piv, "audit_dataset", lambda _: {})
+    monkeypatch.setattr(
+        art_of_piv, "_run_source", lambda *args: calls.append(args)
+    )
+    art_of_piv.train(
+        tmp_path,
+        tmp_path / "source",
+        yaml.safe_load(art_of_piv.CONFIG.read_text()),
     )
     assert calls[-1][2][:3] == [
         "src/main.py",
@@ -392,8 +422,9 @@ def test_failed_camera_result_is_released(tmp_path):
     assert released == [True], "Failed grabs release their SDK result"
 
 
+@pytest.mark.parametrize("capture_format", ["npz", "directory"])
 def test_export_preserves_pixels_and_only_pairs_rectified_frames(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, capture_format
 ):
     """Raw pixels survive export and pairing never references sensor images."""
     import cv2  # noqa: PLC0415 - image fixture
@@ -413,8 +444,7 @@ def test_export_preserves_pixels_and_only_pairs_rectified_frames(
         for stamp in (0.0, 7 / 60)
     ]
     archive = tmp_path / "capture.npz"
-    np.savez(
-        archive,
+    values: dict = dict(
         frames=raw,
         block_ids=np.arange(8),
         timestamps_ns=np.arange(8) * 16666667,
@@ -424,6 +454,20 @@ def test_export_preserves_pixels_and_only_pairs_rectified_frames(
         frame_command_rpm=np.tile(command, (8, 1)),
         feedback_samples_json=json.dumps(feedback),
     )
+    if capture_format == "npz":
+        np.savez(archive, **values)
+    else:
+        archive = tmp_path / "capture"
+        with collect.RecordingWriter(archive) as writer:
+            fields = {
+                key: str(
+                    writer.write(
+                        "vector_field", key, np.asarray(value)
+                    ).relative_to(archive)
+                )
+                for key, value in values.items()
+            }
+            writer.write("artifact", "capture", dict(fields=fields))
     monkeypatch.setattr(
         collect,
         "short_pair_indices",
@@ -432,20 +476,41 @@ def test_export_preserves_pixels_and_only_pairs_rectified_frames(
     output = tmp_path / "export"
     collect.export_record(
         archive,
-        dict(config["camera"], homography=np.eye(3).tolist()),
+        dict(
+            config["camera"],
+            image_height=896,
+            image_width=1028,
+            homography=np.eye(3).tolist(),
+        ),
         record,
         config,
         output,
     )
     path = output / "recordings" / record["record_id"]
-    sensor = cv2.imread(str(path / "sensor_raw/frame000000.png"), 0)
-    rectified = cv2.imread(str(path / "frames/frame000000.png"), 0)
+    sensor = cv2.imread(str(path / "images/sensor_raw/frame000000.png"), 0)
+    rectified = cv2.imread(str(path / "images/frames/frame000000.png"), 0)
     assert sensor is not None, "Sensor export must be readable"
     assert rectified is not None, "Rectified export must be readable"
     assert np.array_equal(sensor, raw[0]), "Sensor pixels are untouched"
     assert np.array_equal(rectified, raw[0]), "Identity warp preserves pixels"
+    with Image.open(path / "images/frames/frame000000.png") as image:
+        assert image.mode == "L", "Training inputs retain grayscale mode."
+    events = [
+        json.loads(line)
+        for line in (path / "log.jsonl").read_text().splitlines()
+    ]
+    images = [event for event in events if event["kind"] == "image"]
+    assert len(images) == 2 * len(
+        raw
+    ), "Every sensor and rectified frame is indexed."
+    assert (
+        images[0]["extra.block_id"] == 0
+    ), "Image events retain camera block IDs."
+    assert (
+        images[-1]["extra.camera_timestamp_ns"] == 7 * 16666667
+    ), "Image events retain sensor timestamps."
     manifest_path = collect.write_manifest(output)
-    _, audit = art.audit_manifest(manifest_path)
+    _, audit = art_of_piv.audit_manifest(manifest_path)
     assert audit["pairs"] == 4, "Only complete phase-matched pairs are listed"
     assert (
         "sensor_raw" not in manifest_path.read_text()
@@ -462,11 +527,11 @@ def test_failed_external_training_stops_workflow(
     def fail(*args):
         calls.append(args)
         if len(calls) == failure_at:
-            raise art.subprocess.CalledProcessError(1, args[2])
+            raise art_of_piv.subprocess.CalledProcessError(1, args[2])
 
-    monkeypatch.setattr(art, "_run_source", fail)
-    with pytest.raises(art.subprocess.CalledProcessError):
-        art.train(tmp_path, tmp_path, {})
+    monkeypatch.setattr(art_of_piv, "_run_source", fail)
+    with pytest.raises(art_of_piv.subprocess.CalledProcessError):
+        art_of_piv.train(tmp_path, tmp_path, {})
     assert len(calls) == failure_at, "No command follows the failing command"
 
 
@@ -495,7 +560,9 @@ def test_predictions_resolve_relative_to_export(tmp_path, monkeypatch):
     )
     output = tmp_path / "results" / "evaluation"
     monkeypatch.chdir(tmp_path)
-    result = art.evaluate(path, tmp_path / "checkpoint", output, batch_size=2)
+    result = art_of_piv.evaluate(
+        path, tmp_path / "checkpoint", output, batch_size=2
+    )
     with (output / "predictions.csv").open() as handle:
         prediction = next(csv.DictReader(handle))
     for name in ("frame1", "frame2"):

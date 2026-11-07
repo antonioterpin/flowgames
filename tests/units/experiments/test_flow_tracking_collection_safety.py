@@ -57,7 +57,10 @@ def devices(monkeypatch):
         return (
             {
                 "camera_config": dict(
-                    config["camera"], homography=np.eye(3).tolist()
+                    config["camera"],
+                    image_height=896,
+                    image_width=1028,
+                    homography=np.eye(3).tolist(),
                 )
             }
             if name == "camera_optolution"
@@ -109,7 +112,11 @@ def test_interruption_stops_before_camera_cleanup(
 
     def fail(*_args):
         if failure == "sigterm":
-            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            handler = signal.getsignal(signal.SIGTERM)
+            assert callable(
+                handler
+            ), "Acquisition installs its interrupt handler."
+            handler(signal.SIGTERM, None)
         if failure == "keyboard":
             raise KeyboardInterrupt("fixture interrupt")
         raise RuntimeError("fixture read error")
@@ -186,25 +193,42 @@ def test_capture_stops_before_stacking_or_writing(tmp_path, monkeypatch):
         events.append("stack")
         return original_stack(frames)
 
-    def save(*_args, **_kwargs):
-        assert events[-2:] == ["stop", "stack"], "Stop precedes serialization"
+    original_write = collect.RecordingWriter.write
+
+    def save(writer, *args, **kwargs):
+        assert "stop" in events, "Stop precedes serialization"
         events.append("save")
+        return original_write(writer, *args, **kwargs)
 
     monkeypatch.setattr(collect.np, "stack", stack)
-    monkeypatch.setattr(collect.np, "savez", save)
-    collect._capture_record(
+    monkeypatch.setattr(collect.RecordingWriter, "write", save)
+    archive = collect._capture_record(
         SimpleNamespace(camera=SimpleNamespace(RetrieveResult=retrieve)),
         SimpleNamespace(apply=apply, _get_feedback=feedback),
         record,
         config,
         tmp_path,
     )
-    assert events[-4:] == [
-        "release",
-        "stop",
-        "stack",
-        "save",
-    ], "Persistence follows stopping"
+    assert (
+        events.index("stop") < events.index("stack") < events.index("save")
+    ), "Persistence follows stopping"
+    with collect.load_capture(archive) as data:
+        np.testing.assert_array_equal(
+            data["frames"], np.zeros((8, 2, 2), np.uint8)
+        )
+        np.testing.assert_array_equal(data["block_ids"], np.arange(8))
+        np.testing.assert_array_equal(data["timestamps_ns"], np.arange(8))
+        np.testing.assert_array_equal(
+            data["command_rpm"], record["command_rpm"]
+        )
+        assert (
+            len(json.loads(str(data["feedback_samples_json"]))) >= 2
+        ), "Capture retains feedback coverage."
+    for line in (archive / "log.jsonl").read_text().splitlines():
+        event = json.loads(line)
+        assert (
+            archive / event["payload"]
+        ).is_file(), "Each indexed payload must exist before capture returns."
 
 
 def test_live_feedback_timeout_stops_cylinders(tmp_path):
@@ -238,6 +262,7 @@ def test_live_feedback_timeout_stops_cylinders(tmp_path):
 def recording(monkeypatch):
     """Two seconds of sensor timing and timestamped motor evidence."""
     config = collect.read_config()
+    config["camera"].update(image_height=720, image_width=768)
     count = 121
     config["frame_count"] = count
     record = collect.plan(config)[0]

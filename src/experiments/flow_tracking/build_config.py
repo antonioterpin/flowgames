@@ -23,7 +23,11 @@ from flowgames.environment.types import FlowGamesCmd
 
 
 def build_process_configs(
-    config: Mapping[str, Any], layout: MotorLayout, *, output_dir: str
+    config: Mapping[str, Any],
+    layout: MotorLayout,
+    *,
+    output_dir: str,
+    previous_action: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Build the camera, motors, Dreamer and optional previous-action relay.
 
@@ -31,9 +35,10 @@ def build_process_configs(
         config: Resolved experiment settings.
         layout: Cylinder and propeller motor order and speed limits.
         output_dir: Run directory for model and learning logs.
+        previous_action: Include the relay for previous-action observations.
 
     Returns:
-        Processes for flow tracking; no torque process is constructed.
+        Process settings for flow tracking.
 
     Raises:
         ValueError: If evaluation is requested without a trained checkpoint.
@@ -107,7 +112,7 @@ def build_process_configs(
                     ),
                 },
             }
-            if config["flow_tracking"].get("include_previous_action", False)
+            if previous_action
             else {}
         ),
         Agents.AGENT_0: {
@@ -119,7 +124,11 @@ def build_process_configs(
 
 
 def build_env_config(
-    config: Mapping[str, Any], layout: MotorLayout, *, training_run_name: str
+    config: Mapping[str, Any],
+    layout: MotorLayout,
+    *,
+    training_run_name: str,
+    previous_action: bool = False,
 ) -> dict[str, Any]:
     """Reset the motors to the baseline and wait for the flow to settle.
 
@@ -127,6 +136,7 @@ def build_env_config(
         config: Resolved experiment settings and episode limits.
         layout: Motor order and normalized propeller baseline.
         training_run_name: Run identity used by logging.
+        previous_action: Include lifecycle commands for the action relay.
 
     Returns:
         Environment settings with lifecycle commands for enabled processes.
@@ -152,11 +162,7 @@ def build_env_config(
         "command_topics": {
             Nodes.MOTORS: Topics.MOTORS_CMD,
             Nodes.VISION: Topics.VISION_CMD,
-            **(
-                {Nodes.FILTER: Topics.FILTER_CMD}
-                if config["flow_tracking"].get("include_previous_action", False)
-                else {}
-            ),
+            **({Nodes.FILTER: Topics.FILTER_CMD} if previous_action else {}),
         },
         "reset_spec": [
             *motor_stages,

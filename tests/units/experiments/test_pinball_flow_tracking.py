@@ -14,6 +14,7 @@ from omegaconf.errors import MissingMandatoryValue
 
 from experiments.flow_tracking import run
 from experiments.flow_tracking.task import (
+    DEFAULT_OBSERVATIONS,
     OBSERVATION_PARTS,
     FlowTrackingTask,
 )
@@ -32,7 +33,7 @@ def packet(field, elapsed=10):
 
 @pytest.mark.parametrize(
     ("elapsed", "index"),
-    [(0, 0), (29.999, 0), (30, 1), (59.9, 1)],
+    [(0, 0), (29.999, 0), (30, 1), (59.9, 1), (60, 1), (90, 1), (120, 1)],
 )
 def test_targets_switch_after_thirty_seconds(elapsed, index):
     """The top stops in every second period while the bottom keeps moving."""
@@ -46,10 +47,12 @@ def test_targets_switch_after_thirty_seconds(elapsed, index):
 
 def test_observation_packs_scaled_fields_time_and_reward():
     """Both fields share the fixed scale; time and reward follow them."""
-    task = FlowTrackingTask(include_reward=True)
+    task = FlowTrackingTask(
+        observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
+    )
     flow = np.zeros((16, 16, 2), np.float32)
     obs = task.observation(packet(flow, elapsed=30))
-    assert obs.ndim == 2, "A 2-D packet is logged as statistics, not values."
+    assert obs.ndim == 1, "The packed observation is a flat vector."
     obs = obs.ravel()
     sizes = [int(np.prod(shape)) for shape in OBSERVATION_PARTS.values()]
     target, scaled, time, reward = np.split(obs, np.cumsum(sizes)[:-1])
@@ -78,7 +81,10 @@ def test_dreamer_splits_packet_into_images_and_vectors(
     monkeypatch, include_reward
 ):
     """Target and flow reach Dreamer's image encoder; the rest are vectors."""
-    parts = FlowTrackingTask(include_reward=include_reward).observation_parts
+    parts = FlowTrackingTask(
+        observations=DEFAULT_OBSERVATIONS
+        + (("tracking_reward",) if include_reward else ())
+    ).observation_parts
     size = sum(int(np.prod(shape)) for shape in parts.values())
 
     class PacketEnv(gym.Env):
@@ -247,7 +253,7 @@ def test_entrypoint_runs_standalone_without_torque(
         "size": 3,
     }, "Actions stay continuous per cylinder."
     assert wrapper["obs_shapes"] == {
-        "vision.flow_reference": (1025, 1),
+        "vision.flow_reference": (1025,),
     }, "Only the tracking packet is observed by default."
     agent = captured["agents_config"].agents["agent0"]
     assert agent.obs_spec == [
@@ -386,11 +392,16 @@ def test_optional_observations(
     tmp_path, include_reward, include_motor_speeds, include_previous_action
 ):
     """Observation switches are independent and preserve the learning reward."""
-    config = tracking_config(
-        f"flow_tracking.include_reward={str(include_reward).lower()}",
-        f"flow_tracking.include_motor_speeds={str(include_motor_speeds).lower()}",
-        f"flow_tracking.include_previous_action={str(include_previous_action).lower()}",
-    )
+    additions = [
+        name
+        for name, enabled in (
+            ("tracking_reward", include_reward),
+            ("motor_speeds", include_motor_speeds),
+            ("previous_action", include_previous_action),
+        )
+        if enabled
+    ]
+    config = tracking_config(f"agent.add_observations=[{','.join(additions)}]")
     built = run.build_run(config, output_dir=str(tmp_path))
     agent = built["agents_config"].agents["agent0"]
     wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
@@ -434,7 +445,13 @@ def test_optional_observations(
     assert (
         obs.shape == wrapper["obs_shapes"]["vision.flow_reference"]
     ), "Packet shape matches the wrapper."
-    expected = FlowTrackingTask(include_reward=True).observation(raw).ravel()
+    expected = (
+        FlowTrackingTask(
+            observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
+        )
+        .observation(raw)
+        .ravel()
+    )
     np.testing.assert_array_equal(
         obs.ravel(), expected if include_reward else expected[:-1]
     )
@@ -455,29 +472,87 @@ def test_optional_observations(
     )
 
 
-@pytest.mark.parametrize("source", ["constructor", "yaml", "fallback"])
-def test_optional_observations_default_to_false(source):
-    """Constructor, preset and missing-key defaults exclude optional inputs."""
-    flags = (
-        "include_reward",
-        "include_motor_speeds",
-        "include_previous_action",
+@pytest.mark.parametrize(
+    ("add", "remove"),
+    [
+        ([], ["episode_time"]),
+        (["motor_speeds"], ["target_flow", "flow", "episode_time"]),
+        (["tracking_reward", "previous_action"], ["flow"]),
+    ],
+)
+def test_observation_removals_preserve_reward(tmp_path, add, remove):
+    """Removing policy inputs keeps the physical reward and viewer available."""
+    config = tracking_config(
+        f"agent.add_observations=[{','.join(add)}]",
+        f"agent.remove_observations=[{','.join(remove)}]",
+        "viewer=true",
     )
-    if source == "constructor":
-        task = FlowTrackingTask()
-    else:
-        config = tracking_config()["flow_tracking"]
-        if source == "fallback":
-            for flag in flags:
-                config.pop(flag)
-        else:
-            assert all(
-                config[flag] is False for flag in flags
-            ), "Preset flags default to false."
-        task = FlowTrackingTask.from_config(config)
-    assert all(
-        getattr(task, flag) is False for flag in flags
-    ), "Optional observations default to false."
+    built = run.build_run(config, output_dir=str(tmp_path))
+    task = built["reward_fns"]["flow_tracking"]
+    assert set(task.observations) == (
+        set(DEFAULT_OBSERVATIONS) | set(add)
+    ) - set(remove), "Additions and removals select policy inputs."
+    wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
+    parts = task.observation_parts
+    assert bool(parts) == (
+        "vision.flow_reference" in wrapper["obs_shapes"]
+    ), "Subscribe to the packed policy input only when selected."
+    raw = packet(np.zeros((16, 16, 2)), elapsed=30)
+    assert task.diagnostics(raw)["reward"] == pytest.approx(
+        -0.5
+    ), "Policy selection does not change the learning reward."
+    config_validation(
+        built["env_config"],
+        built["agents_config"],
+        built["network_config"],
+        built["process_configs"],
+        built["launcher_fns"],
+        built["reward_fns"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ("agent.add_observations=[typo]", "agent.add_observations"),
+        (
+            "agent.remove_observations=[target_flow,flow,episode_time]",
+            "at least one",
+        ),
+        ("agent.add_observations=[flow]", "add and remove"),
+    ],
+)
+def test_invalid_observation_selection_is_rejected(tmp_path, override, message):
+    """Reject unknown, empty, and contradictory input selections."""
+    overrides = [override]
+    if "add and remove" in message:
+        overrides.append("agent.remove_observations=[flow]")
+    with pytest.raises(ValueError, match=message):
+        run.build_run(tracking_config(*overrides), output_dir=str(tmp_path))
+
+
+def test_selected_observations_can_be_masked(tmp_path):
+    """Zero policy inputs while preserving their shapes and learning reward."""
+    config = tracking_config(
+        "agent.add_observations=[tracking_reward,motor_speeds,previous_action]",
+        "agent.zero_observations=[flow,tracking_reward,motor_speeds,previous_action]",
+    )
+    built = run.build_run(config, output_dir=str(tmp_path))
+    task = built["reward_fns"]["flow_tracking"]
+    agent = built["agents_config"].agents["agent0"]
+    raw = packet(np.ones((16, 16, 2)), elapsed=30)
+    observed = agent.obs_filters["vision.flow_reference"](raw)
+    np.testing.assert_array_equal(observed[512:1024], 0)
+    assert observed[-1] == 0, "The policy's reward input is masked."
+    np.testing.assert_array_equal(
+        agent.obs_filters["motors.speed"](np.ones(5)), np.zeros(3)
+    )
+    np.testing.assert_array_equal(
+        agent.obs_filters["agent.previous_action"](np.ones(3)), np.zeros(3)
+    )
+    assert (
+        task.diagnostics(raw)["reward"] < 0
+    ), "The learning reward remains physical."
 
 
 @pytest.mark.parametrize("include_flow_averaging", [None, True, False])

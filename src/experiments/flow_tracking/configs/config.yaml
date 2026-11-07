@@ -23,11 +23,11 @@ flow_tracking:
   episode_seconds: 60.0
   flow_scale: 4.0
   include_flow_averaging: false
-  include_reward: false
-  include_motor_speeds: false
-  include_previous_action: false
 
 agent:
+  add_observations: []
+  remove_observations: []
+  zero_observations: []
   max_episodes: 20
   load_model: null
   eval: false

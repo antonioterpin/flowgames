@@ -1,8 +1,4 @@
-"""Collect labelled DIS recordings and preserve their acquisition evidence.
-
-Only the explicit ``acquire`` command opens hardware. Offline export accepts
-original NPZ captures without modifying them. Commands retain CAN order.
-"""
+"""Collect labeled PIV frames, acquisition timestamps, and motor feedback."""
 
 from __future__ import annotations
 
@@ -12,18 +8,23 @@ import hashlib
 import json
 import signal
 import time
+from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import goggles as gg
 import numpy as np
 import yaml
+
+from ._storage import RecordingWriter
 
 CONFIG = Path(__file__).with_name("configs") / "collection.yaml"
 FIELDS = ["frame1", "frame2", "label", "split"]
 
 
 def read_config(path: Path = CONFIG) -> dict[str, Any]:
-    """Read a collection protocol without opening devices."""
+    """Read and validate a collection protocol."""
     config = yaml.safe_load(path.read_text())
     if config["frame_count"] < 8 or config["frame_rate"] <= 0:
         raise ValueError(
@@ -35,16 +36,17 @@ def read_config(path: Path = CONFIG) -> dict[str, Any]:
     return config
 
 
-def write_json(path: Path, value: Any) -> None:
+def write_json(path: Path, value: dict) -> None:
     """Publish complete metadata, rejecting nonfinite values."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(value, indent=2, allow_nan=False) + "\n")
+    json.dumps(value, allow_nan=False)
+    gg.PrettyConfig(value).to_json(str(temporary))
     temporary.replace(path)
 
 
 def motor_command(setting: dict, config: dict) -> list[float]:
-    """Convert paper numbering to configured CAN order without sign changes."""
+    """Map paper cylinder RPMs to the configured CAN order."""
     mapping = dict(
         zip(
             config["paper_cylinder_motor_ids"],
@@ -132,7 +134,7 @@ def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
         build_preprocessing_steps,
     )
 
-    from experiments.flow_tracking.art import (  # noqa: PLC0415 - operation only
+    from experiments.flow_tracking.art_of_piv import (  # noqa: PLC0415 - operation only
         router_config,
     )
 
@@ -145,12 +147,59 @@ def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
     return np.asarray(result[0])
 
 
+@lru_cache(maxsize=2)
+def _phase_estimator(shape: tuple[int, int]):
+    from flowgames.vision.estimators import (  # noqa: PLC0415 - image analysis only
+        make_pair_estimator,
+    )
+
+    return make_pair_estimator(
+        {
+            "estimator": "dis_jax",
+            "estimate_type": "flow",
+            "config": {
+                "preset": 2,
+                "jit": True,
+                "preprocess": [],
+                "use_temporal_propagation": False,
+                "sequential_batch": True,
+            },
+        },
+        shape,
+    )
+
+
+def _phase_sample(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
+    import cv2  # noqa: PLC0415 - image operations only
+    import jax.numpy as jnp  # noqa: PLC0415 - image operations only
+
+    flow = np.asarray(_phase_estimator(a.shape)(jnp.asarray(a), jnp.asarray(b)))
+    mask = cv2.GaussianBlur((a + b) / 2, (0, 0), 5) > 12
+    mask[:24] = mask[-24:] = False
+    mask[:, :24] = mask[:, -24:] = False
+    y, x = np.mgrid[: a.shape[0], : a.shape[1]].astype(np.float32)
+    qx, qy = x + flow[..., 0], y + flow[..., 1]
+    mask &= (
+        (qx >= 8) & (qx < a.shape[1] - 8) & (qy >= 8) & (qy < a.shape[0] - 8)
+    )
+    if mask.sum() < 100:
+        raise ValueError(
+            "Insufficient particle support for illumination phase."
+        )
+    warped = cv2.remap(b, qx, qy, cv2.INTER_LINEAR)
+    aa, bb = a[mask], warped[mask]
+    aa, bb = aa - aa.mean(), bb - bb.mean()
+    ncc = float(
+        np.dot(aa, bb) / (np.linalg.norm(aa) * np.linalg.norm(bb) + 1e-12)
+    )
+    motion = float(np.median(np.linalg.norm(flow[mask], axis=-1)))
+    return ncc, motion
+
+
 def short_pair_indices(
     frames: np.ndarray, blocks: np.ndarray
 ) -> tuple[np.ndarray, dict]:
     """Infer short-pulse parity from motion and image warping."""
-    import cv2  # noqa: PLC0415 - image operations only
-
     if (
         len(frames) < 7
         or len(blocks) != len(frames)
@@ -159,39 +208,12 @@ def short_pair_indices(
         raise ValueError(
             "Pairing requires at least seven consecutive camera blocks."
         )
-    model = cv2.DISOpticalFlow.create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     images = [preprocess_pair_image(frame) for frame in frames[:7]]
     samples: dict[int, list] = {0: [], 1: []}
     for index in range(6):
-        a, b = images[index : index + 2]
-        flow = model.calc(
-            a.astype(np.uint8),
-            b.astype(np.uint8),
-            np.zeros((*a.shape, 2), dtype=np.float32),
+        samples[int(blocks[index] % 2)].append(
+            _phase_sample(*images[index : index + 2])
         )
-        mask = cv2.GaussianBlur((a + b) / 2, (0, 0), 5) > 12
-        mask[:24] = mask[-24:] = False
-        mask[:, :24] = mask[:, -24:] = False
-        y, x = np.mgrid[: a.shape[0], : a.shape[1]].astype(np.float32)
-        qx, qy = x + flow[..., 0], y + flow[..., 1]
-        mask &= (
-            (qx >= 8)
-            & (qx < a.shape[1] - 8)
-            & (qy >= 8)
-            & (qy < a.shape[0] - 8)
-        )
-        if mask.sum() < 100:
-            raise ValueError(
-                "Insufficient particle support for illumination phase."
-            )
-        warped = cv2.remap(b, qx, qy, cv2.INTER_LINEAR)
-        aa, bb = a[mask], warped[mask]
-        aa, bb = aa - aa.mean(), bb - bb.mean()
-        ncc = float(
-            np.dot(aa, bb) / (np.linalg.norm(aa) * np.linalg.norm(bb) + 1e-12)
-        )
-        motion = float(np.median(np.linalg.norm(flow[mask], axis=-1)))
-        samples[int(blocks[index] % 2)].append((ncc, motion))
     stats = {key: np.mean(value, axis=0) for key, value in samples.items()}
     phase = max(stats, key=lambda key: stats[key][0])
     other = 1 - phase
@@ -210,7 +232,7 @@ def short_pair_indices(
 
 
 def _validate_camera_timing(config: dict, camera: dict | None = None) -> None:
-    """Check configured trigger timing, not measured laser exposure timing."""
+    """Validate the camera's configured trigger timing."""
     for settings in (config["camera"], camera or config["camera"]):
         if (
             config["frame_rate"] != 60
@@ -330,6 +352,40 @@ def _validate_motor_samples(data: Any, record: dict, config: dict) -> None:
             )
 
 
+def _validate_pairing(
+    frames: np.ndarray,
+    blocks: np.ndarray,
+    homography: np.ndarray | None,
+    output_shape: tuple[int, int],
+) -> tuple[np.ndarray, list[dict]]:
+    import cv2  # noqa: PLC0415 - image operations only
+
+    count = len(frames)
+    phases = []
+    starts = np.linspace(0, count - 8, 5, dtype=int)
+    for start in np.unique(starts):
+        window = frames[start : start + 8]
+        if homography is not None:
+            window = np.stack(
+                [
+                    cv2.warpPerspective(frame, homography, output_shape[::-1])
+                    for frame in window
+                ]
+            )
+        _, phase = short_pair_indices(window, blocks[start : start + 8])
+        phases.append(dict(start=int(start), **phase))
+    parities = {p["short_start_block_parity"] for p in phases}
+    if len(parities) != 1:
+        raise ValueError("Illumination phase changed within recording.")
+    indices = np.flatnonzero(blocks[:-1] % 2 == parities.pop())
+    if count % 2 and len(indices) != count // 2:
+        raise ValueError(
+            f"Expected {count // 2} complete pairs from {count} frames; "
+            f"found {len(indices)}."
+        )
+    return indices, phases
+
+
 def validate_record(
     data: Any,
     record: dict,
@@ -339,8 +395,6 @@ def validate_record(
     camera_config: dict | None = None,
 ) -> dict:
     """Reject dropped frames, phase changes and incorrect commands."""
-    import cv2  # noqa: PLC0415 - image operations only
-
     _validate_camera_timing(config, camera_config)
     frames, blocks = data["frames"], data["block_ids"]
     count = config["frame_count"]
@@ -360,31 +414,9 @@ def validate_record(
         raise ValueError("Dropped camera blocks or incorrect metadata length.")
     duration = _validate_timestamps(data, config)
     _validate_motor_samples(data, record, config)
-    phases = []
-    starts = {
-        min(i, count - 8)
-        for i in (0, count // 4, count // 2, 3 * count // 4, count - 8)
-    }
-    for start in sorted(starts):
-        window = frames[start : start + 8]
-        if homography is not None:
-            window = np.stack(
-                [
-                    cv2.warpPerspective(frame, homography, output_shape[::-1])
-                    for frame in window
-                ]
-            )
-        _, phase = short_pair_indices(window, blocks[start : start + 8])
-        phases.append(dict(start=start, **phase))
-    parities = {p["short_start_block_parity"] for p in phases}
-    if len(parities) != 1:
-        raise ValueError("Illumination phase changed within recording.")
-    indices = np.flatnonzero(blocks[:-1] % 2 == parities.pop())
-    if count % 2 and len(indices) != count // 2:
-        raise ValueError(
-            f"Expected {count // 2} complete pairs from {count} frames; "
-            f"found {len(indices)}."
-        )
+    indices, phases = _validate_pairing(
+        frames, blocks, homography, output_shape
+    )
     return dict(
         pair_indices=indices.tolist(),
         pair_count=len(indices),
@@ -396,6 +428,20 @@ def validate_record(
             "not frame timestamps"
         ),
     )
+
+
+@contextmanager
+def load_capture(archive: Path):
+    """Read a completed capture directory or a legacy NPZ recording."""
+    if archive.is_dir():
+        metadata = json.loads((archive / "artifacts/capture.json").read_text())
+        yield {
+            key: np.load(archive / path, allow_pickle=False)
+            for key, path in metadata["fields"].items()
+        }
+    else:
+        with np.load(archive, allow_pickle=False) as data:
+            yield data
 
 
 def export_record(
@@ -413,57 +459,60 @@ def export_record(
     if homography.shape != (3, 3) or not np.isfinite(homography).all():
         raise ValueError("A finite calibrated homography is required.")
     output_shape = rectified_shape(camera_config)
-    with np.load(archive, allow_pickle=False) as data:
+    with load_capture(archive) as data:
         audit = validate_record(
             data, record, config, homography, camera_config=camera_config
         )
-        folder.mkdir(parents=True)
         metadata = []
-        for index, raw in enumerate(data["frames"]):
-            corrected = cv2.warpPerspective(raw, homography, output_shape[::-1])
-            hashes = {}
-            for name, image in (("sensor_raw", raw), ("frames", corrected)):
-                path = folder / name / f"frame{index:06d}.png"
-                path.parent.mkdir(exist_ok=True)
-                if not cv2.imwrite(
-                    str(path), image, [cv2.IMWRITE_PNG_COMPRESSION, 1]
-                ):
-                    raise OSError(f"Could not write {path}")
-                hashes[name] = hashlib.sha256(image.tobytes()).hexdigest()
-            metadata.append(
-                dict(
+        with RecordingWriter(folder) as writer:
+            for index, raw in enumerate(data["frames"]):
+                corrected = cv2.warpPerspective(
+                    raw, homography, output_shape[::-1]
+                )
+                frame_metadata = dict(
                     index=index,
                     block_id=int(data["block_ids"][index]),
                     camera_timestamp_ns=int(data["timestamps_ns"][index]),
                     host_unix=float(data["frame_host_unix"][index]),
-                    hashes=hashes,
                 )
+                hashes = {}
+                for name, image in (("sensor_raw", raw), ("frames", corrected)):
+                    writer.write(
+                        "image",
+                        f"{name}/frame{index:06d}",
+                        image,
+                        **frame_metadata,
+                    )
+                    hashes[name] = hashlib.sha256(image.tobytes()).hexdigest()
+                metadata.append(dict(**frame_metadata, hashes=hashes))
+            result = dict(
+                **record,
+                **audit,
+                camera_config=camera_config,
+                frames=metadata,
+                frame_directory="images/frames",
+                archive=str(archive.resolve()),
+                protocol=config,
             )
-    result = dict(
-        **record,
-        **audit,
-        camera_config=camera_config,
-        frames=metadata,
-        archive=str(archive.resolve()),
-        protocol=config,
-    )
-    write_json(folder / "recording.json", result)
+            writer.write("artifact", "recording", result)
     return result
 
 
 def write_manifest(output: Path) -> Path:
     """Write relative pairs from completed recording exports."""
-    records = [
-        json.loads(path.read_text())
-        for path in sorted(output.glob("recordings/*/recording.json"))
+    paths = [
+        *output.glob("recordings/*/recording.json"),
+        *output.glob("recordings/*/artifacts/recording.json"),
     ]
+    records = [json.loads(path.read_text()) for path in sorted(paths)]
     temporary = output / "pairs.csv.tmp"
     with temporary.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=FIELDS)
         writer.writeheader()
         for record in records:
             for index in record["pair_indices"]:
-                prefix = f"recordings/{record['record_id']}/frames"
+                frames = record.get("frame_directory", "frames")
+                prefix = f"recordings/{record['record_id']}/{frames}"
                 writer.writerow(
                     dict(
                         frame1=f"{prefix}/frame{index:06d}.png",
@@ -484,7 +533,7 @@ def _stop_cylinders(motors: Any, config: dict) -> None:
 
 
 def _sample_feedback(motors: Any, command: list, config: dict) -> dict:
-    """Request fresh RPM feedback without cached fallback."""
+    """Require fresh RPM feedback within the command tolerance."""
     measured = np.asarray(motors._get_feedback())
     if (
         measured.shape != (5,)
@@ -562,9 +611,10 @@ def _capture_record(
                 result.Release()
     finally:
         _stop_cylinders(motors, config)
-    archive = output / f"{record['record_id']}.npz"
-    np.savez(
-        archive,
+    archive = output / "captures" / record["record_id"]
+    if archive.exists():
+        raise FileExistsError(archive)
+    values = dict(
         frames=np.stack(frames),
         timestamps_ns=np.asarray(stamps),
         block_ids=np.asarray(blocks),
@@ -574,6 +624,16 @@ def _capture_record(
         frame_command_rpm=np.tile(command, (len(frames), 1)),
         feedback_samples_json=json.dumps(feedback),
     )
+    with RecordingWriter(archive) as writer:
+        fields = {
+            key: str(
+                writer.write(
+                    "vector_field", key, np.asarray(value)
+                ).relative_to(archive)
+            )
+            for key, value in values.items()
+        }
+        writer.write("artifact", "capture", dict(record=record, fields=fields))
     return archive
 
 

@@ -1,8 +1,4 @@
-"""Prepare, train and evaluate the published DIS selector without hardware.
-
-FlowGym source tools run in their own frozen environment. Generated recipes
-and results belong to a writable workspace, never the reference dataset.
-"""
+"""Prepare datasets, train and evaluate the ART of PIV DIS selector."""
 
 from __future__ import annotations
 
@@ -25,7 +21,7 @@ from experiments.flow_tracking.collect import (
     write_json,
 )
 
-CONFIG = Path(__file__).with_name("configs") / "art.yaml"
+CONFIG = Path(__file__).with_name("configs") / "art_of_piv.yaml"
 SHARED = Path(__file__).parents[1] / "shared/configs/flow_estimators"
 
 
@@ -247,7 +243,6 @@ def prepare(
         writer.writeheader()
         writer.writerows(rows)
     deployed = router_config()
-    # Copy only experiment configs, not FlowGym implementation or source trees.
     library = yaml.safe_load(
         Path(deployed["config"]["estimators_list_path"]).read_text()
     )
@@ -394,7 +389,7 @@ def train(workspace: Path, source: Path, recipe: dict) -> None:
         recipe,
         [
             "-m",
-            "experiments.flow_tracking.art",
+            "experiments.flow_tracking.art_of_piv",
             "audit-dataset",
             "--workspace",
             str(workspace.resolve()),
@@ -683,7 +678,7 @@ def main() -> None:
                 recipe,
                 [
                     "-m",
-                    "experiments.flow_tracking.art",
+                    "experiments.flow_tracking.art_of_piv",
                     "audit-dataset",
                     "--workspace",
                     str(args.workspace.resolve()),
