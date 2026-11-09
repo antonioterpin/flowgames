@@ -10,7 +10,7 @@ These three selectors compose independently:
 
 | Selector | Presets |
 |---|---|
-| `agent` | `beacon`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
+| `agent` | `beacon`, `ldmax_analysis`, `repeatability`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
 | `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
 | `action` | `scale`, `project`, `clip` |
 
@@ -25,8 +25,10 @@ FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
 Change any selector to run another combination. Use `FLOWGAMES_SIM=false`
 for hardware, and append `--cfg job --resolve` to inspect a configuration.
 The objective presets make BEACON maximize the mean of the same reward
-Dreamer receives. Replay records that reward while playing its supplied
-actions. `lift_to_drag` maximizes the mean per-observation ratio;
+Dreamer receives, including the warm-started
+[`ldmax_analysis` search](#episode-based-ld-search); `repeatability`
+repeats the trial with the best recorded mean reward. Replay records that
+reward while playing its supplied actions. `lift_to_drag` maximizes the mean per-observation ratio;
 `lift_max` maximizes lift, `drag_min` minimizes drag, and
 `lift_to_drag_std_min`, `lift_std_min`, and `drag_std_min` minimize rolling
 standard deviation of L/D, lift, and drag respectively. The
@@ -320,6 +322,11 @@ uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
     agent.beacon_run=results/experiments/foil_control/<source-run>
 ```
 
+Add any `objective=<preset>` to repeat the trial with the highest recorded
+mean reward instead, such as `objective=drag_min` for the lowest-drag pose.
+The ranking uses the reward recorded by the source run, so the source run
+must use the same reward mode.
+
 Each episode repeats the [reset sequence](#reset-and-measurement), then
 holds the selected pose for the whole episode. Set the number and length of
 episodes with
@@ -344,6 +351,18 @@ agent:
 uv run python -m experiments.foil_control.setup_v1.run agent=ldmax_analysis \
     agent.warm_start=results/experiments/foil_control/<earlier-search>
 ```
+
+Without an objective preset, the search maximizes the ratio of episode-mean
+lift to drag. Any `objective=<preset>` instead maximizes the episode mean of
+that preset's reward: `lift_to_drag` (per observation), `lift_max`,
+`drag_min`, the three fluctuation presets, or `drag_min_lift_1pct` with
+`reward.lift_constraint.target_mn`. Set `agent.objective=null` to continue
+the novelty exploration from the earlier trials.
+
+A reward search ranks the source trials by their recorded mean reward, so
+record them with the same reward mode. A novelty search's mode does not
+affect its proposals: run it with `mode=<reward mode>` only, since an
+`objective=` preset would replace novelty with that reward.
 
 The source folder must contain recorded trials with enough complete force
 measurements to fit the model. Each trial must contain `action_1` through

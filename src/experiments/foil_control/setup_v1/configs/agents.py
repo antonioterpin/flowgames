@@ -19,7 +19,7 @@ import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.foil_control.setup_v1.observations import FoilObservations
-from experiments.foil_control.setup_v1.repeatability import ldmax_trial
+from experiments.foil_control.setup_v1.repeatability import best_trial
 from experiments.open_loop_optimization.foil_v1.config import (
     ACTIONS,
     OBJECTIVES,
@@ -323,17 +323,19 @@ def build_repeatability_agent_config(
     *,
     beacon_run: str,
     obs_polling_freq: float,
+    objective: str = "lift_to_drag",
 ) -> dict[str, Any]:
     """Configure the replay agent to hold the best recorded controls.
 
     Args:
         beacon_run: Run folder containing measured trials.
         obs_polling_freq: Environment observation polling rate.
+        objective: Foil search objective that ranks the trials.
 
     Returns:
         Replay settings and the selected trial for the run metadata.
     """
-    trial = ldmax_trial(Path(beacon_run))
+    trial = best_trial(Path(beacon_run), objective)
     action = trial_action(trial.params).tolist()
     replay = build_action_replay_config(
         action=action,
@@ -356,6 +358,7 @@ def build_ldmax_analysis_agent_config(
     obs_polling_freq: float,
     artifacts_dir: str,
     beacon: Mapping[str, Any],
+    objective: str | None = "lift_to_drag",
 ) -> dict[str, Any]:
     """Validate earlier measurements and configure an episode-based search.
 
@@ -364,6 +367,11 @@ def build_ldmax_analysis_agent_config(
         obs_polling_freq: Observation polling rate.
         artifacts_dir: Destination for new trials and reports.
         beacon: Shared solver settings; budget counts new measurements.
+        objective: Foil search objective. ``lift_to_drag`` maximizes the
+            ratio of episode-mean forces; ``mean_reward``, set by any
+            ``objective=`` preset, maximizes the episode mean of that
+            preset's reward, which the source trials must also record.
+            None continues the novelty exploration of lift and drag.
 
     Returns:
         Agent process configuration.
@@ -371,6 +379,9 @@ def build_ldmax_analysis_agent_config(
     Raises:
         ValueError: If source trials or measurement settings are invalid.
     """
+    if objective is not None and objective not in OBJECTIVES:
+        raise ValueError(f"Unknown foil objective: {objective!r}")
+    outputs = ("mean_reward",) if objective == "mean_reward" else OUTPUTS
     budget = beacon.get("budget")
     if isinstance(budget, bool) or not isinstance(budget, int) or budget < 2:
         raise ValueError(
@@ -383,7 +394,7 @@ def build_ldmax_analysis_agent_config(
         if all(
             isinstance(t.scores.get(o), (int, float))
             and np.isfinite(t.scores[o])
-            for o in OUTPUTS
+            for o in outputs
         )
     ]
     if len(measured) < 2:
@@ -397,5 +408,6 @@ def build_ldmax_analysis_agent_config(
         "forces_topic": Topics.LOADCELL_FORCES,
         "artifacts_dir": artifacts_dir,
         "warm_start": warm_start,
+        "objective": objective,
         "beacon": {"init_size": 2, **beacon},
     }

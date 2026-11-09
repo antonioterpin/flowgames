@@ -81,7 +81,9 @@ _BEACON_RUN_KEYS: frozenset[str] = frozenset(
 )
 
 
-_LDMAX_ANALYSIS_RUN_KEYS = frozenset({"type", "warm_start", "max_episodes"})
+_LDMAX_ANALYSIS_RUN_KEYS = frozenset(
+    {"type", "warm_start", "max_episodes", "objective"}
+)
 
 
 @dataclass(frozen=True)
@@ -182,6 +184,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
             return build_repeatability_agent_config(
                 beacon_run=str(beacon_run),
                 obs_polling_freq=obs_polling_freq,
+                objective=str(agent.get("objective", "lift_to_drag")),
             )
         return build_action_replay_config(
             obs_polling_freq=obs_polling_freq,
@@ -229,6 +232,7 @@ def _ldmax_analysis_config(
         beacon={
             k: v for k, v in agent.items() if k not in _LDMAX_ANALYSIS_RUN_KEYS
         },
+        objective=agent.get("objective", "lift_to_drag"),
     )
 
 
