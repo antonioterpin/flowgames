@@ -158,7 +158,8 @@ def launch_ldmax_analysis_agent(
 
     Args:
         config: Resolved actuator, measurement and solver settings, and the
-            foil objective, lift over drag by default.
+            foil objective: lift over drag by default, the mean reward of
+            an ``objective=`` preset, or None to keep exploring.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -183,8 +184,10 @@ def launch_ldmax_analysis_agent(
         "BeaconSolver",
         SOLVERS["beacon"](
             settings,
-            objective=foil_config.OBJECTIVES[objective],
-            objective_name=objective,
+            objective=(
+                None if objective is None else foil_config.OBJECTIVES[objective]
+            ),
+            objective_name=objective or "objective",
             start=foil_config.read_trials(Path(config["warm_start"])),
         ),
     )

@@ -253,7 +253,7 @@ def _launch(
     tmp_path: Path,
     env: _PoseEnv,
     budget: int = 3,
-    objective: str = "lift_to_drag",
+    objective: str | None = "lift_to_drag",
 ) -> Path:
     """Run the analysis on the fake environment; its run folder."""
     run = tmp_path / "run"
@@ -338,6 +338,21 @@ def test_the_search_can_maximize_the_mean_episode_reward(
     assert [t.extra["acquisition_mode"] for t in trials] == [
         "mean_reward"
     ] * 3, f"3 picks for the mean reward, no random poses: {trials}"
+    assert env.closed, "The agent closes its environment once the run is over"
+
+
+def test_the_search_can_keep_exploring_from_earlier_trials(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without an objective, picks are novelty proposals, not random poses."""
+    env = _PoseEnv(episode_steps=4, episodes=3)
+
+    run = _launch(monkeypatch, tmp_path, env, budget=3, objective=None)
+
+    trials = foil_config.read_trials(run)
+    assert [t.extra["acquisition_mode"] for t in trials] == [
+        "novelty"
+    ] * 3, f"3 novelty picks after the warm start: {trials}"
     assert env.closed, "The agent closes its environment once the run is over"
 
 

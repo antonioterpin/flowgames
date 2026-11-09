@@ -395,6 +395,77 @@ def test_drag_min_searches_and_repeats_the_lowest_drag_pose(
     assert repeated_pose() == [0.5] * 7, "Lift over drag remains the default"
 
 
+@pytest.mark.parametrize(
+    ("preset", "mode"),
+    [
+        ("lift_to_drag", "lift_to_drag"),
+        ("lift_max", "lift_max"),
+        ("drag_min", "drag_min"),
+        ("lift_to_drag_std_min", "lift_to_drag_std_min"),
+        ("lift_std_min", "lift_std_min"),
+        ("drag_std_min", "drag_std_min"),
+        ("drag_min_lift_1pct", "drag_min_lift_constrained"),
+    ],
+)
+def test_every_objective_preset_drives_warm_searches_and_repeatability(
+    tmp_path: Path, preset: str, mode: str
+) -> None:
+    """Any reward preset is searched and repeated through its mean reward."""
+    scored = _scored_folder(tmp_path)
+    target = (
+        ["reward.lift_constraint.target_mn=100"]
+        if preset == "drag_min_lift_1pct"
+        else []
+    )
+    search = build_run(
+        _composed(
+            "agent=ldmax_analysis",
+            f"objective={preset}",
+            f"agent.warm_start={scored}",
+            *target,
+        ),
+        output_dir=str(tmp_path / "search"),
+    )
+    assert (
+        search.process_configs[Agents.AGENT_0]["config"]["objective"]
+        == "mean_reward"
+    ), "Search the preset's episode reward"
+    repeat = build_run(
+        _composed(
+            "agent=repeatability",
+            f"objective={preset}",
+            f"agent.beacon_run={scored}",
+            *target,
+        ),
+        output_dir=str(tmp_path / "repeat"),
+    )
+    events = repeat.process_configs[Agents.AGENT_0]["config"]["events"]
+    assert [steps[0][1] for steps in events.values()] == [
+        -0.5
+    ] * 7, "Repeat the trial with the highest recorded mean reward"
+    for run in (search, repeat):
+        assert (
+            run.agents_config.agents[Agents.AGENT_0].reward_fn == mode
+        ), f"Episodes are rewarded by the {preset} preset"
+
+
+def test_a_warm_search_without_an_objective_keeps_exploring(
+    tmp_path: Path,
+) -> None:
+    """agent.objective=null continues the novelty search from the trials."""
+    search = build_run(
+        _composed(
+            "agent=ldmax_analysis",
+            "agent.objective=null",
+            f"agent.warm_start={_scored_folder(tmp_path)}",
+        ),
+        output_dir=str(tmp_path / "search"),
+    )
+    assert (
+        search.process_configs[Agents.AGENT_0]["config"]["objective"] is None
+    ), "No objective explores lift and drag"
+
+
 def test_a_repeatability_test_needs_a_beacon_run(tmp_path: Path) -> None:
     """There is no pose to repeat without one."""
     with pytest.raises(ValueError, match="beacon_run"):

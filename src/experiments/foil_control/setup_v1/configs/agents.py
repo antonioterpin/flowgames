@@ -358,7 +358,7 @@ def build_ldmax_analysis_agent_config(
     obs_polling_freq: float,
     artifacts_dir: str,
     beacon: Mapping[str, Any],
-    objective: str = "lift_to_drag",
+    objective: str | None = "lift_to_drag",
 ) -> dict[str, Any]:
     """Validate earlier measurements and configure an episode-based search.
 
@@ -367,8 +367,11 @@ def build_ldmax_analysis_agent_config(
         obs_polling_freq: Observation polling rate.
         artifacts_dir: Destination for new trials and reports.
         beacon: Shared solver settings; budget counts new measurements.
-        objective: Foil search objective; ``mean_reward`` maximizes the
-            episode reward, which the source trials must also record.
+        objective: Foil search objective. ``lift_to_drag`` maximizes the
+            ratio of episode-mean forces; ``mean_reward``, set by any
+            ``objective=`` preset, maximizes the episode mean of that
+            preset's reward, which the source trials must also record.
+            None continues the novelty exploration of lift and drag.
 
     Returns:
         Agent process configuration.
@@ -376,7 +379,7 @@ def build_ldmax_analysis_agent_config(
     Raises:
         ValueError: If source trials or measurement settings are invalid.
     """
-    if objective not in OBJECTIVES:
+    if objective is not None and objective not in OBJECTIVES:
         raise ValueError(f"Unknown foil objective: {objective!r}")
     outputs = ("mean_reward",) if objective == "mean_reward" else OUTPUTS
     budget = beacon.get("budget")

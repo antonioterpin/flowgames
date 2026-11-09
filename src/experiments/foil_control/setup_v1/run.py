@@ -232,7 +232,7 @@ def _ldmax_analysis_config(
         beacon={
             k: v for k, v in agent.items() if k not in _LDMAX_ANALYSIS_RUN_KEYS
         },
-        objective=str(agent.get("objective", "lift_to_drag")),
+        objective=agent.get("objective", "lift_to_drag"),
     )
 
 

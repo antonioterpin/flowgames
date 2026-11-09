@@ -661,6 +661,9 @@ def test_the_ldmax_analysis_searches_a_named_foil_objective(
     assert (
         _ldmax_analysis(warm)["objective"] == "lift_to_drag"
     ), "Lift over drag remains the default"
+    assert (
+        _ldmax_analysis(warm, objective=None)["objective"] is None
+    ), "No objective explores from the earlier trials"
     with pytest.raises(ValueError, match="measured"):
         _ldmax_analysis(warm, objective="mean_reward")
     path = warm / "trials.jsonl"

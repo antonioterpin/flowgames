@@ -18,8 +18,11 @@ def best_trial(beacon_run: Path, objective: str = "lift_to_drag") -> Trial:
     """Read the trial that scores best under a foil search objective.
 
     ``lift_to_drag`` ranks measured lift over drag with the reward's drag
-    floor; ``mean_reward`` ranks the recorded mean episode reward, so a run
-    recorded with ``mode=drag_min`` yields its lowest-drag pose.
+    floor. ``mean_reward``, set by any ``objective=`` preset, ranks the
+    source run's recorded mean episode reward: the lowest drag for
+    ``drag_min``, the steadiest lift for ``lift_std_min`` or the lowest
+    penalized drag for ``drag_min_lift_1pct``, when the source run was
+    recorded with that preset's reward.
 
     Args:
         beacon_run: Run folder containing recorded trial artifacts.
