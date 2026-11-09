@@ -320,6 +320,10 @@ uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
     agent.beacon_run=results/experiments/foil_control/<source-run>
 ```
 
+Add `objective=drag_min` to repeat the trial with the highest recorded mean
+reward instead. For a source run recorded with `mode=drag_min`, that is its
+lowest-drag pose.
+
 Each episode repeats the [reset sequence](#reset-and-measurement), then
 holds the selected pose for the whole episode. Set the number and length of
 episodes with
@@ -344,6 +348,12 @@ agent:
 uv run python -m experiments.foil_control.setup_v1.run agent=ldmax_analysis \
     agent.warm_start=results/experiments/foil_control/<earlier-search>
 ```
+
+The search maximizes the ratio of episode-mean lift to drag. Add
+`objective=drag_min` to minimize episode-mean drag instead: it searches the
+recorded mean reward, so record the source trials with `mode=drag_min` too.
+A novelty search's mode does not affect its proposals, so one novelty run
+with `mode=drag_min` can warm-start both searches.
 
 The source folder must contain recorded trials with enough complete force
 measurements to fit the model. Each trial must contain `action_1` through

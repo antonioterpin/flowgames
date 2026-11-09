@@ -236,6 +236,8 @@ def _warm_start(tmp_path: Path) -> Path:
                 "scores": {
                     "lift_mn": 20.0 + float(pose.sum()) * _RANGE_DEG,
                     "drag_mn": 4.0,
+                    "mean_reward": (20.0 + float(pose.sum()) * _RANGE_DEG)
+                    / 4.0,
                 },
                 "extra": {"acquisition_mode": "init"},
             }
@@ -251,6 +253,7 @@ def _launch(
     tmp_path: Path,
     env: _PoseEnv,
     budget: int = 3,
+    objective: str = "lift_to_drag",
 ) -> Path:
     """Run the analysis on the fake environment; its run folder."""
     run = tmp_path / "run"
@@ -264,6 +267,7 @@ def _launch(
             "candidate_pool_size": 100,
             "gp_n_iter": 5,
         },
+        objective=objective,
     )
     monkeypatch.setattr(ldmax_analysis, "make_env", lambda *args: env)
     # The fake environment ignores both configs.
@@ -319,6 +323,21 @@ def test_the_search_starts_warm_and_measures_each_pick_in_an_episode(
             trial.scores["lift_mn"] / 4.0
         ), f"The episode's mean reward, got {trial.scores}"
     assert len(report.call_args.args[0]) == 3, "Log all completed trials"
+    assert env.closed, "The agent closes its environment once the run is over"
+
+
+def test_the_search_can_maximize_the_mean_episode_reward(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Picks rank episode rewards when the objective is the mean reward."""
+    env = _PoseEnv(episode_steps=4, episodes=3)
+
+    run = _launch(monkeypatch, tmp_path, env, budget=3, objective="mean_reward")
+
+    trials = foil_config.read_trials(run)
+    assert [t.extra["acquisition_mode"] for t in trials] == [
+        "mean_reward"
+    ] * 3, f"3 picks for the mean reward, no random poses: {trials}"
     assert env.closed, "The agent closes its environment once the run is over"
 
 

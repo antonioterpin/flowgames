@@ -82,11 +82,11 @@
 | `foil_control_configs/test_reset.py` | Reset commands, settling, episode limits, and configurable topic reference collection. |
 | `foil_control_configs/test_camera.py` | Independent recording presets, capture timing, and lifecycle wiring. |
 | `foil_control_configs/test_defaults.py` | Propeller lifecycle reporting and routing. |
-| `test_foil_control_ldmax_analysis.py` | Warm starts, whole-episode force and reward statistics, unchanged normalized reset and episode inputs, and interrupted runs. |
+| `test_foil_control_ldmax_analysis.py` | Warm starts for lift over drag or the mean reward, whole-episode force and reward statistics, unchanged normalized reset and episode inputs, and interrupted runs. |
 | `test_foil_control_static.py` | Normalized controls pass unchanged through reset and the shared sinusoidal controller. Checks bounds, full-episode rewards and shutdown. |
 | `test_camera_roles.py` | PIV acquisition and recording coexist with separate configurations, backends, command topics, and ports. |
-| `test_foil_control_run.py` | Agent selection, device configuration, reset inputs, episode lengths and output paths. Keeps controls unchanged across actuator limits and mapping modes, rejects invalid trip settings before startup, and records resolved settings. Integration tests cover static, BEACON and repeatability runs, including complete episode recordings and local reward logs with W&B disabled. Recording checks cover component settings, capture scheduling, and simulated episode images and videos. |
-| `test_foil_repeatability.py` | Measured-trial selection with the reward drag floor, finite force checks and preserved trial metadata. |
+| `test_foil_control_run.py` | Agent selection, device configuration, reset inputs, episode lengths and output paths. `objective=drag_min` warm-starts and repeats the lowest-drag pose. Keeps controls unchanged across actuator limits and mapping modes, rejects invalid trip settings before startup, and records resolved settings. Integration tests cover static, BEACON and repeatability runs, including complete episode recordings and local reward logs with W&B disabled. Recording checks cover component settings, capture scheduling, and simulated episode images and videos. |
+| `test_foil_repeatability.py` | Measured-trial selection by lift over drag with the reward drag floor or by mean reward, finite score checks and preserved trial metadata. |
 | `test_foil_device_configs.py` | Shared foil and load-cell settings pass their runtime parsers without unrecognized keys; values remain owned by configuration. |
 | `test_wandb_ownership.py` | Neither shared driver (`run_flowgames_experiment`, `run_trial`) attaches a W&B handler of its own: each hands the environment its run identity and extras through `env_config`, so a run has exactly one handler and one W&B run. |
 

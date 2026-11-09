@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from experiments.foil_control.setup_v1.repeatability import ldmax_trial
+from experiments.foil_control.setup_v1.repeatability import best_trial
 from experiments.open_loop_optimization.shared.solvers._io import (
     log_trials,
     read_trials,
@@ -44,7 +44,7 @@ def test_trial_artifacts_preserve_measurements_and_metadata(
         "Later trials cannot rewrite earlier measurements"
     )
     assert (
-        ldmax_trial(tmp_path) == second
+        best_trial(tmp_path) == second
     ), "Replay selects the best recorded pose"
     assert not (
         tmp_path / "trials.jsonl"

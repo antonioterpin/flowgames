@@ -154,10 +154,11 @@ def launch_ldmax_analysis_agent(
     agents_config: AgentsConfig,
     network_config: TinyNetworkConfig,
 ) -> None:
-    """Run an episode-based L/D search initialized from earlier trials.
+    """Run an episode-based search initialized from earlier trials.
 
     Args:
-        config: Resolved actuator, measurement and solver settings.
+        config: Resolved actuator, measurement and solver settings, and the
+            foil objective, lift over drag by default.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -168,13 +169,22 @@ def launch_ldmax_analysis_agent(
     env_wrapper_config: dict[str, Any] = config["env_wrapper_config"]
     (action_topic,) = env_wrapper_config["action_descriptions"]
     artifacts_dir = Path(config["artifacts_dir"])
-    settings = foil_config.beacon_config(artifacts_dir, **config["beacon"])
+    objective = config.get("objective", ldmax.OBJECTIVE)
+    settings = foil_config.beacon_config(
+        artifacts_dir,
+        outputs=(
+            ("mean_reward",)
+            if objective == "mean_reward"
+            else foil_config.OUTPUTS
+        ),
+        **config["beacon"],
+    )
     solver = cast(
         "BeaconSolver",
         SOLVERS["beacon"](
             settings,
-            objective=foil_config.OBJECTIVES[ldmax.OBJECTIVE],
-            objective_name=ldmax.OBJECTIVE,
+            objective=foil_config.OBJECTIVES[objective],
+            objective_name=objective,
             start=foil_config.read_trials(Path(config["warm_start"])),
         ),
     )
