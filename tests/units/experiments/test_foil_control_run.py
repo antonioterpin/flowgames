@@ -109,6 +109,27 @@ def test_ppo_run_uses_the_requested_training_budget(tmp_path: Path) -> None:
     ), f"The run is named after its agent, got {run.training_run_name}"
 
 
+@pytest.mark.parametrize(
+    ("overrides", "attempts"),
+    [((), 20), (("++propellers.actuator.max_attempts=5",), 5)],
+)
+def test_propellers_get_twenty_tries_to_reach_their_speeds(
+    tmp_path: Path, overrides: tuple[str, ...], attempts: int
+) -> None:
+    """A reset sends the propeller speeds up to 20 times by default.
+
+    On the rig, one propeller missed seven start commands in a row before it
+    started. The limit can still be overridden per run.
+    """
+    run = build_run(
+        _composed("agent=ppo", *overrides), output_dir=str(tmp_path)
+    )
+    propellers = run.process_configs[Nodes.PROPELLERS]["config"]
+    assert (
+        propellers["max_attempts"] == attempts
+    ), f"Expected {attempts} tries, got {propellers['max_attempts']}"
+
+
 def test_run_drives_selected_propellers_and_waits_for_settling(
     tmp_path: Path,
 ) -> None:

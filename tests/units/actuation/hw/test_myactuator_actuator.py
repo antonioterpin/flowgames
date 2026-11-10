@@ -395,17 +395,22 @@ def test_wait_true_returns_when_feedback_reaches_setpoint(
     )
 
 
-def test_wait_true_times_out_without_raising(
+def test_current_wait_times_out_without_raising(
     make_actuator: Callable[..., Any],
     spy_logger: MagicMock,
 ) -> None:
     """A motor that never reports does not wedge the loop forever.
 
-    wait=True is bounded by wait_timeout_s and logs instead of raising:
-    the call returns without feedback, and the timeout warning is
-    the observable outcome (no elapsed-time window needed).
+    In current mode, wait=True is bounded by wait_timeout_s and logs
+    instead of raising: the call returns without feedback, and the timeout
+    warning is the observable outcome (no elapsed-time window needed).
     """
-    act = make_actuator(motor_ids=(1,), wait_timeout_s=_SHORT_WAIT_TIMEOUT_S)
+    act = make_actuator(
+        motor_ids=(1,),
+        actuation_mode="current",
+        max_actuation_current=1000,
+        wait_timeout_s=_SHORT_WAIT_TIMEOUT_S,
+    )
     act.apply({1: 0.5}, wait=True)
     with pytest.raises(FeedbackTimeoutError):
         act.get_feedback()
@@ -414,6 +419,122 @@ def test_wait_true_times_out_without_raising(
         "The bounded wait must log its timeout instead of raising; "
         f"warnings: {warnings!r}"
     )
+
+
+def _motors_holding_speed(
+    ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    drop_first: tuple[int, ...] = (),
+    silent: tuple[int, ...] = (),
+) -> None:
+    """Answer the bus as motors that keep their last speed command.
+
+    Every motor replies to a status request with its speed, 0 until its
+    first command arrives.
+
+    Args:
+        ch: Fake channel the actuator writes to.
+        monkeypatch: Patches the channel's write.
+        drop_first: Motors that miss their first speed command.
+        silent: Motors that never reply.
+    """
+    speeds: dict[int, int] = {}
+    dropped: set[int] = set()
+    original_write = ch.write
+
+    def write(frame: FakeFrame) -> None:
+        original_write(frame)
+        motor_id = frame.id - 0x140
+        if motor_id in silent:
+            return
+        if frame.data[0] == MyActuatorSpeedCommand.COMMAND_BYTE:
+            if motor_id in drop_first and motor_id not in dropped:
+                dropped.add(motor_id)
+                return
+            (centi_dps,) = struct.unpack("<i", bytes(frame.data[4:8]))
+            speeds[motor_id] = round(centi_dps / 100)
+        elif frame.data[0] == 0x9C:
+            _feed(ch, motor_id, speeds.get(motor_id, 0))
+
+    monkeypatch.setattr(ch, "write", write)
+
+
+@pytest.mark.parametrize(
+    ("motors", "reason"),
+    [
+        ({"drop_first": (2,)}, r"motor 2 at 0\.0 RPM, target 60\.0 RPM$"),
+        ({"silent": (2,)}, r"waiting for motors \[2\]"),
+    ],
+)
+def test_speed_wait_raises_naming_the_motor_off_its_speed(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+    motors: dict[str, tuple[int, ...]],
+    reason: str,
+) -> None:
+    """A motor that misses its speed command is reported, not waited out.
+
+    It keeps its previous speed until the next command, so wait=True raises
+    in speed mode, naming that motor alone, and the controller sends the
+    command again. A motor that never replies is named by the feedback read.
+    """
+    _motors_holding_speed(fake_ch, monkeypatch, **motors)
+    act = make_actuator(motor_ids=(1, 2), wait_timeout_s=_SHORT_WAIT_TIMEOUT_S)
+    with pytest.raises(TimeoutError, match=reason):
+        act.apply({1: 1.0, 2: 1.0}, wait=True)
+
+
+def test_sending_a_missed_speed_command_again_starts_the_motor(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The controller's next attempt sends every frame again.
+
+    Motor 2 misses the first command; the same command, applied again,
+    brings both motors to speed.
+    """
+    _motors_holding_speed(fake_ch, monkeypatch, drop_first=(2,))
+    act = make_actuator(motor_ids=(1, 2), wait_timeout_s=_SHORT_WAIT_TIMEOUT_S)
+    with pytest.raises(TimeoutError, match="motor 2"):
+        act.apply({1: 1.0, 2: -1.0}, wait=True)
+    act.apply({1: 1.0, 2: -1.0}, wait=True)
+    np.testing.assert_allclose(
+        act.get_feedback(),
+        [60.0, -60.0],
+        err_msg="Both motors must run at their speeds after the resend.",
+    )
+
+
+def test_a_stopped_motor_reaches_zero_within_one_rpm(
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stopped motor that reads one step off zero has reached its speed.
+
+    A propeller set to 0 RPM has a 1 RPM limit, and 5 % of it is below the
+    1 deg/s step of the speed reading, so the band is at least 1 RPM.
+    """
+    original_write = fake_ch.write
+
+    def reply_one_step_off(frame: FakeFrame) -> None:
+        original_write(frame)
+        if frame.data[0] == 0x9C:
+            _feed(fake_ch, 1, 1)
+
+    monkeypatch.setattr(fake_ch, "write", reply_one_step_off)
+    act = make_actuator(
+        motor_ids=(1,),
+        max_actuation_speed=1.0,
+        wait_timeout_s=_SHORT_WAIT_TIMEOUT_S,
+    )
+    act.apply({1: 0.0}, wait=True)
+    assert act.get_feedback()[0] == pytest.approx(
+        1 / 6
+    ), "The motor reads one deg/s step off zero."
 
 
 # --------------------------------------------------------------------- #

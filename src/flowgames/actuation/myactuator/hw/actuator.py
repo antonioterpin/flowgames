@@ -473,7 +473,8 @@ class ActuatorMyActuator(Actuator):
             wait: If True, poll for up to ``config.wait_timeout_s``
                 until every addressed motor's measured state is within
                 tolerance of its setpoint or the deadline expires. A missed
-                setpoint deadline logs a warning in every mode.
+                speed raises, so the controller sends the command again; a
+                missed position or current logs a warning.
 
         Returns:
             Empty publish data.
@@ -483,7 +484,8 @@ class ActuatorMyActuator(Actuator):
             RuntimeError: If the channel is closed, a bus fault is latched,
                 or the mode is unsupported.
             FeedbackTimeoutError: If the initial position reference is missing.
-            TimeoutError: If a blocking initial position reference times out.
+            TimeoutError: If a blocking initial position reference times out,
+                or a waited speed is not reached.
         """
         if self._closed:
             raise RuntimeError("MyActuator CAN channel is closed.")
@@ -642,19 +644,27 @@ class ActuatorMyActuator(Actuator):
 
         Polls until all addressed motors reach their targets or
         ``config.wait_timeout_s`` expires. Each feedback read uses its full
-        ``config.read_timeout_ms`` timeout. Expiry logs a warning in every mode.
+        ``config.read_timeout_ms`` timeout. A motor that misses a speed frame
+        keeps its previous speed, so in speed mode expiry raises and the
+        controller sends the command again. In position and current modes,
+        expiry logs a warning.
 
         Args:
             targets: Motor ID -> target in RPM, mA, or turns from encoder zero.
                 Position targets include CAN rounding and limit clamping.
             tolerance: Fraction of each motor's max speed used as the
-                "reached" band.
+                "reached" band, at least 1 RPM.
 
         Raises:
             RuntimeError: If the mode changes during the wait.
+            TimeoutError: If a speed target is not reached in time.
         """
         deadline = time.perf_counter() + self._wait_timeout_s
         generation = self._mode_generation
+        # Off-target speeds of the last complete reading, and the error of the
+        # last incomplete one, to name the motor at a timeout.
+        missed: dict[int, float] | None = None
+        unanswered: FeedbackTimeoutError | None = None
 
         while True:
             self._raise_if_faulted()
@@ -667,8 +677,9 @@ class ActuatorMyActuator(Actuator):
                 )
             try:
                 feedback = self._get_feedback()
-            except FeedbackTimeoutError:
-                # Preserve wait=True's warning-only setpoint timeout.
+            except FeedbackTimeoutError as exc:
+                # A missing reply is polled again until the deadline.
+                unanswered = exc
                 time.sleep(_WAIT_POLL_S)
                 continue
             if generation != self._mode_generation:
@@ -676,29 +687,63 @@ class ActuatorMyActuator(Actuator):
                     "Actuation mode changed while waiting for target."
                 )
             self._raise_if_faulted()
-            reached = True
-            for idx, mid in enumerate(self.feedback_motor_ids):
-                if mid not in targets:
-                    continue
-                measured = feedback[idx]
-                if self.mode == "position":
-                    measured = self._last_position[mid] / 360.0
-                    band = self._position_tolerance[mid]
-                elif self.mode == "current":
-                    band = max(10.0, 0.01 * self._max_current[mid])
-                else:
-                    band = tolerance * max(self._max_speed[mid], 1.0)
-                if abs(measured - targets[mid]) > band:
-                    reached = False
-                    break
-            if reached:
+            missed = self._off_target(feedback, targets, tolerance)
+            if not missed:
                 return
             time.sleep(_WAIT_POLL_S)
 
+        if self.mode == "speed":
+            reason = (
+                str(unanswered or "no feedback was read")
+                if missed is None
+                else "; ".join(
+                    f"motor {mid} at {measured:.1f} RPM, "
+                    f"target {targets[mid]:.1f} RPM"
+                    for mid, measured in missed.items()
+                )
+            )
+            raise TimeoutError(
+                "MyActuator speed not reached within "
+                f"{self._wait_timeout_s:.2f}s: {reason}"
+            )
         self._episodic_logger.warning(
             "MyActuator wait=True timed out after "
             f"{self._wait_timeout_s:.2f}s before motors reached setpoint."
         )
+
+    def _off_target(
+        self,
+        feedback: np.ndarray,
+        targets: dict[int, float],
+        tolerance: float,
+    ) -> dict[int, float]:
+        """Return the measurement of every addressed motor off its target.
+
+        Args:
+            feedback: Fresh feedback in feedback_motor_ids order.
+            targets: Motor ID -> target in RPM, mA, or turns from encoder zero.
+            tolerance: Fraction of each motor's max speed used as the
+                "reached" band, at least 1 RPM: six steps of the 1 deg/s
+                speed reading.
+
+        Returns:
+            Motor ID -> measurement, in target units, outside its band.
+        """
+        missed: dict[int, float] = {}
+        for idx, mid in enumerate(self.feedback_motor_ids):
+            if mid not in targets:
+                continue
+            measured = feedback[idx]
+            if self.mode == "position":
+                measured = self._last_position[mid] / 360.0
+                band = self._position_tolerance[mid]
+            elif self.mode == "current":
+                band = max(10.0, 0.01 * self._max_current[mid])
+            else:
+                band = max(tolerance * self._max_speed[mid], 1.0)
+            if abs(measured - targets[mid]) > band:
+                missed[mid] = float(measured)
+        return missed
 
     # ------------------------------------------------------------------ #
     # Feedback

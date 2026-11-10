@@ -133,12 +133,17 @@ def test_on_actuation_command_retries_once_on_failure(
 def test_on_actuation_command_gives_up_after_max_attempts(
     controller: ActuationController,
 ) -> None:
-    """Controller stops retrying after max_attempts consecutive failures."""
+    """Controller stops retrying after max_attempts consecutive failures.
+
+    It then reports fatal, so the environment ends the run: a propeller
+    that never reaches its speed stops the run instead of running on.
+    """
     command = {0: 0.1, 1: 0.0, 2: -0.1}
 
-    mock_apply = MagicMock(side_effect=RuntimeError("Always failing"))
+    mock_apply = MagicMock(side_effect=TimeoutError("speed not reached"))
     controller.actuator._apply_command = mock_apply  # type: ignore[assignment]
     controller.publish = MagicMock()  # type: ignore[attr-defined]
+    controller.fatal = MagicMock()  # type: ignore[method-assign]
 
     controller.on_actuation_command(command)
 
@@ -146,6 +151,7 @@ def test_on_actuation_command_gives_up_after_max_attempts(
         f"Expected {controller.actuator.config.max_attempts} attempts, got"
         f" {mock_apply.call_count}"
     )
+    controller.fatal.assert_called_once()
 
 
 def test_on_stop_marks_stopping_and_zeros_feedback(

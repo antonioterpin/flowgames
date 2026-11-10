@@ -75,7 +75,8 @@ def build_env_config(
         max_steps_per_episode: Maximum number of steps per episode.
         reset_settle_s: Wait after every reset pose, including zero commands.
         experiment_name: Name of the experiment.
-        propellers: Propeller layout and reset speeds.
+        propellers: Propeller layout and reset speeds. Every reset waits
+            until each propeller reports its speed.
         reset_foil_targets: Normalized pose to reach before the episode.
         reset_agent: Agent supplying command steps at each reset.
         reset_home: Send zero joint commands before the next episode.
@@ -105,6 +106,9 @@ def build_env_config(
     reference_command = (
         _reference_command(reference) if reference is not None else None
     )
+    # Wait for both propellers to report their speeds. A propeller that
+    # misses its command is commanded again; one that never starts ends the
+    # run instead of settling on half the flow.
     flow = (
         Nodes.PROPELLERS,
         FlowGamesCmd(
@@ -112,7 +116,7 @@ def build_env_config(
             data={
                 "actuation_mode": "speed",
                 "values": list(propellers.reset_baseline),
-                "wait": False,
+                "wait": True,
             },
         ),
     )

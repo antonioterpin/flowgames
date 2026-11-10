@@ -23,8 +23,9 @@ def test_the_reset_brings_the_joints_home_holds_the_flow_then_settles() -> None:
 
     The first reset comes only once every device is ready, the load cell's
     startup tare included, so the flow starts after the tare. Later resets
-    send the same speeds, so the flow keeps running. The load cell is not
-    tared again.
+    send the same speeds, so the flow keeps running. Every reset waits for
+    the propellers to report their speeds, so the settle never starts with a
+    propeller that missed its command. The load cell is not tared again.
     """
     reset = _env_config(reset_settle_s=0.7)["reset_spec"]
 
@@ -46,8 +47,11 @@ def test_the_reset_brings_the_joints_home_holds_the_flow_then_settles() -> None:
     flow = commands[Nodes.PROPELLERS]
     assert (flow.command, flow.data) == (
         "set_actuators",
-        {"actuation_mode": "speed", "values": [-1.0, 1.0], "wait": False},
-    ), f"Each propeller must run at its full-scale speed, signed, got {flow}"
+        {"actuation_mode": "speed", "values": [-1.0, 1.0], "wait": True},
+    ), (
+        "Each propeller must run at its full-scale speed, signed, and report "
+        f"it before the settle, got {flow}"
+    )
     ((node, settle),) = reset[1]
     assert (node, settle.command, settle.data) == (
         Nodes.ENV,
@@ -59,7 +63,8 @@ def test_the_reset_brings_the_joints_home_holds_the_flow_then_settles() -> None:
 def test_a_reset_may_leave_the_joints_where_they_are() -> None:
     """Without reset_home, only the propellers' speeds; then the settle.
 
-    The next episode then starts from the pose the last one left.
+    The next episode then starts from the pose the last one left. The
+    propellers still report their speeds before the settle.
     """
     reset = _env_config(reset_home=False, reset_settle_s=0.0)["reset_spec"]
 
@@ -68,6 +73,9 @@ def test_a_reset_may_leave_the_joints_where_they_are() -> None:
     assert set(commands) == {
         Nodes.PROPELLERS
     }, f"The first stage commands the propellers alone, got {commands}"
+    assert commands[Nodes.PROPELLERS].data[
+        "wait"
+    ], "A search also waits for the propellers' speeds"
     ((node, settle),) = reset[1]
     assert (node, settle.command, settle.data) == (
         Nodes.ENV,

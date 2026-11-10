@@ -191,7 +191,10 @@ startup, before the flow starts.
 
 Each proposed pose runs for one episode. The reset returns the joints to
 the zero-command pose and sets the propeller speeds, waits `reset_settle_s`,
-and collects the configured reference. It then moves to the candidate and waits
+and collects the configured reference. The settle starts only once both
+propellers report their speeds: a propeller that misses its command is
+commanded again, every 2 s up to `propellers.actuator.max_attempts` times
+(20), and one that never reaches its speed ends the run. It then moves to the candidate and waits
 `reset_settle_s` again. Episode timing and recording start after this sequence.
 `max_steps_per_episode` sets the measurement length. Scores use every episode
 observation, including the initial observation returned by reset.
@@ -371,7 +374,7 @@ records, even when their values fall inside that range. BEACON excludes
 source controls from new proposals; `agent.budget` counts only new episodes.
 
 Reset moves directly from the previous pose to the next candidate, keeps the
-propellers running and waits `reset_settle_s`. The whole settled episode is
+propellers running, confirms their speeds and waits `reset_settle_s`. The whole settled episode is
 scored, including its initial observation and excluding the repeated terminal
 observation. `max_steps_per_episode` controls its length. The agent ends the
 run when its search finishes.
