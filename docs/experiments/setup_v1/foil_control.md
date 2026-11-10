@@ -193,7 +193,8 @@ Each proposed pose runs for one episode. The reset returns the joints to
 the zero-command pose and sets the propeller speeds, waits `reset_settle_s`,
 and collects the configured reference. The settle starts only once both
 propellers report their speeds: a propeller that misses its command is
-commanded again, and one that never reaches its speed ends the run. It then moves to the candidate and waits
+commanded again, every 2 s up to `propellers.actuator.max_attempts` times
+(20), and one that never reaches its speed ends the run. It then moves to the candidate and waits
 `reset_settle_s` again. Episode timing and recording start after this sequence.
 `max_steps_per_episode` sets the measurement length. Scores use every episode
 observation, including the initial observation returned by reset.
