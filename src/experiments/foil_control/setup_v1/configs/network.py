@@ -16,6 +16,7 @@ class Nodes:
     ENV = "environment"
     FOIL = "foil"
     LOADCELL = "loadcell"
+    FORCE_MEAN = "force_mean"
     PROPELLERS = "propellers"
     VISION = "vision"
     NETWORK_CAMERA = "network_camera"
@@ -26,6 +27,7 @@ class Topics:
 
     FOIL_CMD = "foil.command"
     LOADCELL_CMD = "loadcell.command"
+    FORCE_MEAN_CMD = "force_mean.command"
     PROPELLERS_CMD = "propellers.command"
     VISION_CMD = "vision.command"
     VISION_FLOW = "vision.flow"
@@ -36,6 +38,7 @@ class Topics:
 
     FOIL_JOINT_ANGLES = "foil.joint_angles"
     LOADCELL_FORCES = "loadcell.forces"
+    FORCE_MEAN = "loadcell.force_mean"
 
     INFO = "system.info"
 
@@ -52,6 +55,10 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
         },
         Nodes.LOADCELL: {
             "port": int(os.getenv("FLOWGAMES_LOADCELL_PORT", "0")),
+            "host": "localhost",
+        },
+        Nodes.FORCE_MEAN: {
+            "port": int(os.getenv("FLOWGAMES_FORCE_MEAN_PORT", "0")),
             "host": "localhost",
         },
         Nodes.NETWORK_CAMERA: {
@@ -81,6 +88,9 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             Topics.LOADCELL_CMD: [
                 {"actor": Nodes.LOADCELL, "cb_name": "on_cmd"},
             ],
+            Topics.FORCE_MEAN_CMD: [
+                {"actor": Nodes.FORCE_MEAN, "cb_name": "on_cmd"},
+            ],
             Topics.PROPELLERS_CMD: [
                 {"actor": Nodes.PROPELLERS, "cb_name": "on_cmd"},
             ],
@@ -102,6 +112,7 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
         Nodes.LOADCELL: {
             Topics.LOADCELL_FORCES: [
                 {"actor": Nodes.ENV, "cb_name": "on_loadcell_forces"},
+                {"actor": Nodes.FORCE_MEAN, "cb_name": "on_input"},
             ],
             Topics.INFO: [
                 {"actor": Nodes.ENV, "cb_name": "on_info"},
@@ -111,6 +122,12 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
             Topics.INFO: [
                 {"actor": Nodes.ENV, "cb_name": "on_info"},
             ],
+        },
+        Nodes.FORCE_MEAN: {
+            Topics.FORCE_MEAN: [
+                {"actor": Nodes.ENV, "cb_name": "on_force_mean"},
+            ],
+            Topics.INFO: [{"actor": Nodes.ENV, "cb_name": "on_info"}],
         },
         Nodes.VISION: {
             Topics.VISION_FLOW: [
@@ -128,13 +145,17 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
 
 
 def build_network_config(
-    *, network_camera: bool = False, vision: bool = False
+    *,
+    network_camera: bool = False,
+    vision: bool = False,
+    force_mean: bool = False,
 ) -> TinyNetworkConfig:
     """Build the foil network with independent vision and recording nodes.
 
     Args:
         network_camera: Enable the network recording camera.
         vision: Enable the PIV camera for flow observations.
+        force_mean: Publish episode mean forces and sample count.
 
     Returns:
         Connections and configured endpoints for the enabled nodes.
@@ -145,6 +166,8 @@ def build_network_config(
         enabled.remove(Nodes.NETWORK_CAMERA)
     if not vision:
         enabled.remove(Nodes.VISION)
+    if not force_mean:
+        enabled.remove(Nodes.FORCE_MEAN)
     config["nodes"] = {n: c for n, c in config["nodes"].items() if n in enabled}
     config["connections"] = {
         node: {

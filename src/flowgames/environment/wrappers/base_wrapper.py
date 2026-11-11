@@ -52,6 +52,7 @@ class FlowGamesWrapperBase(ABC):
         action_timeout: float = 5.0,
         obs_timeout: float = 5.0,
         close_timeout: float = 5.0,
+        repeat_terminal_reward: bool = True,
     ) -> None:
         """Initialize the base environment.
 
@@ -69,6 +70,8 @@ class FlowGamesWrapperBase(ABC):
             action_timeout: Timeout (in seconds) for sending actions.
             obs_timeout: Timeout (in seconds) for receiving observations.
             close_timeout: Timeout (in seconds) for closing the RPC connection.
+            repeat_terminal_reward: Repeat the last reward on a terminal
+                notification, or return zero when no new sample was delivered.
         """
         # checks input arguments
         input_checks_env(
@@ -82,6 +85,10 @@ class FlowGamesWrapperBase(ABC):
             obs_timeout=obs_timeout,
             close_timeout=close_timeout,
         )
+
+        if not isinstance(repeat_terminal_reward, bool):
+            raise ValueError("repeat_terminal_reward must be a bool")
+        self._repeat_terminal_reward = repeat_terminal_reward
 
         # RPC connection parameters
         self.agent_id = agent_id
@@ -342,12 +349,13 @@ class FlowGamesWrapperBase(ABC):
         done = bool(env_obs.episode_done) or bool(env_obs.run_done)
 
         if done:
-            # Episode/run is ending: return last stored observation/reward
+            # A terminal notification carries no new measurement.
             assert (
                 self._last_observation is not None
                 and self._last_reward is not None
             ), "Episode ended but no prior observation/reward available"
-            return self._last_observation, self._last_reward, done
+            reward = self._last_reward if self._repeat_terminal_reward else 0.0
+            return self._last_observation, reward, done
 
         # Normal case: ready=True with valid obs/reward
         if env_obs.observation is None or env_obs.reward is None:

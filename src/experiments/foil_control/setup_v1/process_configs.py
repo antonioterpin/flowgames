@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any
 
 from experiments.foil_control.setup_v1.configs.agents import Agents
-from experiments.foil_control.setup_v1.configs.network import Nodes
+from experiments.foil_control.setup_v1.configs.network import Nodes, Topics
 from experiments.shared.composition import load_shared_config
 from experiments.shared.motor_layout import MotorLayout
 
@@ -56,6 +56,7 @@ def build_process_configs(
     propeller_config: dict[str, Any] | None = None,
     vision_config: dict[str, Any] | None = None,
     network_camera: dict[str, Any] | None = None,
+    force_mean: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a foil_control run.
 
@@ -70,6 +71,7 @@ def build_process_configs(
         propeller_config: Resolved actuator settings for the propellers,
             or the shared config if omitted.
         vision_config: Resolved camera/flow settings; omitted when not observed.
+        force_mean: Publish cumulative episode force estimates.
 
     Returns:
         Mapping from process name to its process config: the foil, the
@@ -126,5 +128,16 @@ def build_process_configs(
             "type": "network_camera",
             "launch_fn_name": "launch_recording",
             "config": dict(network_camera),
+        }
+    if force_mean:
+        processes[Nodes.FORCE_MEAN] = {
+            "type": "filter_bank",
+            "launch_fn_name": "launch_force_mean",
+            "config": {
+                "output_topic": Topics.FORCE_MEAN,
+                "sampling_hz": 0,
+                "publish": True,
+                "log": True,
+            },
         }
     return processes

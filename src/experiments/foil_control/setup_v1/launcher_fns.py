@@ -3,14 +3,39 @@
 from collections.abc import Callable
 from typing import Any
 
+from tinyros import TinyNetworkConfig
+
+from experiments.foil_control.setup_v1.force_mean import force_mean_filter
 from experiments.foil_control.setup_v1.ldmax_analysis import (
     launch_ldmax_analysis_agent,
 )
 from experiments.shared.agents.oracle import launch_oracle_agent
 from experiments.shared.agents.replay import launch_replay_agent
 from flowgames.actuation import launch_actuator
+from flowgames.agents.types import AgentsConfig
+from flowgames.aux_nodes.filter_bank import launch_filter_bank
 from flowgames.loadcell.load_cell_launcher import launch_load_cell
 from flowgames.recording.launcher import launch_recording
+
+
+def launch_force_mean(
+    config: dict[str, Any],
+    agents_config: AgentsConfig,
+    network_config: TinyNetworkConfig,
+) -> None:
+    """Publish episode mean lift, mean drag and sample count.
+
+    Args:
+        config: Filter bank publication settings.
+        agents_config: Agent configuration passed to the launcher.
+        network_config: Force input and estimate output connections.
+    """
+    launch_filter_bank(
+        config,
+        agents_config,
+        network_config,
+        filter_fn_factory=force_mean_filter,
+    )
 
 
 def _launch_camera(*args: Any, **kwargs: Any) -> None:
@@ -53,6 +78,7 @@ def _launch_beacon_agent(*args: Any, **kwargs: Any) -> None:
 # fork are imported only when their agent is launched, not when a run's
 # configs are built.
 launcher_fns: dict[str, Callable[..., Any]] = {
+    "launch_force_mean": launch_force_mean,
     "launch_actuator": launch_actuator,
     "launch_load_cell": launch_load_cell,
     "launch_camera": _launch_camera,

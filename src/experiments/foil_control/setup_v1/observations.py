@@ -15,6 +15,7 @@ DEFAULT_OBSERVATIONS = ("joint_angles", "forces")
 OBSERVATION_KEYS = {
     "joint_angles": Topics.FOIL_JOINT_ANGLES,
     "forces": Topics.LOADCELL_FORCES,
+    "force_mean": Topics.FORCE_MEAN,
     "lift": "loadcell.lift",
     "drag": "loadcell.drag",
     "flow": Topics.VISION_FLOW,
@@ -54,6 +55,7 @@ class FoilObservations:
         shapes: dict[str, tuple[int, ...]] = {
             "joint_angles": (7,),
             "forces": (2,),
+            "force_mean": (3,),
             "lift": (1,),
             "drag": (1,),
             "flow": self.flow_shape,
@@ -90,13 +92,16 @@ class FoilObservations:
 
 
 def resolve_observations(
-    agent: Mapping[str, Any], horizon: int
+    agent: Mapping[str, Any], horizon: int, *, mean_lift_to_drag: bool = False
 ) -> FoilObservations:
     """Apply explicit changes to the default joint-angle and force inputs."""
+    defaults = DEFAULT_OBSERVATIONS
+    if mean_lift_to_drag and agent["type"] in {"ppo", "dreamer"}:
+        defaults += ("force_mean", "episode_time")
     names, zero = resolve_observation_names(
         agent,
         horizon,
         available=tuple(OBSERVATION_KEYS),
-        defaults=DEFAULT_OBSERVATIONS,
+        defaults=defaults,
     )
     return FoilObservations(names, zero, horizon)
