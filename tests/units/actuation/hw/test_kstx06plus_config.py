@@ -266,17 +266,19 @@ def test_travel_may_widen_from_its_default_up_to_the_ceiling() -> None:
     ), "Per-joint travel above the default must be accepted"
 
 
-def test_joint_dynamic_ceilings_are_0_6_rad_s_and_0_8_rad_s2() -> None:
-    """The velocity and acceleration ceilings are 0.6 rad/s, 0.8 rad/s^2.
+def test_joint_dynamic_ceilings_are_1_2_rad_s_and_2_4_rad_s2() -> None:
+    """The velocity and acceleration ceilings are 1.2 rad/s, 2.4 rad/s^2.
 
-    In degrees, until the servos' own limits are measured.
+    In degrees, until the servos' own limits are measured. These are the
+    limits the foil runs since Nov 8, 2026, raised from 0.6 rad/s and
+    0.8 rad/s^2.
     """
-    assert JOINT_VELOCITY_LIMIT_DEG_S == pytest.approx(math.degrees(0.6)), (
+    assert JOINT_VELOCITY_LIMIT_DEG_S == pytest.approx(math.degrees(1.2)), (
         "The velocity ceiling is a safety limit; changing it must be a "
         "deliberate edit of this test"
     )
     assert JOINT_ACCELERATION_LIMIT_DEG_S2 == pytest.approx(
-        math.degrees(0.8)
+        math.degrees(2.4)
     ), (
         "The acceleration ceiling is a safety limit; changing it must be a "
         "deliberate edit of this test"
