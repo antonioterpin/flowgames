@@ -28,9 +28,9 @@ The objective presets make BEACON maximize the mean of the same reward
 Dreamer receives, including the warm-started
 [`ldmax_analysis` search](#episode-based-ld-search); `repeatability`
 repeats the trial with the best recorded mean reward. Replay records that
-reward while playing its supplied actions. `mean_lift_to_drag` rewards changes
-in the ratio of cumulative mean forces; `lift_to_drag` maximizes the mean
-per-observation ratio;
+reward while playing its supplied actions. `mean_lift_to_drag` rewards
+changes in mean lift divided by floored mean drag; `lift_to_drag` maximizes
+the mean per-observation ratio;
 `lift_max` maximizes lift, `drag_min` minimizes drag, and
 `lift_to_drag_std_min`, `lift_std_min`, and `drag_std_min` minimize rolling
 standard deviation of L/D, lift, and drag respectively. The
@@ -65,20 +65,21 @@ the offset pose, subject to wall correction. Rewards are unchanged.
 ## Ratio of episode mean forces
 
 Use `objective=mean_lift_to_drag` for an undiscounted episode return equal
-to mean lift divided by mean drag:
+to mean lift divided by floored mean drag:
 
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run \
   agent=dreamer objective=mean_lift_to_drag action=project \
-  reward.mean_lift_to_drag.min_readings=30
+  reward.mean_lift_to_drag.min_readings=30 \
+  reward.mean_lift_to_drag.min_drag_mn=1.0
 ```
 
 At each completed reward delivery, the potential is
-`Q = mean_lift / mean_drag`, and reward is `Q - previous_Q`, starting from
-zero by default. The sum of rewards is the last scored potential, even when
-the agent skips an estimate or receives it repeatedly. The denominator is
-the mean drag; negative individual drag readings remain in that mean. No
-individual ratio or reward is clipped.
+`Q = mean_lift / max(mean_drag, min_drag_mn)`, and reward is
+`Q - previous_Q`, starting from zero by default. The sum of rewards is the
+last scored potential, even when
+the agent skips an estimate or receives it repeatedly. The floor applies
+after averaging drag; negative individual readings remain in that mean.
 
 The `loadcell.force_mean` observation contains
 `[mean_lift_mn, mean_drag_mn, n_readings]`. Each published load-cell force
@@ -92,19 +93,18 @@ The reset observation earns zero reward; potentials before `min_readings`
 are zero. The first eligible delivery credits the accumulated potential,
 including warmup readings.
 If an episode ends before an eligible delivery, its return is zero; use
-an episode long enough to complete warmup. After warmup, mean drag must
-exceed `reward.mean_lift_to_drag.min_drag_mn` (default 1 mN). A smaller or
-nonfinite mean fails the run instead of flooring an unreliable denominator.
-Set the threshold to zero only when any strictly positive mean drag is
-acceptable.
+an episode long enough to complete warmup. The denominator floor
+`reward.mean_lift_to_drag.min_drag_mn` defaults to 1 mN and must be finite
+and positive. Mean drag at or below the floor, including zero or negative
+values, uses the floor. Nonfinite force means still fail the run.
 
 Set `reward.mean_lift_to_drag.subtract_initial_potential=true` to credit
 improvement over the neutral potential:
-`return = final_mean_lift / final_mean_drag - neutral_mean_lift / neutral_mean_drag`.
+`return = Q_final - Q_neutral`, applying the same floor to both ratios.
 The neutral means are collected before each episode using
 `reference.topic=loadcell.forces` and `reference.duration`; those samples
 are excluded from the episode means. The offset is subtracted once, at the
-first eligible reward. Neutral mean drag must also exceed `min_drag_mn`.
+first eligible reward.
 
 Read `agent0/cumulative_reward` for the final ratio, or its improvement
 over neutral when the offset is enabled. The generic episode `score` is
@@ -299,15 +299,15 @@ metadata.
 ## Foil rewards and search objectives
 
 In `experiments.foil_control.setup_v1.run`, `mode` selects the reward returned
-to every agent. Rewards use filtered load-cell forces. Instantaneous L/D modes floor
-drag at 1 mN; `mean_lift_to_drag` instead requires positive mean drag
-above its configured threshold. The objective presets above select the mode and configure
-BEACON to optimize its episode mean:
+to every agent. Rewards use filtered load-cell forces. Instantaneous L/D
+modes floor drag at 1 mN; `mean_lift_to_drag` floors mean drag at its
+configured `min_drag_mn` (default 1 mN). The objective presets above select
+the mode and configure BEACON to optimize its episode mean:
 
 | Mode | Reward at each observation |
 |---|---|
 | `lift_to_drag` | The measured L/D ratio. |
-| `mean_lift_to_drag` | Change in the ratio of episode mean forces, optionally offset by the neutral ratio. |
+| `mean_lift_to_drag` | Change in mean lift divided by floored mean drag, optionally offset by the neutral ratio. |
 | `lift_max` | Measured lift in mN. |
 | `drag_min` | Negative measured drag in mN, so maximizing reward minimizes drag. |
 | `lift_to_drag_std_min` | Negative rolling L/D standard deviation, so maximizing reward minimizes fluctuations. |

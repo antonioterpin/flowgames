@@ -18,7 +18,10 @@ from flowgames.environment.state import AgentState, FlowGamesEnvironmentState
 
 
 def _rewards(
-    min_readings: int = 3, *, subtract_initial_potential: bool = False
+    min_readings: int = 3,
+    *,
+    min_drag_mn: float = 1.0,
+    subtract_initial_potential: bool = False,
 ) -> Any:
     return build_reward_fns(
         {
@@ -26,7 +29,7 @@ def _rewards(
             "window_readings": 2,
             "mean_lift_to_drag": {
                 "min_readings": min_readings,
-                "min_drag_mn": 1.0,
+                "min_drag_mn": min_drag_mn,
                 "subtract_initial_potential": subtract_initial_potential,
             },
         }
@@ -57,12 +60,21 @@ def test_filter_rejects_invalid_force_pairs(sample: list[float]) -> None:
 
 @pytest.mark.parametrize("stride", [1, 3, 7])
 @pytest.mark.parametrize("subtract_initial", [False, True])
+@pytest.mark.parametrize(
+    "samples",
+    [
+        [[400, -5], [-20, 80], [150, 20]] * 7,
+        [[10, -2], [20, 0], [30, 0.5], [40, 2], [50, 6], [60, 12], [70, -25]]
+        * 3,
+    ],
+)
 def test_rewards_telescope_with_skipped_and_repeated_estimates(
     stride: int,
     subtract_initial: bool,
+    samples: list[list[float]],
 ) -> None:
-    """Negative instantaneous drag cannot inflate the sum of ratio changes."""
-    force_pairs = np.array([[400, -5], [-20, 80], [150, 20]] * 7)
+    """Keep the return identity when mean drag crosses its floor."""
+    force_pairs = np.array(samples)
     estimate = force_mean_filter()
     reward = _rewards(subtract_initial_potential=subtract_initial)
     state = FlowGamesEnvironmentState(
@@ -84,7 +96,7 @@ def test_rewards_telescope_with_skipped_and_repeated_estimates(
         assert reward(state) == pytest.approx(
             0
         ), "A repeated estimate adds nothing"
-    expected = force_pairs[:, 0].mean() / force_pairs[:, 1].mean()
+    expected = force_pairs[:, 0].mean() / max(force_pairs[:, 1].mean(), 1.0)
     if subtract_initial:
         expected -= 4.0
     assert sum(rewards) == pytest.approx(
@@ -134,15 +146,12 @@ def test_neutral_offset_is_credited_once_and_refreshed_each_episode() -> None:
         [1, 2, 3],
         [np.nan, 2],
         [10, np.inf],
-        [10, -1],
-        [10, 0],
-        [10, 1],
     ],
 )
 def test_neutral_offset_requires_a_valid_reference_at_reset(
     reference: Any,
 ) -> None:
-    """Reject missing or unreliable neutral means before the first action."""
+    """Reject missing or nonfinite neutral means before the first action."""
     state = FlowGamesEnvironmentState(
         agents={Agents.AGENT_0: AgentState()},
         extra={f"{Topics.LOADCELL_FORCES}_reference": reference},
@@ -171,14 +180,46 @@ def test_warmup_catches_up_and_new_episode_forgets_previous_return() -> None:
             ), "Warmup releases the full accumulated ratio"
 
 
-@pytest.mark.parametrize("drag", [-2.0, 0.0, 0.5, 1.0])
-def test_insufficient_mean_drag_is_rejected_after_warmup(drag: float) -> None:
-    """Reject unreliable mean drag instead of flooring the denominator."""
+@pytest.mark.parametrize(
+    ("floor", "drag", "expected"),
+    [
+        (1.0, -2.0, 10.0),
+        (1.0, 0.0, 10.0),
+        (1.0, 0.5, 10.0),
+        (1.0, 1.0, 10.0),
+        (1.0, 2.0, 5.0),
+        (2.5, 1.0, 4.0),
+        (2.5, 5.0, 2.0),
+    ],
+)
+@pytest.mark.parametrize("subtract_initial", [False, True])
+def test_mean_drag_floor_applies_to_episode_and_neutral_potentials(
+    floor: float, drag: float, expected: float, subtract_initial: bool
+) -> None:
+    """Floor both denominators, including at equality."""
+    state = FlowGamesEnvironmentState(
+        agents={Agents.AGENT_0: AgentState(n_observations=1)},
+        latest_measurements={Topics.FORCE_MEAN: [10, drag, 3]},
+        extra={f"{Topics.LOADCELL_FORCES}_reference": [5, drag]},
+    )
+    reward = _rewards(
+        min_drag_mn=floor, subtract_initial_potential=subtract_initial
+    )
+    assert reward(state) == pytest.approx(
+        expected / 2 if subtract_initial else expected
+    ), "Floor the denominators of both the episode and neutral force ratios"
+
+
+@pytest.mark.parametrize("drag", [float("nan"), float("inf"), -float("inf")])
+def test_mean_drag_floor_does_not_hide_nonfinite_measurements(
+    drag: float,
+) -> None:
+    """Clamping never turns an invalid force estimate into a valid reward."""
     state = FlowGamesEnvironmentState(
         agents={Agents.AGENT_0: AgentState(n_observations=1)},
         latest_measurements={Topics.FORCE_MEAN: [10, drag, 3]},
     )
-    with pytest.raises(ValueError, match="mean drag"):
+    with pytest.raises(ValueError, match="finite force means"):
         _rewards()(state)
 
 
@@ -272,8 +313,10 @@ def test_neutral_offset_requires_reference_collection(override: str) -> None:
         ("min_readings", True),
         ("min_readings", 1.5),
         ("min_drag_mn", -1),
+        ("min_drag_mn", 0),
         ("min_drag_mn", True),
         ("min_drag_mn", float("nan")),
+        ("min_drag_mn", float("inf")),
         ("subtract_initial_potential", 1),
         ("subtract_initial_potential", "true"),
     ],
@@ -281,7 +324,7 @@ def test_neutral_offset_requires_reference_collection(override: str) -> None:
 def test_invalid_reward_settings_fail_before_startup(
     field: str, value: Any
 ) -> None:
-    """Reject settings that cannot define a warmup or positive-drag domain."""
+    """Reject settings that cannot define a warmup or positive denominator."""
     settings = {"min_readings": 3, "min_drag_mn": 1.0, field: value}
     with pytest.raises(ValueError, match=field):
         build_reward_fns(

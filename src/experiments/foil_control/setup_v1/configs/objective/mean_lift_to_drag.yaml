@@ -4,7 +4,7 @@ reward:
   mean_lift_to_drag:
     min_readings: 30
     subtract_initial_potential: false
-    # Reject unreliable mean drag after warmup; never floor the denominator.
+    # Denominator floor for episode and neutral mean drag, in mN.
     min_drag_mn: 1.0
 agent:
   objective: mean_reward

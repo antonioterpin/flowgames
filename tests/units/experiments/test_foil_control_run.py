@@ -1632,13 +1632,15 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
     tmp_path: Path,
     subtract_initial: bool,
 ) -> None:
-    """Episode resets preserve the force-ratio return in simulation."""
+    """Episode resets preserve the floored force-ratio return in simulation."""
+    min_drag_mn = 100.0
     run_dir = _run_in_simulation(
         tmp_path,
         "agent=static",
         "agent.max_episodes=2",
         "objective=mean_lift_to_drag",
         "reward.mean_lift_to_drag.min_readings=5",
+        f"reward.mean_lift_to_drag.min_drag_mn={min_drag_mn}",
         f"reward.mean_lift_to_drag.subtract_initial_potential={str(subtract_initial).lower()}",
         "+simulation.sim_params.aero_model=constant",
         "+simulation.sim_params.cl=0.5",
@@ -1683,12 +1685,15 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
             5, count[0]
         ), "Each episode collects fresh samples"
         initial = (
-            references[0][episode] / references[1][episode]
+            references[0][episode] / max(references[1][episode], min_drag_mn)
             if subtract_initial
             else 0.0
         )
+        assert (
+            max(drag[-1], references[1][episode]) < min_drag_mn
+        ), "Exercise the floor for both episode and neutral drag"
         assert sum(rewards) == pytest.approx(
-            lift[-1] / drag[-1] - initial
+            lift[-1] / max(drag[-1], min_drag_mn) - initial
         ), "The return must equal the final ratio minus its chosen offset"
         assert lift[-1] / drag[-1] == pytest.approx(
             5.0, abs=0.1

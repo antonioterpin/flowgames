@@ -41,12 +41,7 @@ def _initial_potential(
     if reference.shape != (2,) or not np.isfinite(reference).all():
         raise ValueError("Mean L/D needs a finite neutral force reference")
     lift, drag = reference
-    if drag <= min_drag_mn:
-        raise ValueError(
-            f"Mean L/D needs neutral mean drag > {min_drag_mn} mN; "
-            f"got {drag} mN"
-        )
-    return float(lift / drag)
+    return float(lift / max(drag, min_drag_mn))
 
 
 def _mean_lift_to_drag(
@@ -79,12 +74,7 @@ def _mean_lift_to_drag(
             )
         lift, drag, count = values
         if count >= min_readings:
-            if drag <= min_drag_mn:
-                raise ValueError(
-                    f"Mean L/D needs mean drag > {min_drag_mn} mN; "
-                    f"got {drag} mN after {int(count)} readings"
-                )
-            potential = float(lift / drag) - initial
+            potential = float(lift / max(drag, min_drag_mn)) - initial
     return potential - agent.cumulative_reward
 
 
@@ -111,10 +101,10 @@ def build_reward_fns(
         raise ValueError(
             "reward.mean_lift_to_drag.min_readings must be positive integer"
         )
-    if not is_number(min_drag) or min_drag < 0:
+    if not is_number(min_drag) or min_drag <= 0:
         raise ValueError(
             "reward.mean_lift_to_drag.min_drag_mn must be finite "
-            "and nonnegative"
+            "and positive"
         )
     if not isinstance(subtract_initial, bool):
         raise ValueError(
