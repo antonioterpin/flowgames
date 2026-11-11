@@ -1,0 +1,9 @@
+# @package _global_
+mode: mean_lift_to_drag
+reward:
+  mean_lift_to_drag:
+    min_readings: 30
+    # Reject unreliable mean drag after warmup; never floor the denominator.
+    min_drag_mn: 1.0
+agent:
+  objective: mean_reward

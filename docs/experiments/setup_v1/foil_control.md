@@ -11,7 +11,7 @@ These three selectors compose independently:
 | Selector | Presets |
 |---|---|
 | `agent` | `beacon`, `ldmax_analysis`, `repeatability`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
-| `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
+| `objective` | `mean_lift_to_drag`, `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
 | `action` | `scale`, `project`, `clip` |
 
 For example, minimize L/D fluctuations with BEACON and projected actions:
@@ -28,7 +28,9 @@ The objective presets make BEACON maximize the mean of the same reward
 Dreamer receives, including the warm-started
 [`ldmax_analysis` search](#episode-based-ld-search); `repeatability`
 repeats the trial with the best recorded mean reward. Replay records that
-reward while playing its supplied actions. `lift_to_drag` maximizes the mean per-observation ratio;
+reward while playing its supplied actions. `mean_lift_to_drag` rewards changes
+in the ratio of cumulative mean forces; `lift_to_drag` maximizes the mean
+per-observation ratio;
 `lift_max` maximizes lift, `drag_min` minimizes drag, and
 `lift_to_drag_std_min`, `lift_std_min`, and `drag_std_min` minimize rolling
 standard deviation of L/D, lift, and drag respectively. The
@@ -60,9 +62,67 @@ cap. There are no shifted wall bounds. Absolute joint travel remains capped
 at +/-10 degrees. Offsets are fixed, not accumulated; a zero command targets
 the offset pose, subject to wall correction. Rewards are unchanged.
 
+## Ratio of episode mean forces
+
+Use `objective=mean_lift_to_drag` for an undiscounted episode return equal
+to mean lift divided by mean drag:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=dreamer objective=mean_lift_to_drag action=project \
+  reward.mean_lift_to_drag.min_readings=30
+```
+
+At each completed reward delivery, the potential is
+`Q = mean_lift / mean_drag`, and reward is `Q - previous_Q`, starting from
+zero. The sum of rewards is the last scored potential, even when the agent
+skips an estimate or receives it repeatedly. The denominator is the mean
+drag; negative individual drag readings remain in that mean. No individual
+ratio or reward is clipped.
+
+The `loadcell.force_mean` observation contains
+`[mean_lift_mn, mean_drag_mn, n_readings]`. Each published load-cell force
+pair has equal weight, independently of the agent polling rate. Means
+restart at episode start, and include all force pairs up to the last
+estimate used by a reward. They can differ slightly from means of the
+agent's sampled force observations. Fixed-rate sampling approximates a
+time average; irregularly spaced readings are not time-weighted.
+
+The reset observation earns zero reward; potentials before `min_readings`
+are zero. The first eligible delivery credits the full ratio, including warmup readings.
+If an episode ends before an eligible delivery, its return is zero; use
+an episode long enough to complete warmup. After warmup, mean drag must
+exceed `reward.mean_lift_to_drag.min_drag_mn` (default 1 mN). A smaller or
+nonfinite mean fails the run instead of flooring an unreliable denominator.
+Set the threshold to zero only when any strictly positive mean drag is
+acceptable.
+
+Neutral reference collection still runs as configured. Its samples are
+excluded from the episode means: seeding the totals with a neutral baseline
+would change the final objective. Increase `min_readings` when the early
+episode estimate needs more evidence.
+
+PPO and Dreamer automatically observe `force_mean` and `episode_time` with
+this objective, in addition to their usual inputs. Observation ablations
+still apply. Terminal notifications return zero reward so the last ratio
+change is counted once. Existing objectives retain their terminal behavior.
+
+Read `agent0/cumulative_reward` for the final ratio. The generic episode
+`score` remains mean reward per step, so it equals the final ratio divided
+by the episode's step count. Compare cumulative returns when episode
+lengths differ.
+
+The identity concerns the **undiscounted** reward sum. PPO and Dreamer keep
+their existing discounts; a discounted return weights later corrections
+less and is not exactly this ratio. This preset does not change learner
+return estimation. Use the cumulative return to evaluate the intended
+objective, and align the learner's discounting when exact optimization of
+the finite-episode ratio is required.
+
 ## Observation ablations for learning agents
 
-PPO and Dreamer start with `[joint_angles, forces]`. Modify that set with
+PPO and Dreamer start with `[joint_angles, forces]`; `mean_lift_to_drag`
+also adds `force_mean` and `episode_time`. Modify that set with
 `agent.add_observations`, `agent.remove_observations`, and
 `agent.zero_observations`. Zeroing keeps an input's shape while hiding its
 signal. Rewards and action presets are independent of these changes.
@@ -71,6 +131,7 @@ signal. Rewards and action presets are independent of these changes.
 |---|---|
 | `joint_angles` | Seven measured joint angles in degrees (motor feedback) |
 | `forces` | Lift and drag in mN |
+| `force_mean` | Episode mean lift and drag in mN, then the number of readings |
 | `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
 | `flow` | Flow grid with two velocity channels |
 | `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |
@@ -247,13 +308,15 @@ metadata.
 ## Foil rewards and search objectives
 
 In `experiments.foil_control.setup_v1.run`, `mode` selects the reward returned
-to every agent. Rewards use filtered load-cell forces; L/D modes floor
-drag at 1 mN. The objective presets above select the mode and configure
+to every agent. Rewards use filtered load-cell forces. Instantaneous L/D modes floor
+drag at 1 mN; `mean_lift_to_drag` instead requires positive mean drag
+above its configured threshold. The objective presets above select the mode and configure
 BEACON to optimize its episode mean:
 
 | Mode | Reward at each observation |
 |---|---|
 | `lift_to_drag` | The measured L/D ratio. |
+| `mean_lift_to_drag` | Change in the ratio of episode mean forces; the cumulative reward is the last eligible ratio. |
 | `lift_max` | Measured lift in mN. |
 | `drag_min` | Negative measured drag in mN, so maximizing reward minimizes drag. |
 | `lift_to_drag_std_min` | Negative rolling L/D standard deviation, so maximizing reward minimizes fluctuations. |

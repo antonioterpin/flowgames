@@ -66,6 +66,7 @@ def build_env_config(
     network_camera: bool = False,
     reference: Mapping[str, Any] | None = None,
     observe_flow: bool = False,
+    force_mean: bool = False,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -84,6 +85,7 @@ def build_env_config(
         reference: Topic and duration in seconds for a zero-command baseline;
             None skips collection. The mean is stored as <topic>_reference.
         observe_flow: Include the vision node in episode lifecycle commands.
+        force_mean: Reset cumulative force estimates at episode start.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -154,6 +156,8 @@ def build_env_config(
         command_topics[Nodes.NETWORK_CAMERA] = Topics.NETWORK_CAMERA_CMD
     if observe_flow:
         command_topics[Nodes.VISION] = Topics.VISION_CMD
+    if force_mean:
+        command_topics[Nodes.FORCE_MEAN] = Topics.FORCE_MEAN_CMD
     return {
         "env_node_name": Nodes.ENV,
         "command_topics": command_topics,

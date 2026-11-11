@@ -286,7 +286,15 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         "myactuator", overrides=config["propellers"].get("actuator", {})
     )
     obs_polling_freq = float(config["obs_polling_freq"])
-    observations = resolve_observations(agent, max_steps_per_episode)
+    observations = resolve_observations(
+        agent,
+        max_steps_per_episode,
+        mean_lift_to_drag=mode == "mean_lift_to_drag",
+    )
+    force_mean = mode == "mean_lift_to_drag" or (
+        "force_mean" in observations.names
+        and "force_mean" not in observations.zero
+    )
     vision_config = _vision_config(config, observations)
     if vision_config is not None:
         observations = replace(
@@ -307,6 +315,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         obs_polling_freq=obs_polling_freq,
         observations=observations,
     )
+    if mode == "mean_lift_to_drag":
+        agent_config["env_wrapper_config"]["repeat_terminal_reward"] = False
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
     reset_home = agent_type != "ldmax_analysis"
@@ -328,6 +338,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     network = build_network_config(
         network_camera=network_camera is not None,
         vision=vision_config is not None,
+        force_mean=force_mean,
     )
     agents_config = build_agents_config(mode, observations)
     return FoilRun(
@@ -341,6 +352,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propeller_config=propeller_config,
             vision_config=vision_config,
             network_camera=network_camera,
+            force_mean=force_mean,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
@@ -361,6 +373,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
             observe_flow=vision_config is not None,
+            force_mean=force_mean,
         ),
         agents_config=agents_config,
         reward_fns=reward_fns,

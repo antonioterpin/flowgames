@@ -1624,3 +1624,60 @@ def test_removed_reward_modes_fail_before_startup(
     """Reject removed objectives without mapping them to another reward."""
     with pytest.raises(ValueError, match=f"Unknown foil reward mode {mode!r}"):
         build_run(_composed(f"mode={mode}"), output_dir=str(tmp_path))
+
+
+@pytest.mark.integration
+def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
+    tmp_path: Path,
+) -> None:
+    """Episode resets preserve the force-ratio return in simulation."""
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=static",
+        "agent.max_episodes=2",
+        "objective=mean_lift_to_drag",
+        "reward.mean_lift_to_drag.min_readings=5",
+        "+simulation.sim_params.aero_model=constant",
+        "+simulation.sim_params.cl=0.5",
+        "+simulation.sim_params.cd=0.1",
+    )
+    metrics: dict[int, dict[str, list[float]]] = {}
+    for line in (run_dir / "log.jsonl").read_text().splitlines():
+        event = json.loads(line)
+        scope = event.get("scope", "")
+        payload = event.get("payload")
+        if not (
+            scope.startswith("flowgames.episode")
+            and scope.endswith(".agent0")
+            and event.get("kind") == "metric"
+            and isinstance(payload, dict)
+        ):
+            continue
+        episode = int(scope.split(".")[1].removeprefix("episode"))
+        values = metrics.setdefault(episode, {})
+        for key, value in payload.items():
+            values.setdefault(key, []).append(value)
+    assert set(metrics) == {0, 1}, "Both episodes must complete"
+    for values in metrics.values():
+        rewards = values["agent0/reward"]
+        lift = values["agent0/loadcell.force_mean_0"]
+        drag = values["agent0/loadcell.force_mean_1"]
+        count = values["agent0/loadcell.force_mean_2"]
+        assert (
+            len(rewards) == _SIM_EPISODE_STEPS
+        ), "Record every reward delivery"
+        assert (
+            rewards[0] == 0
+        ), "The reset sample must not consume reward credit"
+        assert count[-1] > max(
+            5, count[0]
+        ), "Each episode collects fresh samples"
+        assert sum(rewards) == pytest.approx(
+            lift[-1] / drag[-1]
+        ), "The logged return must equal the final ratio of force means"
+        assert sum(rewards) == pytest.approx(
+            5.0, abs=0.1
+        ), "The ratio agrees with the constant simulated lift/drag coefficients"
+        assert values["agent0/cumulative_reward"][-1] == pytest.approx(
+            sum(rewards)
+        ), "Use the cumulative reward to report the episode force ratio"

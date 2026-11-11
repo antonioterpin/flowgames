@@ -59,6 +59,9 @@ def build_agents_config(
         The :class:`AgentsConfig` for ``agent0``, async on observations
         and actions as drag_control's agent is.
     """
+    sources = (observations or FoilObservations()).sources
+    if mode == "mean_lift_to_drag" and Topics.FORCE_MEAN not in sources:
+        sources.append(Topics.FORCE_MEAN)
     return AgentsConfig.make(
         env_agent_rpc_port=ENV_AGENT_RPC_PORT,
         env_agent_server_name=ENV_AGENT_SERVER_NAME,
@@ -68,11 +71,18 @@ def build_agents_config(
         game={Agents.AGENT_0: mode},
         obs_specs={
             Agents.AGENT_0: [
-                {"topic": topic, "include_age": False}
-                for topic in (observations or FoilObservations()).sources
+                {"topic": topic, "include_age": False} for topic in sources
             ]
         },
-        reward_specs={Agents.AGENT_0: [Topics.LOADCELL_FORCES]},
+        reward_specs={
+            Agents.AGENT_0: [
+                (
+                    Topics.FORCE_MEAN
+                    if mode == "mean_lift_to_drag"
+                    else Topics.LOADCELL_FORCES
+                )
+            ]
+        },
         video_logs=None,
     )
 
