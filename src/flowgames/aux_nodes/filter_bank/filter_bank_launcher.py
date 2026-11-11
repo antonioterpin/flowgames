@@ -19,6 +19,9 @@ Important behavior:
     initial value and publishes it at episode start.
 - Filter reset is explicit: the environment must send
   ``FlowGamesCmd(command="reset_filter_bank")`` on the node command topic.
+  Its optional ``data={"warmup_samples": N}`` delays readiness until N fresh,
+  non-None inputs have been processed. The default is zero (ready immediately).
+  Return the current estimate from ``filter_fn(None)`` to preserve warmup.
 
 Config keys used by this launcher
 ---------------------------------

@@ -12,6 +12,7 @@ from collections.abc import Callable
 from typing import Any
 
 import goggles as gg
+import numpy as np
 from tinyros import TinyNetworkConfig
 
 from flowgames.component import VALID_CMDS as BASE_VALID_CMDS
@@ -68,10 +69,12 @@ class FilterBankPublisher(ComponentNode):
 
         self._filter_fn_factory = filter_fn_factory
         self._filter_fn = self._new_filter_fn()
-        self._publish_on_input = bool(publish_on_input)
+        # Input callbacks can arrive while the base node is connecting.
+        self._publish_on_input = False
 
         self._latest_filtered: Any | None = None
         self._has_filtered = False
+        self._warmup_remaining = 0
         self._lock = threading.Lock()
         self._last_publish_time: float | None = None
 
@@ -80,6 +83,7 @@ class FilterBankPublisher(ComponentNode):
             network_config=network_config,
             info_topic=self.info_topic,
         )
+        self._publish_on_input = bool(publish_on_input)
 
     def _new_filter_fn(self) -> FilterFn:
         """Create a new stateful filter callable from the configured factory."""
@@ -90,12 +94,24 @@ class FilterBankPublisher(ComponentNode):
             )
         return fn
 
-    def reset_filter_bank(self) -> None:
-        """Reset filter state by creating a fresh filter instance."""
+    def reset_filter_bank(self, *, warmup_samples: object = 0) -> None:
+        """Recreate the filter and count warmup_samples fresh inputs."""
+        if (
+            isinstance(warmup_samples, (np.ndarray, np.generic))
+            and warmup_samples.ndim == 0
+        ):
+            warmup_samples = warmup_samples.item()
+        if (
+            isinstance(warmup_samples, bool)
+            or not isinstance(warmup_samples, int)
+            or warmup_samples < 0
+        ):
+            raise ValueError("warmup_samples must be a nonnegative integer")
         with self._lock:
             self._filter_fn = self._new_filter_fn()
             self._latest_filtered = None
             self._has_filtered = False
+            self._warmup_remaining = warmup_samples
             self._last_publish_time = None
         self._summary_logger.info(
             f"Filter bank state reset for node '{self.name}'."
@@ -190,10 +206,14 @@ class FilterBankPublisher(ComponentNode):
         Filtering happens on each incoming sample to preserve stateful-filter
         semantics even when publish rate is lower than input rate.
         """
+        warmup_complete = False
         with self._lock:
             filtered = self._filter_fn(value)
             self._latest_filtered = filtered
             self._has_filtered = True
+            if value is not None and self._warmup_remaining:
+                self._warmup_remaining -= 1
+                warmup_complete = self._warmup_remaining == 0
 
         if self.should_log:
             if value is not None:
@@ -211,6 +231,8 @@ class FilterBankPublisher(ComponentNode):
 
         if self._publish_on_input:
             self.publish_output()
+        if warmup_complete:
+            self.ready()
 
     def get_filtered_output(self) -> tuple[bool, Any | None]:
         """Return latest filtered output, if available."""
@@ -260,8 +282,10 @@ class FilterBankPublisher(ComponentNode):
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle filter-bank specific commands."""
         if cmd.command == "reset_filter_bank":
-            self.reset_filter_bank()
-            self.ready()
+            warmup_samples = cmd.data.get("warmup_samples", 0)
+            self.reset_filter_bank(warmup_samples=warmup_samples)
+            if warmup_samples == 0:
+                self.ready()
             return
 
         raise ValueError(

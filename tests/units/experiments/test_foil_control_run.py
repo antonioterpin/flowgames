@@ -1632,14 +1632,15 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
     tmp_path: Path,
     subtract_initial: bool,
 ) -> None:
-    """Episode resets preserve the floored force-ratio return in simulation."""
+    """Warmup precedes each episode and the first action receives credit."""
     min_drag_mn = 100.0
+    min_readings = 30
     run_dir = _run_in_simulation(
         tmp_path,
         "agent=static",
         "agent.max_episodes=2",
         "objective=mean_lift_to_drag",
-        "reward.mean_lift_to_drag.min_readings=5",
+        f"reward.mean_lift_to_drag.min_readings={min_readings}",
         f"reward.mean_lift_to_drag.min_drag_mn={min_drag_mn}",
         f"reward.mean_lift_to_drag.subtract_initial_potential={str(subtract_initial).lower()}",
         "+simulation.sim_params.aero_model=constant",
@@ -1670,6 +1671,7 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
     assert all(
         len(component) == 2 for component in references
     ), "Collect fresh neutral lift and drag before each episode"
+    previous_count: float | None = None
     for episode, values in metrics.items():
         rewards = values["agent0/reward"]
         lift = values["agent0/loadcell.force_mean_0"]
@@ -1681,9 +1683,15 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
         assert (
             rewards[0] == 0
         ), "The reset sample must not consume reward credit"
-        assert count[-1] > max(
-            5, count[0]
-        ), "Each episode collects fresh samples"
+        assert (
+            count[0] >= min_readings
+        ), "Warmup must be complete before the reset observation"
+        assert count[-1] > count[0], "Episode samples extend the warmup means"
+        if previous_count is not None:
+            assert (
+                count[0] < previous_count
+            ), "A new episode must discard the previous episode's history"
+        previous_count = count[-1]
         initial = (
             references[0][episode] / max(references[1][episode], min_drag_mn)
             if subtract_initial
@@ -1692,6 +1700,9 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
         assert (
             max(drag[-1], references[1][episode]) < min_drag_mn
         ), "Exercise the floor for both episode and neutral drag"
+        assert rewards[1] == pytest.approx(
+            lift[1] / max(drag[1], min_drag_mn) - initial
+        ), "The first action earns its full potential without warmup delay"
         assert sum(rewards) == pytest.approx(
             lift[-1] / max(drag[-1], min_drag_mn) - initial
         ), "The return must equal the final ratio minus its chosen offset"

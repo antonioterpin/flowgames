@@ -77,23 +77,22 @@ uv run python -m experiments.foil_control.setup_v1.run \
 At each completed reward delivery, the potential is
 `Q = mean_lift / max(mean_drag, min_drag_mn)`, and reward is
 `Q - previous_Q`, starting from zero by default. The sum of rewards is the
-last scored potential, even when
-the agent skips an estimate or receives it repeatedly. The floor applies
+last scored potential, even when the agent skips an estimate or receives
+it repeatedly. The floor applies
 after averaging drag; negative individual readings remain in that mean.
 
 The `loadcell.force_mean` observation contains
 `[mean_lift_mn, mean_drag_mn, n_readings]`. Each published load-cell force
-pair has equal weight, independently of the agent polling rate. Means
-restart at episode start, and include all force pairs up to the last
-estimate used by a reward. They can differ slightly from means of the
-agent's sampled force observations. Fixed-rate sampling approximates a
-time average; irregularly spaced readings are not time-weighted.
+pair has equal weight, independently of the agent polling rate. After the
+final starting pose settles, the means are cleared and reset waits for
+`min_readings` fresh samples (default 30, about one second at 30 Hz).
+The episode starts with this estimate available. These warmup samples
+remain in the means alongside the episode samples, up to the last scored
+estimate. Fixed-rate sampling approximates a time average; irregularly
+spaced readings are not time-weighted.
 
-The reset observation earns zero reward; potentials before `min_readings`
-are zero. The first eligible delivery credits the accumulated potential,
-including warmup readings.
-If an episode ends before an eligible delivery, its return is zero; use
-an episode long enough to complete warmup. The denominator floor
+The reset observation earns zero reward. The first action credits the
+accumulated potential, including warmup readings. The denominator floor
 `reward.mean_lift_to_drag.min_drag_mn` defaults to 1 mN and must be finite
 and positive. Mean drag at or below the floor, including zero or negative
 values, uses the floor. Nonfinite force means still fail the run.
@@ -122,7 +121,7 @@ signal. Rewards and action presets are independent of these changes.
 |---|---|
 | `joint_angles` | Seven measured joint angles in degrees (motor feedback) |
 | `forces` | Lift and drag in mN |
-| `force_mean` | Episode mean lift and drag in mN, then the number of readings |
+| `force_mean` | Mean lift and drag in mN across warmup and the episode, then the number of readings |
 | `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
 | `flow` | Flow grid with two velocity channels |
 | `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |

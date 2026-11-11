@@ -36,16 +36,39 @@ def _rewards(
     )["mean_lift_to_drag"]
 
 
-def test_filter_resets_and_does_not_rewrite_published_estimates() -> None:
-    """Bootstrap discards reset samples and each output owns its values."""
+def test_filter_preserves_warmup_and_does_not_rewrite_estimates() -> None:
+    """Bootstrap retains warmup and each output owns its values."""
     estimate = force_mean_filter()
-    estimate([900, 100])
     np.testing.assert_array_equal(estimate(None), [0, 0, 0])
     first = estimate([10, 4])
     np.testing.assert_allclose(estimate([20, -2]), [15, 1, 2])
     np.testing.assert_array_equal(first, [10, 4, 1])
-    np.testing.assert_array_equal(estimate(None), [0, 0, 0])
+    np.testing.assert_array_equal(estimate(None), [15, 1, 2])
+    estimate = force_mean_filter()
     np.testing.assert_array_equal(estimate([30, 6]), [30, 6, 1])
+
+
+@pytest.mark.parametrize("subtract_initial", [False, True])
+def test_warmed_estimate_credits_the_first_action(
+    subtract_initial: bool,
+) -> None:
+    """Pre-episode samples contribute to the first action's potential."""
+    estimate = force_mean_filter()
+    for pair in [[12, 2], [18, 3], [24, 4]]:
+        estimate(pair)
+    state = FlowGamesEnvironmentState(
+        agents={Agents.AGENT_0: AgentState()},
+        latest_measurements={Topics.FORCE_MEAN: estimate(None)},
+        extra={f"{Topics.LOADCELL_FORCES}_reference": [4, 2]},
+    )
+    reward = _rewards(subtract_initial_potential=subtract_initial)
+    assert reward(state) == 0, "The reset observation must not consume credit"
+    state.agents[Agents.AGENT_0].n_observations = 1
+    state = state.update_latest_measure(Topics.FORCE_MEAN, estimate([10, 5]))
+    initial = 2 if subtract_initial else 0
+    assert reward(state) == pytest.approx(
+        32 / 7 - initial
+    ), "The first action earns the potential of warmup plus episode samples"
 
 
 @pytest.mark.parametrize("sample", [[1], [1, 2, 3], [np.nan, 2], [1, np.inf]])
@@ -239,6 +262,7 @@ def test_objective_wires_estimates_rewards_and_episode_lifecycle(
             overrides=[
                 f"agent={agent}",
                 "objective=mean_lift_to_drag",
+                "reward.mean_lift_to_drag.min_readings=7",
                 f"reward.mean_lift_to_drag.subtract_initial_potential={str(subtract_initial).lower()}",
             ],
         )
@@ -257,6 +281,12 @@ def test_objective_wires_estimates_rewards_and_episode_lifecycle(
         run.env_config["command_topics"][Nodes.FORCE_MEAN]
         == Topics.FORCE_MEAN_CMD
     ), "Reset the estimate each episode"
+    node, warmup = run.env_config["reset_spec"][-1][0]
+    assert node == Nodes.FORCE_MEAN, "Warm the filter after all pose settling"
+    assert warmup.command == "reset_filter_bank", "Clear prior force history"
+    assert warmup.data == {
+        "warmup_samples": 7
+    }, "Clear prior history and collect min_readings before every episode"
     assert run.agents_config.agents[Agents.AGENT_0].reward_spec == [
         Topics.FORCE_MEAN
     ], "Readiness requires the reward's producer"
