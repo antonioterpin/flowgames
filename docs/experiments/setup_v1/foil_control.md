@@ -75,10 +75,10 @@ uv run python -m experiments.foil_control.setup_v1.run \
 
 At each completed reward delivery, the potential is
 `Q = mean_lift / mean_drag`, and reward is `Q - previous_Q`, starting from
-zero. The sum of rewards is the last scored potential, even when the agent
-skips an estimate or receives it repeatedly. The denominator is the mean
-drag; negative individual drag readings remain in that mean. No individual
-ratio or reward is clipped.
+zero by default. The sum of rewards is the last scored potential, even when
+the agent skips an estimate or receives it repeatedly. The denominator is
+the mean drag; negative individual drag readings remain in that mean. No
+individual ratio or reward is clipped.
 
 The `loadcell.force_mean` observation contains
 `[mean_lift_mn, mean_drag_mn, n_readings]`. Each published load-cell force
@@ -89,7 +89,8 @@ agent's sampled force observations. Fixed-rate sampling approximates a
 time average; irregularly spaced readings are not time-weighted.
 
 The reset observation earns zero reward; potentials before `min_readings`
-are zero. The first eligible delivery credits the full ratio, including warmup readings.
+are zero. The first eligible delivery credits the accumulated potential,
+including warmup readings.
 If an episode ends before an eligible delivery, its return is zero; use
 an episode long enough to complete warmup. After warmup, mean drag must
 exceed `reward.mean_lift_to_drag.min_drag_mn` (default 1 mN). A smaller or
@@ -97,27 +98,17 @@ nonfinite mean fails the run instead of flooring an unreliable denominator.
 Set the threshold to zero only when any strictly positive mean drag is
 acceptable.
 
-Neutral reference collection still runs as configured. Its samples are
-excluded from the episode means: seeding the totals with a neutral baseline
-would change the final objective. Increase `min_readings` when the early
-episode estimate needs more evidence.
+Set `reward.mean_lift_to_drag.subtract_initial_potential=true` to credit
+improvement over the neutral potential:
+`return = final_mean_lift / final_mean_drag - neutral_mean_lift / neutral_mean_drag`.
+The neutral means are collected before each episode using
+`reference.topic=loadcell.forces` and `reference.duration`; those samples
+are excluded from the episode means. The offset is subtracted once, at the
+first eligible reward. Neutral mean drag must also exceed `min_drag_mn`.
 
-PPO and Dreamer automatically observe `force_mean` and `episode_time` with
-this objective, in addition to their usual inputs. Observation ablations
-still apply. Terminal notifications return zero reward so the last ratio
-change is counted once. Existing objectives retain their terminal behavior.
-
-Read `agent0/cumulative_reward` for the final ratio. The generic episode
-`score` remains mean reward per step, so it equals the final ratio divided
-by the episode's step count. Compare cumulative returns when episode
-lengths differ.
-
-The identity concerns the **undiscounted** reward sum. PPO and Dreamer keep
-their existing discounts; a discounted return weights later corrections
-less and is not exactly this ratio. This preset does not change learner
-return estimation. Use the cumulative return to evaluate the intended
-objective, and align the learner's discounting when exact optimization of
-the finite-episode ratio is required.
+Read `agent0/cumulative_reward` for the final ratio, or its improvement
+over neutral when the offset is enabled. The generic episode `score` is
+this return divided by the episode's step count.
 
 ## Observation ablations for learning agents
 
@@ -316,7 +307,7 @@ BEACON to optimize its episode mean:
 | Mode | Reward at each observation |
 |---|---|
 | `lift_to_drag` | The measured L/D ratio. |
-| `mean_lift_to_drag` | Change in the ratio of episode mean forces; the cumulative reward is the last eligible ratio. |
+| `mean_lift_to_drag` | Change in the ratio of episode mean forces, optionally offset by the neutral ratio. |
 | `lift_max` | Measured lift in mN. |
 | `drag_min` | Negative measured drag in mN, so maximizing reward minimizes drag. |
 | `lift_to_drag_std_min` | Negative rolling L/D standard deviation, so maximizing reward minimizes fluctuations. |

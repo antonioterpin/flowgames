@@ -271,6 +271,22 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         raise ValueError(
             f"Unknown foil reward mode {mode!r}; select objective=<name>"
         )
+    reset_home = agent_type != "ldmax_analysis"
+    reference = config["reference"] if reset_home else None
+    if (
+        mode == "mean_lift_to_drag"
+        and config["reward"]
+        .get("mean_lift_to_drag", {})
+        .get("subtract_initial_potential", False)
+        and (
+            not isinstance(reference, Mapping)
+            or reference.get("topic") != Topics.LOADCELL_FORCES
+        )
+    ):
+        raise ValueError(
+            "reward.mean_lift_to_drag.subtract_initial_potential requires "
+            "neutral reference collection with reference.topic=loadcell.forces"
+        )
     max_episodes = int(agent["max_episodes"])
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
@@ -319,7 +335,6 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         agent_config["env_wrapper_config"]["repeat_terminal_reward"] = False
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
-    reset_home = agent_type != "ldmax_analysis"
     reset_settle_s = float(config["reset_settle_s"])
     if agent_type == "ldmax_analysis":
         max_episodes = int(agent["budget"])
@@ -359,7 +374,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=reset_settle_s,
-            reference=config["reference"] if reset_home else None,
+            reference=reference,
             reset_home=reset_home,
             network_camera=network_camera is not None,
             reset_foil_targets=(

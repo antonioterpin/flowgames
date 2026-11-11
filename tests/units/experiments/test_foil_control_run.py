@@ -1627,8 +1627,10 @@ def test_removed_reward_modes_fail_before_startup(
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("subtract_initial", [False, True])
 def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
     tmp_path: Path,
+    subtract_initial: bool,
 ) -> None:
     """Episode resets preserve the force-ratio return in simulation."""
     run_dir = _run_in_simulation(
@@ -1637,20 +1639,25 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
         "agent.max_episodes=2",
         "objective=mean_lift_to_drag",
         "reward.mean_lift_to_drag.min_readings=5",
+        f"reward.mean_lift_to_drag.subtract_initial_potential={str(subtract_initial).lower()}",
         "+simulation.sim_params.aero_model=constant",
         "+simulation.sim_params.cl=0.5",
         "+simulation.sim_params.cd=0.1",
     )
     metrics: dict[int, dict[str, list[float]]] = {}
+    references: list[list[float]] = [[], []]
     for line in (run_dir / "log.jsonl").read_text().splitlines():
         event = json.loads(line)
         scope = event.get("scope", "")
         payload = event.get("payload")
+        if event.get("kind") != "metric" or not isinstance(payload, dict):
+            continue
+        for component in range(2):
+            key = f"data_collection/loadcell.forces_reference_{component}"
+            if key in payload:
+                references[component].append(payload[key])
         if not (
-            scope.startswith("flowgames.episode")
-            and scope.endswith(".agent0")
-            and event.get("kind") == "metric"
-            and isinstance(payload, dict)
+            scope.startswith("flowgames.episode") and scope.endswith(".agent0")
         ):
             continue
         episode = int(scope.split(".")[1].removeprefix("episode"))
@@ -1658,7 +1665,10 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
         for key, value in payload.items():
             values.setdefault(key, []).append(value)
     assert set(metrics) == {0, 1}, "Both episodes must complete"
-    for values in metrics.values():
+    assert all(
+        len(component) == 2 for component in references
+    ), "Collect fresh neutral lift and drag before each episode"
+    for episode, values in metrics.items():
         rewards = values["agent0/reward"]
         lift = values["agent0/loadcell.force_mean_0"]
         drag = values["agent0/loadcell.force_mean_1"]
@@ -1672,10 +1682,15 @@ def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
         assert count[-1] > max(
             5, count[0]
         ), "Each episode collects fresh samples"
+        initial = (
+            references[0][episode] / references[1][episode]
+            if subtract_initial
+            else 0.0
+        )
         assert sum(rewards) == pytest.approx(
-            lift[-1] / drag[-1]
-        ), "The logged return must equal the final ratio of force means"
-        assert sum(rewards) == pytest.approx(
+            lift[-1] / drag[-1] - initial
+        ), "The return must equal the final ratio minus its chosen offset"
+        assert lift[-1] / drag[-1] == pytest.approx(
             5.0, abs=0.1
         ), "The ratio agrees with the constant simulated lift/drag coefficients"
         assert values["agent0/cumulative_reward"][-1] == pytest.approx(

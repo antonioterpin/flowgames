@@ -31,11 +31,38 @@ def _forces(state: FlowGamesEnvironmentState) -> tuple[float, float]:
     return lift, drag
 
 
-def _mean_lift_to_drag(
-    state: FlowGamesEnvironmentState, *, min_readings: int, min_drag_mn: float
+def _initial_potential(
+    state: FlowGamesEnvironmentState, *, min_drag_mn: float
 ) -> float:
-    """Make cumulative reward equal the latest eligible ratio of means."""
+    """Read the neutral force ratio collected before this episode."""
+    reference = np.asarray(
+        state.extra.get(f"{Topics.LOADCELL_FORCES}_reference"), dtype=float
+    )
+    if reference.shape != (2,) or not np.isfinite(reference).all():
+        raise ValueError("Mean L/D needs a finite neutral force reference")
+    lift, drag = reference
+    if drag <= min_drag_mn:
+        raise ValueError(
+            f"Mean L/D needs neutral mean drag > {min_drag_mn} mN; "
+            f"got {drag} mN"
+        )
+    return float(lift / drag)
+
+
+def _mean_lift_to_drag(
+    state: FlowGamesEnvironmentState,
+    *,
+    min_readings: int,
+    min_drag_mn: float,
+    subtract_initial_potential: bool,
+) -> float:
+    """Credit the eligible ratio, optionally relative to the neutral ratio."""
     agent = state.agents[Agents.AGENT_0]
+    initial = (
+        _initial_potential(state, min_drag_mn=min_drag_mn)
+        if subtract_initial_potential
+        else 0.0
+    )
     potential = 0.0
     if agent.n_observations:
         values = np.asarray(
@@ -57,7 +84,7 @@ def _mean_lift_to_drag(
                     f"Mean L/D needs mean drag > {min_drag_mn} mN; "
                     f"got {drag} mN after {int(count)} readings"
                 )
-            potential = float(lift / drag)
+            potential = float(lift / drag) - initial
     return potential - agent.cumulative_reward
 
 
@@ -75,6 +102,7 @@ def build_reward_fns(
     settings = config.get("mean_lift_to_drag", {})
     min_readings = settings.get("min_readings", 30)
     min_drag = settings.get("min_drag_mn", DRAG_FLOOR_MN)
+    subtract_initial = settings.get("subtract_initial_potential", False)
     if (
         isinstance(min_readings, bool)
         or not isinstance(min_readings, int)
@@ -88,7 +116,15 @@ def build_reward_fns(
             "reward.mean_lift_to_drag.min_drag_mn must be finite "
             "and nonnegative"
         )
+    if not isinstance(subtract_initial, bool):
+        raise ValueError(
+            "reward.mean_lift_to_drag.subtract_initial_potential "
+            "must be a bool"
+        )
     rewards["mean_lift_to_drag"] = partial(
-        _mean_lift_to_drag, min_readings=min_readings, min_drag_mn=min_drag
+        _mean_lift_to_drag,
+        min_readings=min_readings,
+        min_drag_mn=min_drag,
+        subtract_initial_potential=subtract_initial,
     )
     return rewards
