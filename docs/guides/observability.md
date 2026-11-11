@@ -104,6 +104,9 @@ For example, local PIV pairs are stored losslessly as
 episode, timestamp, and path. Existing files overwritten by older runs cannot
 be recovered by this naming change; newly started processes use the new paths.
 
+To browse a saved run without W&B, with its camera files and search trials,
+use the [run viewer](run-viewer.md).
+
 ### Why this matters
 
 Active flow control produces *counter-intuitive dynamics*. A control action can

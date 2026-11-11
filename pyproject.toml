@@ -17,6 +17,7 @@ include = ["flowgames*"]
 [tool.setuptools.package-data]
 "flowgames.dashboard" = ["templates/*.html", "static/*"]
 "flowgames.viewer" = ["templates/*.html", "static/*"]
+"flowgames.run_viewer" = ["static/*"]
 
 [project]
 name = "flowgames"
@@ -138,6 +139,7 @@ Issues = "https://github.com/antonioterpin/flowgames/issues"
 
 [project.scripts]
 flowgames-dashboard = "flowgames.dashboard.app:main"
+flowgames-run-viewer = "flowgames.run_viewer.server:main"
 flowgames-myactuator = "flowgames.actuation.myactuator.hw.cli.cli:main"
 flowgames-myactuator-test = "flowgames.diagnostics:myactuator_test"
 flowgames-myactuator-benchmark = "flowgames.diagnostics:myactuator_benchmark"
