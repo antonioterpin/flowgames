@@ -67,6 +67,7 @@ def build_env_config(
     reference: Mapping[str, Any] | None = None,
     observe_flow: bool = False,
     force_mean: bool = False,
+    force_mean_warmup_readings: int = 0,
 ) -> dict[str, Any]:
     """Build the env config (reset_spec + metadata) for foil_control.
 
@@ -85,7 +86,8 @@ def build_env_config(
         reference: Topic and duration in seconds for a zero-command baseline;
             None skips collection. The mean is stored as <topic>_reference.
         observe_flow: Include the vision node in episode lifecycle commands.
-        force_mean: Reset cumulative force estimates at episode start.
+        force_mean: Reset cumulative force estimates after settling.
+        force_mean_warmup_readings: Fresh readings required before starting.
 
     Returns:
         The env config dict with ``reset_spec``, command topics, and run
@@ -158,6 +160,17 @@ def build_env_config(
         command_topics[Nodes.VISION] = Topics.VISION_CMD
     if force_mean:
         command_topics[Nodes.FORCE_MEAN] = Topics.FORCE_MEAN_CMD
+        reset_spec.append(
+            [
+                (
+                    Nodes.FORCE_MEAN,
+                    FlowGamesCmd(
+                        command="reset_filter_bank",
+                        data={"warmup_samples": force_mean_warmup_readings},
+                    ),
+                )
+            ]
+        )
     return {
         "env_node_name": Nodes.ENV,
         "command_topics": command_topics,

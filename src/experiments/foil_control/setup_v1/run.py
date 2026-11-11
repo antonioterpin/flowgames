@@ -389,6 +389,13 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propellers=propellers,
             observe_flow=vision_config is not None,
             force_mean=force_mean,
+            force_mean_warmup_readings=(
+                config["reward"]
+                .get("mean_lift_to_drag", {})
+                .get("min_readings", 30)
+                if mode == "mean_lift_to_drag"
+                else 0
+            ),
         ),
         agents_config=agents_config,
         reward_fns=reward_fns,

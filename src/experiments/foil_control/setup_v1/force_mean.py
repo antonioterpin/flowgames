@@ -9,8 +9,8 @@ import numpy as np
 def force_mean_filter() -> Callable[[Any], np.ndarray]:
     """Create a filter publishing [mean lift, mean drag, sample count].
 
-    Every input force pair has equal weight. None clears the history at
-    episode start; reset-time reference samples never seed these means.
+    Every input force pair has equal weight. None returns the current
+    estimate so episode startup preserves warmup. Recreate to clear history.
 
     Returns:
         A callable accepting finite lift/drag pairs in mN or None.
@@ -20,10 +20,7 @@ def force_mean_filter() -> Callable[[Any], np.ndarray]:
 
     def update(value: Any) -> np.ndarray:
         nonlocal count
-        if value is None:
-            count = 0
-            mean.fill(0.0)
-        else:
+        if value is not None:
             pair = np.asarray(value, dtype=float)
             if pair.shape != (2,) or not np.isfinite(pair).all():
                 raise ValueError("Force means require finite lift and drag")

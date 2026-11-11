@@ -18,6 +18,12 @@ This launcher runs a FilterBankPublisher that:
 - On `start_episode`, the node calls `filter_fn(None)` to bootstrap an initial value and publishes it at episode start.
 - Filter reset is explicit: the environment must send `FlowGamesCmd(command="reset_filter_bank")` on the node command topic.
 
+Set the reset command's `data={"warmup_samples": 30}` to wait for 30 fresh,
+successfully processed, non-`None` inputs before the node reports ready.
+The default is zero, which reports ready immediately. To retain this
+history at episode start, the filter should return its current estimate
+when called with `None`.
+
 ### Config keys
 
 #### Required
@@ -51,6 +57,8 @@ def build_filter():
 
     def ema(x):
         nonlocal y
+        if x is None:
+            return y
         y = x if y is None else alpha * x + (1.0 - alpha) * y
         return y
 
