@@ -45,6 +45,7 @@ These are the keys in `REQUIRED_CONFIG_KEYS` (`src/flowgames/vision/utils.py`); 
     one full interval after completion. Overdue full tensors are never replayed.
   - Use `null` / `None` to disable full payload logging.
 - `log_full_wandb` (bool): Whether the full payloads also reach W&B. False emits them on the `flowgames_payloads` scope tree (`flowgames.logging.PAYLOAD_SCOPE`), which is recorded by the run's local storage handler (`experiments.shared.run_storage`).
+- `video` (dict, optional): Per-episode PIV video (`flowgames.vision.episode_video`). With `enabled`, the camera worker keeps every `decimation`-th camera frame (default 2, frame A of each pair) of an episode in memory and, when the episode stops, encodes them with FFmpeg into `<dir>/<episode>.mp4`, downscaled by `scale` (default 0.5), then frees them. `dir` is set by the experiment.
 - `image_topic` / `flow_topic` / `seeding_density_topic`: Output topics for published streams.
 - `first_image_pair_timeout_s` (float): Maximum time to wait for the first
   valid pair before reporting `fatal`. The wait also exits on

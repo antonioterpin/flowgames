@@ -25,6 +25,7 @@ from flowgames.logging import (
     get_loggers,
 )
 from flowgames.vision.camera import get_camera, get_camera_config_from_dict
+from flowgames.vision.episode_video import EpisodeVideo
 from flowgames.vision.estimators import make_flow_estimator
 from flowgames.vision.utils import ensure_shape
 
@@ -113,6 +114,9 @@ class ImagePublisher(ComponentNode):
         )
         self.camera = get_camera(camera_config=camera_config)
         self.camera.register_callbacks(self)
+        self._episode_video = self._build_episode_video(
+            float(camera_config.frame_rate)
+        )
 
         # Published shapes: explicit config values win; the defaults come
         # from what the run delivers -- the selected camera's frame for the
@@ -255,6 +259,9 @@ class ImagePublisher(ComponentNode):
                 self._latest_image_pair = (image1, image2)
                 self._frame_seq += 1
                 self._last_acquisition_error = None
+            # The same arrays also feed the episode's PIV video, if any.
+            if self._episode_video is not None:
+                self._episode_video.add_pair(image1, image2)
 
         self._camera_running = False
 
@@ -940,6 +947,53 @@ class ImagePublisher(ComponentNode):
 
         except Exception as e:
             self._summary_logger.error(f"Failed to stop ImagePublisher: {e}")
+
+        # The worker has stopped feeding it: save the open clip, if any.
+        if self._episode_video is not None:
+            self._episode_video.close()
+
+    def _build_episode_video(self, camera_fps: float) -> EpisodeVideo | None:
+        """The per-episode PIV video the ``video`` config enables, or None.
+
+        Args:
+            camera_fps: The camera's frame rate.
+
+        Returns:
+            The video, or None when it is not enabled.
+
+        Raises:
+            ValueError: If the video is enabled without ``video.dir``.
+        """
+        video = dict(self.config.get("video") or {})
+        if not video.get("enabled", False):
+            return None
+        if not video.get("dir"):
+            raise ValueError(
+                "The PIV video needs video.dir, the folder the experiment "
+                "records into, and this experiment does not set it."
+            )
+        return EpisodeVideo(
+            video_dir=str(video["dir"]),
+            decimation=video.get("decimation", 2),
+            scale=float(video.get("scale", 0.5)),
+            camera_fps=camera_fps,
+            logger=self._summary_logger,
+        )
+
+    def on_cmd(self, cmd_dict: dict) -> None:
+        """Handle a command, opening and closing the PIV video's clips.
+
+        Args:
+            cmd_dict: The command, as received.
+        """
+        super().on_cmd(cmd_dict)
+        if self._episode_video is None:
+            return
+        command = cmd_dict.get("command")
+        if command == "start_episode":
+            self._episode_video.start(self.episode_number)
+        elif command == "stop_episode":
+            self._episode_video.stop()
 
     def _on_cmd(self, cmd: FlowGamesCmd) -> None:
         """Handle image-publisher specific commands.
