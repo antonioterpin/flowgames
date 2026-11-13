@@ -471,3 +471,55 @@ def test_piv_video_runs_the_camera_for_zeroed_flow() -> None:
         "flow"
     ], "Zeroed flow must not be estimated for the video."
     assert vision["video"]["enabled"], "The video must still be recorded."
+
+
+@pytest.mark.parametrize(
+    ("forces", "ratio"),
+    [([10.0, 2.0], 5.0), ([3.0, 0.2], 3.0), ([3.0, -1.0], 3.0)],
+)
+def test_lift_to_drag_follows_the_force_reading(
+    forces: list[float], ratio: float
+) -> None:
+    """L/D comes from the same reading as lift and drag, drag floored."""
+    inputs = FoilObservations(("joint_angles", "forces", "lift_to_drag"))
+    sensors = {
+        Topics.FOIL_JOINT_ANGLES: np.arange(7),
+        Topics.LOADCELL_FORCES: np.array(forces),
+    }
+    result = inputs(sensors, 0, {})
+    np.testing.assert_allclose(result["loadcell.lift_to_drag"], [ratio])
+    assert (
+        result["loadcell.lift_to_drag"].shape
+        == inputs.shapes["loadcell.lift_to_drag"]
+    ), "The derived ratio must match its advertised shape."
+    assert inputs.sources == [
+        Topics.FOIL_JOINT_ANGLES,
+        Topics.LOADCELL_FORCES,
+    ], "L/D needs no sensor beyond the load cell's forces."
+
+
+@pytest.mark.parametrize(
+    "objective",
+    [
+        ["objective=lift_to_drag"],
+        [
+            "objective=mean_lift_to_drag",
+            "agent.remove_observations=[force_mean,episode_time]",
+        ],
+    ],
+)
+def test_lift_to_drag_extends_joint_feedback_and_forces(
+    objective: list[str],
+) -> None:
+    """The policy sees [joint feedback, lift, drag, lift/drag]."""
+    run = _run(
+        "agent=dreamer", "agent.add_observations=[lift_to_drag]", *objective
+    )
+    wrapper = run.process_configs[Agents.AGENT_0]["config"][
+        "env_wrapper_config"
+    ]
+    assert list(wrapper["obs_shapes"].items()) == [
+        (Topics.FOIL_JOINT_ANGLES, (7,)),
+        (Topics.LOADCELL_FORCES, (2,)),
+        ("loadcell.lift_to_drag", (1,)),
+    ], f"L/D must follow the default inputs, got {wrapper['obs_shapes']}"

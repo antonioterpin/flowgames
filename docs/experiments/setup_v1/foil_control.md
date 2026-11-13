@@ -123,6 +123,7 @@ signal. Rewards and action presets are independent of these changes.
 | `forces` | Lift and drag in mN |
 | `force_mean` | Mean lift and drag in mN across warmup and the episode, then the number of readings |
 | `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
+| `lift_to_drag` | Lift divided by drag from the same reading, drag floored at 1 mN (the per-step L/D reward's ratio); `agent.add_observations=[lift_to_drag]` gives `[joint feedback, lift, drag, lift/drag]` |
 | `flow` | Flow grid with two velocity channels |
 | `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |
 | `previous_action` | Seven normalized commands from the previous step, before actuator mapping, offset, clipping or wall correction |
