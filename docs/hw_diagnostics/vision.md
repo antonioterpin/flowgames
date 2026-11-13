@@ -45,6 +45,42 @@ git-ignored `local.yaml` ([local configuration](local-config.md)); the
 committed `configs/vision.yaml` carries a `null` sentinel, and the port number
 is not stable across replug anyway.
 
+### Several cameras -- pick the PIV one
+
+With more than one Basler camera attached, the driver would open whichever
+pypylon lists first. Name the PIV camera by model or serial in `local.yaml`
+(`camera_optolution.camera_config.camera_id`); the experiments, this
+diagnostic and the calibration all open that one, and a `camera_id` that
+matches nothing refuses to start. List what is attached:
+
+```bash
+uv run --no-sync python -c "from pypylon import pylon; \
+    [print(d.GetModelName(), d.GetSerialNumber()) \
+     for d in pylon.TlFactory.GetInstance().EnumerateDevices()]"
+```
+
+### LED in place of the laser
+
+An LED strobe wired to the camera's Line1 (flash A) and Line2 (flash B)
+can replace the laser, with everything downstream unchanged. Set, in
+`local.yaml` under `camera_optolution.camera_config`:
+
+```yaml
+illumination: led
+triggered_mode: false
+camera_id: "40666719" # the daA1440-220um, if another camera is attached
+```
+
+The camera then free-runs at `frame_rate` and fires the LED itself, on every
+other frame: flash A ends as frame A's exposure closes and flash B follows
+`laser_interf` µs later, inside frame B -- where the laser's pulse pair fell.
+Each pulse is `led_pulse_us` long (default 1000). The timers are the
+counter/timer flash sync of the PIV toolchain (`repo_PIV`,
+`apps/02_acquisition.py`), so the pulse separation is set in the camera and
+does not jitter. Frames still pair as consecutive grabs; the stream starts
+on frame A. A `laser_interf` that would move a pulse out of its frame is
+refused at startup.
+
 ---
 
 ## Diagnostic: `flowgames-vision`
@@ -82,7 +118,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
 
 | Flag | Effect |
 |---|---|
-| `--detect-port` | probe candidate USB ports with DISABLE; never fires it |
+| `--detect-port` | probe candidate USB ports with DISABLE; never fires it (ignored with `illumination: led`) |
 | `--store-viz N` | grab mode: store N image pairs to `results/` |
 | `--flow` | live flow + seeding dashboard |
 | `--config PATH` | vision config YAML (defaults to the copy next to the script) |

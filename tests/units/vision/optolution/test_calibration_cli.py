@@ -486,3 +486,37 @@ def test_base_and_final_crop_outlines(
         atol=1e-5,
         err_msg="Crop outline must map to the final output boundary.",
     )
+
+
+def test_calibration_opens_the_local_camera(
+    capture: tuple[Path, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """The machine's camera_id in local.yaml picks the camera to calibrate."""
+    config, _ = capture
+    local = tmp_path / "local.yaml"
+    local.write_text(
+        "camera_optolution:\n  camera_config:\n    camera_id: '40666719'\n"
+    )
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+    seen: list[dict] = []
+
+    def parse(camera: dict) -> TriggeredCameraConfig:
+        seen.append(camera)
+        return TriggeredCameraConfig(
+            triggered_mode=False, image_width=None, image_height=None
+        )
+
+    monkeypatch.setattr(calibration, "get_camera_config_from_dict", parse)
+    monkeypatch.setattr(sys, "argv", ["flowgames-calibrate"])
+    monkeypatch.setattr(calibration.plt, "show", MagicMock())
+
+    calibration.main()
+
+    assert (
+        seen[0]["camera_id"] == "40666719"
+    ), f"The local camera_id must reach the camera, got {seen}"
+    assert (
+        "camera_id" not in yaml.safe_load(config.read_text())["camera_config"]
+    ), "The machine's camera must not be written into the shared config."

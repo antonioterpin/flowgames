@@ -191,3 +191,30 @@ def test_legacy_camera_geometry_defaults() -> None:
         0,
         0,
     ), "Explicit zero offsets must retain the sensor origin."
+
+
+def test_led_illumination_free_runs_the_camera() -> None:
+    """The camera fires the LED itself, so no external line triggers frames."""
+    with pytest.raises(ValueError, match="triggered_mode"):
+        TriggeredCameraConfig(illumination="led", triggered_mode=True)
+    config = TriggeredCameraConfig(illumination="led", triggered_mode=False)
+    assert (
+        config.illumination == "led"
+    ), "A free-running camera must accept LED illumination."
+    assert (
+        TriggeredCameraConfig().illumination == "laser"
+    ), "Existing configurations must keep the laser by default."
+
+
+def test_unknown_illumination_is_rejected() -> None:
+    """Only the laser and the camera-fired LED are supported."""
+    with pytest.raises(ValueError, match="illumination"):
+        TriggeredCameraConfig(illumination="torch", triggered_mode=False)
+
+
+def test_led_pulse_must_be_positive() -> None:
+    """A zero-length LED pulse would leave every frame dark."""
+    with pytest.raises(ValueError, match="led_pulse_us"):
+        TriggeredCameraConfig(
+            illumination="led", triggered_mode=False, led_pulse_us=0
+        )

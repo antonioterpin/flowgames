@@ -6,11 +6,15 @@ Importing the camera driver requires the optional vendor acquisition SDK.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
 import pytest
 
 from flowgames.vision.camera import TriggeredCameraConfig
+
+if TYPE_CHECKING:
+    from flowgames.vision.optolution.hw.camera import OptolutionCamera
 
 optolution = pytest.importorskip("flowgames.vision.optolution.hw.camera")
 
@@ -127,3 +131,224 @@ def test_set_pixel_format_logs_available_values_after_sdk_error(
     assert logger.error.call_args_list[-1].args[0] == (
         "Available pixel formats: ['Mono8']"
     ), "The recovery log must name the formats accepted by the camera."
+
+
+ATTACHED = [("daA1920-160um", "40304517"), ("daA1440-220um", "40666719")]
+
+
+def test_select_camera_matches_model_or_serial() -> None:
+    """A model name or a serial picks one camera out of several."""
+    assert (
+        optolution.select_camera(ATTACHED, "daA1440-220um") == 1
+    ), "A model name must select that model."
+    assert (
+        optolution.select_camera(ATTACHED, 40304517) == 0
+    ), "A serial read by YAML as an int must still match."
+    assert (
+        optolution.select_camera(ATTACHED, None) == 0
+    ), "No selector must keep opening the first camera listed."
+
+
+def test_select_camera_refuses_a_missing_camera() -> None:
+    """A wrong camera streams happily, so a missing one must not start."""
+    with pytest.raises(LookupError, match="daA1920-160um"):
+        optolution.select_camera(ATTACHED[:1], "daA1440-220um")
+    with pytest.raises(LookupError, match="No camera"):
+        optolution.select_camera([], None)
+
+
+# 60 fps with the driver's exposure formula: the frame period less 44 us.
+PERIOD_US = 1e6 / 60
+EXPOSURE_US = 16622
+
+
+def test_led_pulses_straddle_the_frame_boundary_like_the_laser() -> None:
+    """Flash A closes frame A; flash B follows laser_interf later in B."""
+    timer1, timer2 = optolution.led_timer_delays_us(
+        EXPOSURE_US, PERIOD_US, interf_us=2500, pulse_us=1000
+    )
+    assert timer1 == EXPOSURE_US - 1000, "Flash A must end as frame A closes."
+    assert timer2 - timer1 == 2500, "The pulses must be laser_interf apart."
+    assert timer2 >= PERIOD_US, "Flash B must fall inside frame B."
+
+
+@pytest.mark.parametrize("interf_us", [1000, 20000])
+def test_led_pulses_outside_their_frames_are_rejected(interf_us: int) -> None:
+    """A separation that moves flash B out of frame B is refused."""
+    with pytest.raises(ValueError, match="laser_interf"):
+        optolution.led_timer_delays_us(
+            EXPOSURE_US, PERIOD_US, interf_us=interf_us, pulse_us=1000
+        )
+
+
+class _Node:
+    """One GenICam node of the fake camera; writes land in its log."""
+
+    Min, Max, Inc = 0, 4096, 4
+
+    def __init__(self, log: list, name: str, value: object = 0) -> None:
+        self._log, self._name, self._value = log, name, value
+
+    @property
+    def Value(self) -> object:  # noqa: N802 - the SDK's node property
+        return self._value
+
+    @Value.setter
+    def Value(self, value: object) -> None:  # noqa: N802 - SDK name
+        self.SetValue(value)
+
+    def SetValue(self, value: object) -> None:  # noqa: N802 - SDK name
+        self._log.append((self._name, value))
+        self._value = value
+
+    def GetValue(self) -> object:  # noqa: N802 - SDK name
+        return self._value
+
+    def Execute(self) -> None:  # noqa: N802 - SDK name
+        self._log.append((self._name, "Execute"))
+
+
+class _FakeCamera:
+    """Records every node write and call in order."""
+
+    def __init__(self, model: str) -> None:
+        self.log: list = []
+        self._nodes = {"ResultingFrameRate": _Node(self.log, "", 60.0)}
+        self.model = model
+
+    def __getattr__(self, name: str) -> _Node:
+        return self._nodes.setdefault(name, _Node(self.log, name))
+
+    def GetNodeMap(self) -> SimpleNamespace:  # noqa: N802 - SDK name
+        return SimpleNamespace(GetNode=lambda _name: None)
+
+    def GetDeviceInfo(self) -> SimpleNamespace:  # noqa: N802 - SDK name
+        return SimpleNamespace(GetModelName=lambda: self.model)
+
+    def Open(self) -> None:  # noqa: N802 - SDK name
+        self.log.append(("Open", None))
+
+    def StartGrabbing(self) -> None:  # noqa: N802 - SDK name
+        self.log.append(("StartGrabbing", None))
+
+    def RetrieveResult(  # noqa: N802 - SDK name
+        self, _timeout: int, _handling: object
+    ) -> SimpleNamespace:
+        self.log.append(("RetrieveResult", None))
+        return SimpleNamespace(
+            Release=lambda: self.log.append(("Release", None))
+        )
+
+
+def _open(
+    monkeypatch: pytest.MonkeyPatch, **overrides: object
+) -> tuple[OptolutionCamera, _FakeCamera]:
+    """Construct the driver over fake attached cameras."""
+    infos = [
+        SimpleNamespace(
+            GetModelName=lambda m=m: m, GetSerialNumber=lambda s=s: s
+        )
+        for m, s in ATTACHED
+    ]
+    opened: list[_FakeCamera] = []
+
+    def instant_camera(info: SimpleNamespace) -> _FakeCamera:
+        opened.append(_FakeCamera(info.GetModelName()))
+        return opened[-1]
+
+    factory = SimpleNamespace(
+        EnumerateDevices=lambda: infos, CreateDevice=lambda info: info
+    )
+    monkeypatch.setattr(
+        optolution,
+        "pylon",
+        SimpleNamespace(
+            TlFactory=SimpleNamespace(GetInstance=lambda: factory),
+            InstantCamera=instant_camera,
+            TimeoutHandling_ThrowException=None,
+        ),
+    )
+    config = _triggered_cfg(
+        frame_rate=60,
+        image_width=1156,
+        image_height=904,
+        offset_x=172,
+        offset_y=168,
+        **overrides,
+    )
+    return optolution.OptolutionCamera(config), opened[-1]
+
+
+def test_led_camera_fires_the_led_from_its_own_timers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Counter1 halves the frames; Timer1/Timer2 drive Line1/Line2."""
+    camera, fake = _open(
+        monkeypatch,
+        triggered_mode=False,
+        illumination="led",
+        camera_id="40666719",
+        laser_interf=2500,
+        led_pulse_us=1000,
+    )
+    assert fake.model == "daA1440-220um", "camera_id must pick the camera."
+    assert camera.laser is None, "The LED needs no laser."
+    timer1 = EXPOSURE_US - 1000
+    expected = [
+        ("CounterSelector", "Counter1"),
+        ("CounterEventSource", "ExposureStart"),
+        ("CounterTriggerSource", "Off"),
+        ("CounterDuration", 2),
+        ("CounterResetSource", "Counter1End"),
+        ("TimerSelector", "Timer1"),
+        ("TimerTriggerSource", "Counter1Active"),
+        ("TimerDuration", 1000),
+        ("TimerDelay", timer1),
+        ("TimerSelector", "Timer2"),
+        ("TimerTriggerSource", "Counter1Active"),
+        ("TimerDuration", 1000),
+        ("TimerDelay", timer1 + 2500),
+        ("LineSelector", "Line1"),
+        ("LineMode", "Output"),
+        ("LineSource", "Timer1Active"),
+        ("LineSelector", "Line2"),
+        ("LineMode", "Output"),
+        ("LineSource", "Timer2Active"),
+    ]
+    start = fake.log.index(expected[0])
+    assert (
+        fake.log[start : start + len(expected)] == expected
+    ), f"The flash sync must be configured in order, got {fake.log[start:]}"
+    assert (
+        "StartGrabbing",
+        None,
+    ) not in fake.log, "Frames must not stream before start()."
+
+    fake.log.clear()
+    camera.start()
+    assert fake.log == [
+        ("CounterSelector", "Counter1"),
+        ("CounterResetSource", "SoftwareSignal1"),
+        ("SoftwareSignalSelector", "SoftwareSignal1"),
+        ("SoftwareSignalPulse", "Execute"),
+        ("CounterResetSource", "Counter1End"),
+        ("StartGrabbing", None),
+        ("RetrieveResult", None),
+        ("Release", None),
+    ], f"start() must open the stream on frame A, got {fake.log}"
+
+
+def test_laser_camera_streams_on_construction_without_led_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The laser path is unchanged: no timers, grabbing starts at once."""
+    _, fake = _open(monkeypatch, triggered_mode=False)
+    assert fake.model == "daA1920-160um", "No camera_id opens the first one."
+    names = {name for name, _ in fake.log}
+    assert (
+        "StartGrabbing" in names
+    ), "The laser camera must stream on construction."
+    assert not names & {
+        "TimerSelector",
+        "LineSource",
+    }, "The laser path must not drive the camera's output lines."
