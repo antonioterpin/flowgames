@@ -18,7 +18,9 @@ class TriggeredCameraConfig(CameraConfig):
     (flash A) and Line2 (flash B) itself, ``led_pulse_us`` long and
     ``laser_interf`` apart, where the laser's pulses fell.
     ``camera_id`` (a model name or a serial) picks the camera when several
-    are attached; unset opens the first one listed.
+    are attached; unset opens the first one listed. ``gain`` (dB) fixes the
+    camera's gain with auto gain off; unset leaves the gain as the camera
+    has it.
     """
 
     detect_laser_port: bool = False
@@ -31,6 +33,7 @@ class TriggeredCameraConfig(CameraConfig):
     illumination: str = "laser"
     led_pulse_us: int = 1000
     camera_id: str | int | None = None
+    gain: float | None = None
 
     def __post_init__(self) -> None:
         """Validate the triggered camera configuration."""
@@ -48,3 +51,8 @@ class TriggeredCameraConfig(CameraConfig):
             )
         if not isinstance(self.led_pulse_us, int) or self.led_pulse_us <= 0:
             raise ValueError("'led_pulse_us' must be a positive integer.")
+        if self.gain is not None and (
+            isinstance(self.gain, bool)
+            or not isinstance(self.gain, int | float)
+        ):
+            raise ValueError("'gain' must be a number of dB, or unset.")

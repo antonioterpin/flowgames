@@ -218,3 +218,13 @@ def test_led_pulse_must_be_positive() -> None:
         TriggeredCameraConfig(
             illumination="led", triggered_mode=False, led_pulse_us=0
         )
+
+
+def test_gain_is_optional_and_numeric() -> None:
+    """Unset leaves the camera's gain alone; a value must be a number."""
+    assert (
+        TriggeredCameraConfig().gain is None
+    ), "Existing configurations must not change the camera's gain."
+    assert TriggeredCameraConfig(gain=3).gain == 3, "An int gain is valid."
+    with pytest.raises(ValueError, match="gain"):
+        TriggeredCameraConfig.from_config({"gain": "high"})

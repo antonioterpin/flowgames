@@ -252,6 +252,8 @@ class OptolutionCamera(Camera):
             config.frame_rate, config.pixel_format
         )
         self.camera.ExposureTime.SetValue(exposure_time)
+        if config.gain is not None:
+            self._set_gain(config.gain)
         self._configure_acquisition(config.frame_rate, config.triggered_mode)
 
         self.camera.MaxNumBuffer.Value = config.buffer_size
@@ -319,6 +321,27 @@ class OptolutionCamera(Camera):
                 )
             laser_port = detected[0]
         return Laser(laser_port, config.laser_name, config.laser_baud_rate)
+
+    def _set_gain(self, gain_db: float) -> None:
+        """Fix the camera's gain, with auto gain off.
+
+        Args:
+            gain_db: Gain in dB, within the camera's own range.
+
+        Raises:
+            ValueError: If the camera cannot take this gain.
+        """
+        auto = self.camera.GetNodeMap().GetNode("GainAuto")
+        if auto is not None and genicam.IsWritable(auto):
+            auto.SetValue("Off")
+        node = self.camera.Gain
+        if not node.Min <= gain_db <= node.Max:
+            raise ValueError(
+                f"gain {gain_db} dB is outside the camera's range "
+                f"{node.Min} to {node.Max} dB."
+            )
+        node.SetValue(float(gain_db))
+        self._summary_logger.info(f"Gain set to {gain_db} dB.")
 
     def _configure_led(
         self, exposure_us: int, interf_us: int, pulse_us: int

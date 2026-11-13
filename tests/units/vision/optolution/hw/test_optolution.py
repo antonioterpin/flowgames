@@ -351,4 +351,22 @@ def test_laser_camera_streams_on_construction_without_led_lines(
     assert not names & {
         "TimerSelector",
         "LineSource",
-    }, "The laser path must not drive the camera's output lines."
+        "Gain",
+    }, "Without gain or LED settings the camera must be left as it is."
+
+
+def test_configured_gain_is_applied(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A gain from local.yaml is written to the camera, in dB."""
+    _, fake = _open(monkeypatch, triggered_mode=False, gain=6.5)
+    assert (
+        "Gain",
+        6.5,
+    ) in fake.log, f"The configured gain must reach the camera: {fake.log}"
+
+
+def test_gain_outside_the_camera_range_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A gain the camera cannot take stops the start, naming its range."""
+    with pytest.raises(ValueError, match="gain 5000"):
+        _open(monkeypatch, triggered_mode=False, gain=5000)

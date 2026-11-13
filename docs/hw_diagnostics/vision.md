@@ -74,7 +74,9 @@ camera_id: "40666719" # the daA1440-220um, if another camera is attached
 The camera then free-runs at `frame_rate` and fires the LED itself, on every
 other frame: flash A ends as frame A's exposure closes and flash B follows
 `laser_interf` µs later, inside frame B -- where the laser's pulse pair fell.
-Each pulse is `led_pulse_us` long (default 1000). The timers are the
+Each pulse is `led_pulse_us` long (default 1000); a longer pulse gives
+more light and more motion blur, and `gain` (dB, also in `local.yaml`)
+brightens the image without either. The timers are the
 counter/timer flash sync of the PIV toolchain (`repo_PIV`,
 `apps/02_acquisition.py`), so the pulse separation is set in the camera and
 does not jitter. Frames still pair as consecutive grabs; the stream starts

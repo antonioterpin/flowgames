@@ -37,6 +37,8 @@ camera_optolution:
     # With several Basler cameras attached, the PIV camera's model or serial
     # (list them with pypylon; see docs/hw_diagnostics/vision.md):
     # camera_id: "40666719"
+    # Camera gain in dB (auto gain off); unset keeps the camera's own:
+    # gain: 0.0
     # An LED wired to the camera's Line1/Line2 in place of the laser (the
     # camera fires it; see "LED in place of the laser" in vision.md):
     # illumination: led
