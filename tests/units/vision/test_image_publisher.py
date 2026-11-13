@@ -569,6 +569,7 @@ def _read_loop_publisher(camera: _ScriptedCamera) -> ImagePublisher:
     pub._camera_worker_error = None
     pub._last_acquisition_error = None
     pub._episodic_logger = MagicMock()
+    pub._episode_video = None
 
     def stop() -> None:
         pub._camera_running = False
@@ -1062,3 +1063,145 @@ def test_atomic_image_snapshot_carries_matching_sequence():
     assert seq == 7, "Sequence must describe the returned pair."
     assert a is first, "Keep the first frame from this pair."
     assert b is second, "Keep the second frame from this pair."
+
+
+# --------------------------------------------------------------------- #
+# Per-episode PIV video
+# --------------------------------------------------------------------- #
+class _RecordingVideo:
+    """EpisodeVideo stand-in recording what the publisher hands it."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    def start(self, episode: int) -> None:
+        self.calls.append(("start", episode))
+
+    def add_pair(self, first: np.ndarray, second: np.ndarray) -> None:
+        self.calls.append(("pair", int(first[0, 0]), int(second[0, 0])))
+
+    def stop(self) -> None:
+        self.calls.append(("stop",))
+
+    def close(self) -> None:
+        self.calls.append(("close",))
+
+
+def test_camera_read_loop_tees_each_pair_to_the_episode_video() -> None:
+    """Every grabbed pair reaches the video as well as the flow buffer."""
+    frames: list[object] = [
+        np.full((4, 4), value, dtype=np.uint8) for value in range(4)
+    ]
+    pub = _read_loop_publisher(_ScriptedCamera(frames))
+    video = _RecordingVideo()
+    pub._episode_video = video  # type: ignore[assignment]
+
+    pub._camera_read_loop()
+
+    assert video.calls == [
+        ("pair", 0, 1),
+        ("pair", 2, 3),
+    ], f"Each grabbed pair must be teed to the video, got {video.calls}"
+    assert pub._frame_seq == 2, "The flow buffer must still get every pair."
+
+
+def test_episode_commands_open_and_close_video_clips(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """start_episode opens the episode's clip; stop_episode closes it."""
+    monkeypatch.setattr(
+        "flowgames.component.ComponentNode.on_cmd",
+        lambda self, cmd: None,
+    )
+    pub = object.__new__(ImagePublisher)
+    pub.episode_number = 4
+    video = _RecordingVideo()
+    pub._episode_video = video  # type: ignore[assignment]
+
+    pub.on_cmd({"command": "start_episode", "data": {}})
+    pub.on_cmd({"command": "stop_episode", "data": {}})
+    pub.on_cmd({"command": "reset_state", "data": {}})
+
+    assert video.calls == [
+        ("start", 4),
+        ("stop",),
+    ], f"Only episode commands may touch the video, got {video.calls}"
+
+
+def test_video_config_builds_the_episode_video(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+    tmp_path: object,
+) -> None:
+    """Decimation 2 of the 60 fps camera records 30 fps into video.dir."""
+    minimal_config["camera_config"] = {"frame_rate": 60}
+    minimal_config["video"] = {
+        "enabled": True,
+        "decimation": 2,
+        "scale": 0.5,
+        "dir": str(tmp_path),
+    }
+
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+
+    video = pub._episode_video
+    assert video is not None, "An enabled video must be built."
+    assert (video.video_dir, video.decimation, video.scale, video.fps) == (
+        str(tmp_path),
+        2,
+        0.5,
+        30.0,
+    ), "The video must follow the config and the camera frame rate."
+
+
+def test_video_without_a_folder_is_refused(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """An experiment that does not set video.dir cannot enable the video."""
+    minimal_config["video"] = {"enabled": True}
+    with pytest.raises(ValueError, match=r"video\.dir"):
+        ImagePublisher(
+            name="img_pub",
+            network_config=None,  # type: ignore
+            config=minimal_config,
+            autostart=False,
+        )
+
+
+def test_disabled_video_builds_nothing(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """Without video settings the publisher records no video."""
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+    assert pub._episode_video is None, "No video unless it is enabled."
+
+
+def test_stop_finishes_the_episode_video(
+    patch_image_publisher_deps: None,
+    minimal_config: dict[str, object],
+) -> None:
+    """Stopping the node encodes the open clip after the camera stops."""
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=None,  # type: ignore
+        config=minimal_config,
+        autostart=False,
+    )
+    video = _RecordingVideo()
+    pub._episode_video = video  # type: ignore[assignment]
+    # autostart=False leaves the worker thread unstarted; nothing to join.
+    pub._camera_worker = None
+    pub.stop()
+    assert video.calls == [("close",)], "stop() must close the video."
