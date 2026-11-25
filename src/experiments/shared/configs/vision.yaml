@@ -28,14 +28,4 @@ log:
   flow: false
   seeding_density: false
 
-# Per-episode PIV video. The camera worker keeps every `decimation`-th
-# camera frame of an episode in memory (frames alternate A and B, so 2
-# keeps frame A of each pair: 30 fps at the 60 fps camera); at the episode's
-# end they are encoded into a `scale`-downscaled H.264
-# videos/vision/<episode>.mp4 in the run folder and freed. Needs FFmpeg.
-video:
-  enabled: false
-  decimation: 2
-  scale: 0.5
-
 gpu: 0

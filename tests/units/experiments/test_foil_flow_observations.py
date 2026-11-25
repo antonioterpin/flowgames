@@ -397,31 +397,6 @@ def test_flow_observations_and_recording_are_independent(
         assert "mode" not in vision, "PIV has no episode recording mode"
 
 
-def test_piv_video_records_into_the_run_folder() -> None:
-    """An enabled PIV video writes to the run's videos/vision folder."""
-    run = _run(
-        "agent=dreamer",
-        "agent.add_observations=[flow]",
-        "vision.video.enabled=true",
-        "++vision.video.decimation=4",
-    )
-    video = run.process_configs[Nodes.VISION]["config"]["video"]
-    assert video == {
-        "enabled": True,
-        "decimation": 4,
-        "scale": 0.5,
-        "dir": "out/videos/vision",
-    }, f"The video must record into the run folder, got {video}"
-
-
-def test_piv_video_is_off_by_default() -> None:
-    """Flow observation alone records no video."""
-    run = _run("agent=dreamer", "agent.add_observations=[flow]")
-    video = run.process_configs[Nodes.VISION]["config"]["video"]
-    assert not video["enabled"], "The PIV video must be opt-in."
-    assert "dir" not in video, "A disabled video needs no folder."
-
-
 def _checked_vision(run: FoilRun) -> dict[str, Any]:
     """The run's vision config, validated as the launcher will see it."""
     vision = dict(run.process_configs[Nodes.VISION]["config"])
@@ -439,35 +414,54 @@ def _checked_vision(run: FoilRun) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize("agent", ["static", "replay", "beacon"])
-def test_piv_video_starts_the_camera_without_flow(agent: str) -> None:
-    """Video alone runs the camera: no flow computed, observations as set."""
-    run = _run(f"agent={agent}", "vision.video.enabled=true")
+def test_logged_images_start_the_camera_without_flow(agent: str) -> None:
+    """Logging images runs the camera alone: no flow, observations as set."""
+    run = _run(
+        f"agent={agent}",
+        "++vision.log_full_s.image=0.1",
+        "++vision.log_full_s.flow=0.1",
+    )
     vision = _checked_vision(run)
     assert (
-        vision["video"]["dir"] == "out/videos/vision"
-    ), "The video must record into the run folder."
+        vision["log_full_s"]["image"] == 0.1
+    ), f"Log the images, got {vision['log_full_s']}"
+    assert (
+        vision["log_full_s"].get("flow") is None
+    ), f"Without observed flow no flow is logged, got {vision['log_full_s']}"
     assert not any(
         vision["publish"].values()
-    ), f"A video-only camera publishes nothing, got {vision['publish']}"
+    ), f"A camera kept for images publishes nothing, got {vision['publish']}"
+    assert not any(
+        vision["log"].values()
+    ), f"Nor does it log stream statistics, got {vision['log']}"
     assert (
         run.env_config["command_topics"][Nodes.VISION] == Topics.VISION_CMD
-    ), "The camera must get episode commands to cut the clips."
+    ), "The camera must get episode commands to scope the images."
     assert (
         Topics.VISION_FLOW
         not in run.agents_config.agents[Agents.AGENT_0].obs_topics
-    ), "The video must not change what the agent observes."
+    ), "Logging images must not change what the agent observes."
 
 
-def test_piv_video_runs_the_camera_for_zeroed_flow() -> None:
-    """Zeroed flow keeps the camera for the video but computes no flow."""
+@pytest.mark.parametrize("agent", ["static", "replay", "beacon"])
+def test_no_camera_without_flow_or_logged_images(agent: str) -> None:
+    """Without observed flow or logged images the camera does not start."""
+    run = _run(f"agent={agent}")
+    assert (
+        Nodes.VISION not in run.process_configs
+    ), "No camera is needed when nothing uses it."
+
+
+def test_logged_images_keep_the_camera_for_zeroed_flow() -> None:
+    """Zeroed flow keeps the camera for its images but computes no flow."""
     run = _run(
         "agent=dreamer",
         "agent.add_observations=[flow]",
         "agent.zero_observations=[flow]",
-        "vision.video.enabled=true",
+        "++vision.log_full_s.image=0.1",
     )
     vision = _checked_vision(run)
     assert not vision["publish"][
         "flow"
-    ], "Zeroed flow must not be estimated for the video."
-    assert vision["video"]["enabled"], "The video must still be recorded."
+    ], "Zeroed flow must not be estimated for the images."
+    assert vision["log_full_s"]["image"] == 0.1, "The images must be logged."
