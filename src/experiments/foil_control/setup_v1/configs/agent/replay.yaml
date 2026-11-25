@@ -2,6 +2,7 @@
 type: replay
 max_episodes: 2
 action: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+# A folder of per-episode files replays a run: episode N plays file N.
 trajectory_path: null
 # Set a rate for dense CSV/NPZ files; leave null for timestamped events.
 rate_hz: null

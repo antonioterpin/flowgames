@@ -202,6 +202,44 @@ def test_replay_settles_at_the_first_action_and_plays_the_sequence(
         np.testing.assert_allclose(actions[Topics.FOIL_TARGET_ANGLES], expected)
 
 
+def test_replay_folder_settles_at_the_first_episode_and_plays_each_file(
+    tmp_path: Path,
+) -> None:
+    """A folder replays a recorded run: one events file per episode."""
+    names = [f"action_{i}" for i in range(1, 8)]
+    episodes = [
+        [0.1 * i for i in range(1, 8)],
+        [-0.05 * i for i in range(1, 8)],
+    ]
+    for index, values in enumerate(episodes):
+        (tmp_path / f"ep{index:03d}.csv").write_text(
+            "t,motor,value\n"
+            + "".join(
+                f"0,{name},{value}\n"
+                for name, value in zip(names, values, strict=True)
+            )
+        )
+    run = build_run(
+        _config(
+            "agent=replay",
+            "mode=drag_min",
+            "+foil.wall_limit_mm=null",
+            "+foil.action_mapping=independent",
+            "+foil.max_displacement_deg=1.7",
+            "reference=null",
+            f"agent.trajectory_path={tmp_path}",
+        ),
+        output_dir=str(tmp_path),
+    )
+    reset_pose = run.env_config["reset_spec"][2][0][1].data["values"]
+    np.testing.assert_allclose(reset_pose, episodes[0])
+    policy = ReplayPolicy(run.process_configs[Agents.AGENT_0]["config"])
+    for values in episodes:
+        actions = policy(0, 0.0)
+        assert actions is not None, "Each episode starts its own file"
+        np.testing.assert_allclose(actions[Topics.FOIL_TARGET_ANGLES], values)
+
+
 @pytest.mark.parametrize(
     "objective", ["lift_to_drag_std_min", "lift_std_min", "drag_std_min"]
 )
