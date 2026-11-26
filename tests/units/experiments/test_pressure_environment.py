@@ -81,7 +81,8 @@ def test_material_displacements_and_causal_commands():
         )
 
 
-def test_environment_records_and_resets(tmp_path: Path):
+@pytest.mark.parametrize("stride", [1, 3])
+def test_environment_records_and_resets(tmp_path: Path, stride: int):
     """Real processes use FlowGym DIS, record both episodes, and shut down."""
     config_dir = Path("src/experiments/pressure_channel/configs").resolve()
     with initialize_config_dir(config_dir=str(config_dir), version_base=None):
@@ -91,11 +92,13 @@ def test_environment_records_and_resets(tmp_path: Path):
         )
     raw["task"].update(parameters()["task"])
     raw["task"]["preparation"] = 0.02
+    raw["task"]["horizon"] = 0.08
     raw["camera"]["size"] = 32
     raw["estimator"]["config"].update(
         levels=1, patch_size=5, patch_stride=4, grad_desc_iters=1
     )
     raw["seeds"] = [0, 10]
+    raw["recording_stride"] = stride
     raw["output"] = str(tmp_path / "recording")
     path = tmp_path / "small.yaml"
     path.write_text(yaml.safe_dump(raw))
@@ -122,15 +125,15 @@ def test_environment_records_and_resets(tmp_path: Path):
     for seed in raw["seeds"]:
         folder = Path(raw["output"]) / str(seed)
         assert (
-            folder / "artifacts/summary_2.json"
+            folder / "artifacts/summary_4.json"
         ).is_file(), "Both seeded episodes must complete"
         frames = [
             np.asarray(Image.open(folder / f"images/frame_{i}.png"))
-            for i in range(3)
+            for i in (range(5) if stride == 1 else [0, 1, 3, 4])
         ]
         assert all(
             f.shape == (32, 32) for f in frames
-        ), "Record the three acquired images"
+        ), "Record both exposures of each saved pair"
         events = [
             json.loads(line)
             for line in (folder / "log.jsonl").read_text().splitlines()
@@ -141,8 +144,10 @@ def test_environment_records_and_resets(tmp_path: Path):
         assert [e["step"] for e in rows] == [
             1,
             2,
+            3,
+            4,
         ], "Record a response to every command"
-        for i in (1, 2):
+        for i in range(1, 5, stride):
             estimate = np.load(folder / f"vector_fields/estimate_{i}.npy")
             truth = np.load(folder / f"vector_fields/truth_{i}.npy")
             assert (

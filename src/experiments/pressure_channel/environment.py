@@ -80,6 +80,9 @@ class PressureActor(EnvironmentActor):
         """Initialize the configured estimator and feedback projection."""
         super().__init__(client, agent_id)
         self.raw = raw
+        stride = raw.get("recording_stride", 1)
+        if not isinstance(stride, int) or stride < 1:
+            raise ValueError("recording_stride must be a positive integer")
         self.task = ChannelConfig(**raw["task"])
         self.model = Channel(self.task)
         self.control = Controller(**raw["controller"])
@@ -125,19 +128,27 @@ class PressureActor(EnvironmentActor):
             command = controller.command(feedback)
             self.act({ACTION: np.r_[step, command]})
             response = self.observation(step + 1)
-            logger.image(
-                observation["images"][1],
-                step=step + 1,
-                name="frame",
-                async_mode=False,
-            )
-            for name, field in (
-                ("estimate", flow),
-                ("truth", observation["truth"]),
-            ):
-                logger.vector_field(
-                    field, step=step + 1, name=name, async_mode=False
+            if step % self.raw.get("recording_stride", 1) == 0:
+                if self.raw.get("recording_stride", 1) > 1 and step:
+                    logger.image(
+                        observation["images"][0],
+                        step=step,
+                        name="frame",
+                        async_mode=False,
+                    )
+                logger.image(
+                    observation["images"][1],
+                    step=step + 1,
+                    name="frame",
+                    async_mode=False,
                 )
+                for name, field in (
+                    ("estimate", flow),
+                    ("truth", observation["truth"]),
+                ):
+                    logger.vector_field(
+                        field, step=step + 1, name=name, async_mode=False
+                    )
             logger.push(
                 {
                     "commands": command,

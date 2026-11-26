@@ -57,3 +57,4 @@ seeds:
 - 10
 - 20
 output: results/pressure_channel/water
+recording_stride: 1

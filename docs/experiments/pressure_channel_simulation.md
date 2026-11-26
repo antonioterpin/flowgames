@@ -44,7 +44,9 @@ head. Change `estimator.config.router_config` when using another architecture.
 
 ## Recordings
 
-Each seed has its own directory. `images/frame_0.png` is the first exposure;
+Each seed has its own directory. `recording_stride=50` saves image pairs
+and flow fields every 50 control steps while retaining all numerical metrics.
+The default, 1, records every pair. `images/frame_0.png` is the first exposure;
 `frame_k.png` completes pair `k`. `vector_fields/truth_k.npy` contains exact
 material displacement, and `estimate_k.npy` contains its reconstruction, both
 in source-image pixels in x/y order. Divide by `camera.size / task.length *
