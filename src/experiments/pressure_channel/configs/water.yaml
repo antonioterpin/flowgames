@@ -1,0 +1,59 @@
+defaults:
+- estimator: dis
+- _self_
+task:
+  length: 0.5
+  modes: 512
+  nu: 1.0e-06
+  bottom_drag: 0.02
+  dt: 0.002
+  cadence: 0.02
+  horizon: 12
+  local_count: 20
+  local_width: 0.4
+  coupling: 0.25
+  mismatch_waves:
+  - 5
+  - 10
+  mismatch_seed: 100
+  base_pressure: 1.0
+  pulse_starts:
+  - 1.5
+  - 4.5
+  - 8.5
+  pulse_jitter: 0.3
+  pulse_amplitude:
+  - 6.0
+  - 9.0
+  pulse_duration:
+  - 0.5
+  - 1.0
+  preparation: 0.3
+  preparation_pressure: 5.0
+  quadratic_drag: 2.0
+  actuator_tau: 0.05
+controller:
+  kp: 10
+  ki: 30
+  kd: 0
+  derivative_tau: 0.2
+  bounds:
+  - 12.0
+  - 1.5
+  local_kp: null
+  local_kd: null
+camera:
+  size: 512
+  density: 0.1
+  diameter: 2.5
+  intensity: 65.0
+  pad: 16
+objective:
+  tolerance: 0.01
+  hold: 0.5
+  effort_weight: 0.01
+seeds:
+- 0
+- 10
+- 20
+output: results/pressure_channel/water

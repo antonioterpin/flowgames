@@ -53,6 +53,7 @@ dependencies = [
     "opencv-python-headless>=4.13.0.90,<5.0.0.94",
     "flow-gym-suite>=0.2.1",
     "synthpix>=0.4.0",
+    "scipy>=1.12",
     "flask>=3.1.2",
     "optax>=0.2.7",
     "chex>=0.1.90",
@@ -123,6 +124,7 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
+flow-gym-suite = { git = "https://github.com/antonioterpin/flowgym.git", rev = "ca11f751219eb5548ef7d5d07f6c28ef18a3526e" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]

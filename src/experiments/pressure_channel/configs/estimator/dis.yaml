@@ -1,0 +1,11 @@
+config:
+  grad_desc_iters: 5
+  levels: 5
+  output_full_res: true
+  patch_size: 9
+  patch_stride: 8
+  start_level: 0
+  use_temporal_propagation: false
+  var_refine_iters: 0
+estimator: dis_jax
+name: reference

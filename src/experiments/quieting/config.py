@@ -35,14 +35,16 @@ class Imaging:
 
 @dataclass(frozen=True)
 class Controller:
-    """Shared PID gains and independent broad/fine acceleration limits.
+    """PID gains and independent broad/correction acceleration limits.
 
     Attributes:
         kp: Proportional gain.
         ki: Integral gain.
         kd: Measurement derivative gain.
         derivative_tau: Derivative filter time constant in seconds.
-        bounds: Broad/fine acceleration limits.
+        bounds: Broad and correction acceleration limits.
+        local_kp: Optional proportional gain for correction channels.
+        local_kd: Optional derivative gain for correction channels.
     """
 
     kp: float
@@ -50,6 +52,23 @@ class Controller:
     kd: float
     derivative_tau: float
     bounds: tuple[float, float]
+    local_kp: float | None = None
+    local_kd: float | None = None
+
+    def __post_init__(self) -> None:
+        """Require finite, nonnegative feedback gains and filter time."""
+        values = [self.kp, self.ki, self.kd, self.derivative_tau]
+        values.extend(
+            x for x in (self.local_kp, self.local_kd) if x is not None
+        )
+        if any(not math.isfinite(x) or x < 0 for x in values):
+            raise ValueError(
+                "Gains and filter time must be finite and nonnegative"
+            )
+
+    def limits(self, channels: int) -> tuple[float, ...]:
+        """Expand the local acceleration limit over the correction array."""
+        return (self.bounds[0],) + (self.bounds[1],) * (channels - 1)
 
 
 @dataclass(frozen=True)

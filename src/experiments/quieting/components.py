@@ -31,6 +31,8 @@ OBSERVATIONS = {
 class QuietingChannel(ChannelPublisher):
     """Advance the core water-channel law once per accepted force command."""
 
+    law = staticmethod(quieting_law)
+
     def __init__(
         self, config: dict[str, Any], network: TinyNetworkConfig
     ) -> None:
@@ -50,7 +52,7 @@ class QuietingChannel(ChannelPublisher):
                 first_episode_number=config["first_episode_number"],
             ),
             network_config=network,
-            update_state_fn=quieting_law,
+            update_state_fn=self.law,
         )
 
     def on_actuator_topic(self, topic: str, data: Any) -> None:
@@ -64,7 +66,7 @@ class QuietingChannel(ChannelPublisher):
             return
         self.simulator.reset()
         self.simulator.update_state_fn = partial(
-            quieting_law,
+            self.law,
             {**self.parameters, "seed": self.seeds[self.episode_number]},
         )
         self.ready()
@@ -131,18 +133,9 @@ class QuietingCamera(ComponentNode):
 
     def process(self, scene: dict[str, Any]) -> None:
         """Render and deliver a complete observation to the environment."""
-        frames = []
-        for key in ("particles0", "particles1"):
-            positions = (jnp.asarray(scene[key]) % TAU) * (
-                self.imaging["size"] / TAU
-            )
-            self.camera.set_particles(
-                positions,
-                diameter=self.imaging["diameter"],
-                intensity=self.imaging["intensity"],
-                periodic=True,
-            )
-            frames.append(self.camera.grab_image())
+        frames = [
+            self.render(scene[key]) for key in ("particles0", "particles1")
+        ]
         values = {**scene, "images": np.stack(frames)}
         for name, topic in OBSERVATIONS.items():
             # Setup drops measurements until every component acknowledges
@@ -155,6 +148,19 @@ class QuietingCamera(ComponentNode):
                 if all(accepted):
                     break
                 time.sleep(0.005)
+
+    def render(self, particles: Any) -> np.ndarray:
+        """Render a material scene on the periodic camera domain."""
+        positions = (jnp.asarray(particles) % TAU) * (
+            self.imaging["size"] / TAU
+        )
+        self.camera.set_particles(
+            positions,
+            diameter=self.imaging["diameter"],
+            intensity=self.imaging["intensity"],
+            periodic=True,
+        )
+        return self.camera.grab_image()
 
 
 def _launch(

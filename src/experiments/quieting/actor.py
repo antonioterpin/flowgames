@@ -26,23 +26,12 @@ from .recording import record_episode
 from .training import load_selector
 
 
-class QuietingActor:
-    """Select image-based feedback and act through the environment."""
+class EnvironmentActor:
+    """Exchange indexed image observations and actions with the environment."""
 
-    def __init__(self, study: Study, client: Any, agent_id: str) -> None:
-        """Construct the estimator library and environment client binding."""
-        self.study, self.client, self.agent_id = study, client, agent_id
-        self.estimators = tuple(
-            make_pair_estimator(c, (study.camera.size, study.camera.size))
-            for c in study.estimators
-        )
-        self.scale = study.camera.size / TAU
-        self.errors = jax.jit(
-            lambda flows, truth: jnp.mean(
-                jnp.linalg.norm(flows - truth[None], axis=-1), axis=(1, 2)
-            )
-        )
-        self.solvers: dict[tuple[float, float], Solver] = {}
+    def __init__(self, client: Any, agent_id: str) -> None:
+        """Bind the environment client and agent identifier."""
+        self.client, self.agent_id = client, agent_id
 
     def observation(self, step: int) -> dict[str, Any]:
         """Wait for a complete, correctly sequenced environment observation."""
@@ -71,6 +60,26 @@ class QuietingActor:
         action = FlowGamesAction(agent_id=self.agent_id, actions=actions)
         if not self.client.perform_action(action.to_dict()).result(timeout=30):
             raise RuntimeError("Environment rejected quieting action")
+
+
+class QuietingActor(EnvironmentActor):
+    """Select image-based feedback and act through the environment."""
+
+    def __init__(self, study: Study, client: Any, agent_id: str) -> None:
+        """Construct the estimator library and environment client binding."""
+        super().__init__(client, agent_id)
+        self.study = study
+        self.estimators = tuple(
+            make_pair_estimator(c, (study.camera.size, study.camera.size))
+            for c in study.estimators
+        )
+        self.scale = study.camera.size / TAU
+        self.errors = jax.jit(
+            lambda flows, truth: jnp.mean(
+                jnp.linalg.norm(flows - truth[None], axis=-1), axis=(1, 2)
+            )
+        )
+        self.solvers: dict[tuple[float, float], Solver] = {}
 
     def rollout(self, job: dict[str, Any]) -> Iterator[dict[str, Any]]:
         """Yield each observed pair with its command's measured response."""

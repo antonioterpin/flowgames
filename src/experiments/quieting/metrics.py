@@ -19,7 +19,7 @@ def score(
 
     Args:
         trace: Interval rows including both endpoints of each interval.
-        commands: Held two-channel commands per interval.
+        commands: Held broad and correction commands per interval.
         dt: PDE step duration.
         bounds: Positive actuator limits.
         objective: Tolerance, hold duration and effort penalty.
@@ -35,7 +35,8 @@ def score(
         trace.ndim != 2
         or not len(trace)
         or trace.shape[1] < 2
-        or commands.shape != (len(trace), 2)
+        or commands.shape != (len(trace), len(bounds))
+        or len(bounds) < 2
         or not np.isfinite(trace).all()
         or not np.isfinite(commands).all()
         or dt <= 0
@@ -51,8 +52,9 @@ def score(
     outside = (trace > objective.tolerance + 1e-12).astype(float)
     horizon = len(trace) * (trace.shape[1] - 1) * dt
     outside_time = dt * ((outside[:, :-1] + outside[:, 1:]) / 2).sum()
+    squared = (commands / bounds) ** 2
     effort = objective.effort_weight * np.mean(
-        np.sum((commands / bounds) ** 2, axis=1)
+        squared[:, 0] + squared[:, 1:].mean(axis=1)
     )
     inside = (
         np.r_[trace[0, 0], trace[:, 1:].ravel()] <= objective.tolerance + 1e-12

@@ -34,6 +34,22 @@ from .config import Study
 
 def build_configs(study: Study, jobs: list[dict[str, Any]]) -> dict[str, Any]:
     """Wire a water channel, simulated camera and actor into one environment."""
+    return build_simulation_configs(
+        asdict(study),
+        jobs,
+        intervals=study.task.intervals,
+        bounds=study.controller.limits(getattr(study.task, "command_count", 2)),
+    )
+
+
+def build_simulation_configs(
+    study: dict[str, Any],
+    jobs: list[dict[str, Any]],
+    *,
+    intervals: int,
+    bounds: tuple[float, ...],
+) -> dict[str, Any]:
+    """Wire an action-paced plant, particle camera, and feedback actor."""
     with ExitStack() as stack:
         sockets = [stack.enter_context(socket.socket()) for _ in range(4)]
         for sock in sockets:
@@ -50,13 +66,14 @@ def build_configs(study: Study, jobs: list[dict[str, Any]]) -> dict[str, Any]:
             config={
                 "seeds": [job["seed"] for job in jobs],
                 "parameters": {
-                    "task": asdict(study.task),
+                    "task": study["task"],
                     "seed": jobs[0]["seed"],
-                    "image_size": study.camera.size,
+                    "image_size": study["camera"]["size"],
                     "particle_count": round(
-                        study.camera.density * study.camera.size**2
+                        study["camera"]["density"]
+                        * study["camera"]["size"] ** 2
                     ),
-                    "bounds": study.controller.bounds,
+                    "bounds": bounds,
                     "action_topic": ACTION,
                     "scene_topic": SCENE,
                 },
@@ -70,7 +87,7 @@ def build_configs(study: Study, jobs: list[dict[str, Any]]) -> dict[str, Any]:
             type="vision",
             launch_fn_name="camera",
             port=camera_port,
-            config={"camera": asdict(study.camera)},
+            config={"camera": study["camera"]},
             data_topics=OBSERVATIONS,
             observe_topics=list(OBSERVATIONS.values()),
         ),
@@ -78,7 +95,7 @@ def build_configs(study: Study, jobs: list[dict[str, Any]]) -> dict[str, Any]:
     agents = [
         AgentSpec(
             agent_id="quieting_actor",
-            config={"study": asdict(study), "jobs": jobs},
+            config={"study": study, "jobs": jobs},
             obs_spec=[
                 {"topic": topic, "include_age": False}
                 for topic in OBSERVATIONS.values()
@@ -98,7 +115,7 @@ def build_configs(study: Study, jobs: list[dict[str, Any]]) -> dict[str, Any]:
             training_run_name="quieting",
             use_wandb=False,
             max_episodes=len(jobs),
-            max_steps_per_episode=study.task.intervals + 1,
+            max_steps_per_episode=intervals + 1,
             reset_spec=[[("quieting_channel", FlowGamesCmd(command="reset"))]],
         ),
         "agents_config": build_agents_config(
@@ -121,7 +138,12 @@ def run_jobs(study: Study, jobs: list[dict[str, Any]]) -> None:
     """Run episodes with core startup, reset, action routing and teardown."""
     if not jobs:
         return
-    env = FlowGamesEnvironment(**build_configs(study, jobs))
+    run_environment(build_configs(study, jobs))
+
+
+def run_environment(configs: dict[str, Any]) -> None:
+    """Run configured components through setup, episode resets, and shutdown."""
+    env = FlowGamesEnvironment(**configs)
     try:
         with gg.GracefulShutdown() as shutdown:
             env.setup()
