@@ -1,7 +1,10 @@
 """Configuration for the multielementwing actuator."""
 
 import math
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+
+import goggles as gg
 
 from flowgames.actuation.config import (
     ActuationMode,
@@ -93,6 +96,42 @@ def _coerce_pose(value: object, name: str) -> tuple[float, ...]:
     return tuple(float(coord) for coord in value)
 
 
+def _parse_filter_configs(value: object) -> list[gg.filters.FilterConfig]:
+    """Turn a list of filters into filter configs.
+
+    Args:
+        value: Configuration value to parse: a list of mappings, as read
+            from YAML, or of filter configs.
+
+    Returns:
+        One filter config per entry, in order.
+
+    Raises:
+        ValueError: If ``value`` is not a list, or an entry is neither a
+            filter config nor a mapping with a ``type`` and, optionally, a
+            ``parameters`` mapping.
+    """
+    if not isinstance(value, list):
+        raise ValueError(f"filter_configs must be a list, got {value!r}.")
+    configs = []
+    for i, entry in enumerate(value):
+        if isinstance(entry, gg.filters.FilterConfig):
+            configs.append(entry)
+            continue
+        if not isinstance(entry, Mapping) or "type" not in entry:
+            raise ValueError(
+                f"filter_configs[{i}] must be a mapping with a type, got "
+                f"{entry!r}."
+            )
+        if not isinstance(entry.get("parameters", {}), Mapping):
+            raise ValueError(
+                f"filter_configs[{i}] needs a mapping as parameters, got "
+                f"{entry['parameters']!r}."
+            )
+        configs.append(gg.filters.FilterConfig.from_config(entry))
+    return configs
+
+
 @dataclass(frozen=True)
 class ActuatorConfigMultiElementWing(ActuatorConfig):
     """Configuration for the multielementwing setup (12 servos, 8 load cells).
@@ -130,6 +169,8 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
         tare_settle_s: Wait before ``TARE`` with ``tare_on_start``, so the
             setup and the water come to rest after the home move.
         tare_samples: Samples averaged per load-cell channel by ``TARE``.
+        filter_configs: The filter chain the forces of each telemetry sample
+            go through; none by default.
     """
 
     actuator_model: ActuatorModelName = "MultiElementWing"
@@ -149,6 +190,7 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
     tare_on_start: bool = False
     tare_settle_s: float = 0.0
     tare_samples: int = 500
+    filter_configs: list[gg.filters.FilterConfig] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Validates the configuration parameters."""
@@ -213,6 +255,28 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
                 f"{self.tare_settle_s!r}."
             )
         _require_int_in(self.tare_samples, "tare_samples", 1, MAX_TARE_SAMPLES)
+        object.__setattr__(
+            self, "filter_configs", _parse_filter_configs(self.filter_configs)
+        )
+        self._check_filter_configs()
+
+    def _check_filter_configs(self) -> None:
+        """Build the filter chain once, so a bad filter fails at load.
+
+        Raises:
+            ValueError: If a filter is unknown or rejects its parameters.
+        """
+        for config in self.filter_configs:
+            # bool is an int: goggles takes a window of True as 1.
+            if isinstance(config.parameters.get("window_size"), bool):
+                raise ValueError(
+                    "filter_configs: window_size must be an integer, got "
+                    f"{config.parameters['window_size']!r}."
+                )
+        try:
+            gg.filters.create_concat_filter(self.filter_configs)
+        except ValueError as exc:
+            raise ValueError(f"filter_configs: {exc}") from exc
 
     @property
     def tare_timeout_s(self) -> float:

@@ -139,7 +139,7 @@ def test_the_agent_observes_the_observation_and_earns_lift_to_drag() -> None:
     ], "The agent must observe the configured pose and force vector"
     assert agent.reward_spec == [
         Topics.FEEDBACK
-    ], "A complete step needs fresh raw forces as well as an observation"
+    ], "A complete step needs fresh forces as well as an observation"
     rewards = build_reward_fns(
         agent_id=Agents.AGENT_0,
         active_elements=2,

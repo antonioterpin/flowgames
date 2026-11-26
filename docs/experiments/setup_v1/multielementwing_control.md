@@ -34,7 +34,8 @@ The agent controls the active elements `1..n`, with
   applied pose of the active elements (feedback indices `0..3n-1`) and
   their lift and drag `L1 D1 ... Ln Dn` (indices `12..12+2n-1`); 10 values
   for `n = 2`. A filter bank selects them from the 25-value feedback at the
-  control rate; a force with an ADC error keeps its last valid value.
+  control rate; a force with an ADC error keeps its last valid value. The
+  forces are averages, see [Force average](#force-average).
 - **Forces**: `reward.elements=null` sums all active wings. `[2]` measures
   wing 2; `[1,3]` sums wings 1 and 3. IDs are physical, one-based and must be
   active, unique and nonempty. Lift and drag are summed separately before
@@ -42,6 +43,37 @@ The agent controls the active elements `1..n`, with
 - **Constraints**: all agents use normalized coordinates mapped into the
   configured firmware bands. Foil's articulated-joint `scale`/`project`
   correction does not apply to these independently bounded coordinates.
+
+## Force average
+
+The multielementwing node averages the load-cell forces over the last
+telemetry samples before it publishes them. The observation, every objective
+and BEACON's force statistics read these averages. A window of $N$ samples
+delays the forces by $(N - 1) / 2$ control ticks (`period_us`). A longer
+window lowers the noise and the response to a new pose comes later.
+
+The fluctuation objectives smooth `reward.average_readings` of these averages
+again, so a longer window also lowers the standard deviation they measure.
+Compare fluctuation rewards and BEACON's force statistics between runs with
+the same window only, and evaluate a checkpoint with the window it was trained
+with.
+
+The window is the `filter_configs` list in the shared
+`shared/configs/multielementwing.yaml`. A list in the experiment replaces the
+shared one, and an empty list publishes the raw forces:
+
+```bash
+uv run python -m experiments.multielementwing_control.setup_v1.run \
+    '+multielementwing.filter_configs=[]'
+
+uv run python -m experiments.multielementwing_control.setup_v1.run \
+    '+multielementwing.filter_configs=[{type: AverageFilter, parameters: {window_size: 5}}]'
+```
+
+A sample with an ADC error stays out of the average, and the next valid sample
+continues it. The tare at the start and every blocking move of a reset restart
+the average, so an episode starts with forces measured at the pose the reset
+moved to.
 
 ## Objectives
 
@@ -99,7 +131,7 @@ Use `agent.add_observations=[...]`, `agent.remove_observations=[...]` and
 `agent.zero_observations=[...]`. Removal changes the policy shape; zeroing
 keeps the shape and fills the input with zeros. Masked sensors do not need
 subscriptions. An input cannot be both added and removed, and at least one
-input must remain. Neither operation changes the reward's raw measurements.
+input must remain. Neither operation changes the forces the reward reads.
 
 `agent.observation_elements=null` observes all active wings. Set `[2]` or
 `[1,3]` to observe a single wing or subset, in the given order. This is
@@ -160,7 +192,7 @@ evaluates it. Dreamer retains its model-size, override and checkpoint options.
 4. **Episode**: the selected agent applies up to `max_steps_per_episode`
    actions. BEACON holds one candidate for the whole episode; replay follows
    its trajectory; PPO and Dreamer learn from the configured reward. Actions and complete observations are paced to at most
-   `control_hz`; each complete observation also requires fresh raw feedback.
+   `control_hz`; each complete observation also requires fresh feedback.
    Inference and training can slow the loop. The minimum measurement duration
    is `max_steps_per_episode / control_hz`. Reward-window durations depend on
    the actual observation rate.
@@ -284,6 +316,8 @@ episode) at every episode end.
 
 - The 25-value multielementwing feedback and the `5 n`-value observation
   (filter bank input and output)
+- The raw forces of every telemetry sample in an episode, as
+  `multielementwing/raw_forces`, while a force filter is configured
 - The propeller speeds
 - Search trials and recorded streams under the run directory
 - The actions, observations and rewards of every step in Dreamer's replay
