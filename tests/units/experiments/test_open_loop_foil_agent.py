@@ -2,7 +2,8 @@
 
 A fake environment returns the step number as lift and its square as
 drag. Tests check settling, force averaging, episode completion and
-preservation of completed measurements when a run ends early.
+preservation of completed measurements when a run ends early, and that a
+search measures only poses the foil holds as commanded.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import numpy as np
 import pytest
 
 from experiments.open_loop_optimization.foil_v1 import agent
+from experiments.open_loop_optimization.foil_v1 import config as foil_config
 from experiments.open_loop_optimization.shared.episode import (
     EpisodeEvaluator,
     IncompleteEpisodeError,
@@ -24,6 +26,8 @@ from experiments.open_loop_optimization.shared.solvers._io import read_trials
 from experiments.open_loop_optimization.shared.solvers.beacon import (
     BeaconSolver,
 )
+from flowgames.actuation.kstx06plus.actions import held_unchanged
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
 pytestmark = pytest.mark.usefixtures("trial_storage")
@@ -31,6 +35,14 @@ pytestmark = pytest.mark.usefixtures("trial_storage")
 
 _ACTION = "foil.target_angles"
 _FORCES = "loadcell.forces"
+# The foil node's settings: a 10 deg range projected into a 35 mm wall.
+_FOIL: dict[str, Any] = {
+    "actuator_model": "KSTX06plus",
+    "joint_nodes": [101, 102, 103, 104, 105, 106, 107],
+    "max_angle_deg": 10.0,
+    "wall_limit_mm": 35.0,
+    "wall_violation": "project",
+}
 
 
 class _FakeEnv:
@@ -97,6 +109,7 @@ def _config(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
         "forces_topic": _FORCES,
         "actuator_node": "foil",
         "artifacts_dir": str(tmp_path),
+        "foil": _FOIL,
         "beacon": {
             "budget": 4,
             "init_size": 3,
@@ -231,6 +244,31 @@ def test_a_campaign_records_the_controls_sent_to_the_environment(
         assert any(
             np.allclose(action, controls, atol=1e-6) for action in env.actions
         ), "Every recorded action must be measured"
+
+
+def test_a_campaign_measures_only_poses_the_foil_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No pose past the wall is proposed, so each record names the pose held.
+
+    At an 8 mm wall, most of the 10 deg grid reaches past it. The foil
+    would move such a pose, and its forces would belong to another pose.
+    """
+    foil = {**_FOIL, "wall_limit_mm": 8.0}
+    env = _FakeEnv(episode_steps=2, max_episodes=8)
+    beacon = {**_config(tmp_path)["beacon"], "budget": 8, "init_size": 4}
+
+    _launch(monkeypatch, env, _config(tmp_path, foil=foil, beacon=beacon))
+
+    actions = np.array(
+        [foil_config.trial_action(t.params) for t in read_trials(tmp_path)]
+    )
+    assert len(actions) == 8, f"Expected 8 measured poses, got {actions}"
+    held = held_unchanged(ActuatorConfigKstx06Plus.from_config(foil), actions)
+    assert held.all(), (
+        "Every measured pose must be one the foil holds as commanded, "
+        f"got {actions[~held]}"
+    )
 
 
 def test_a_run_that_ends_early_keeps_what_was_measured(

@@ -270,9 +270,14 @@ report requires two-dimensional outcomes; other output dimensions still
 produce trial records, predictions and metrics.
 
 The parameters `action_1` through `action_7` range from -1 to 1, with
-`grid_step` expressed in normalized units. The whole normalized action box is
-available to the solver. Configure joint travel with `max_angle_deg` and
-final-tip clearance with `wall_limit_mm` in the shared
+`grid_step` expressed in normalized units. BEACON measures only the controls
+the foil holds as commanded: candidates whose pose the soft wall would
+correct are removed before the posterior is sampled, and so are initial
+points. The foil would hold such a pose elsewhere, on the wall, and its
+forces would belong to that other pose. The filter uses the foil node's own
+settings, so the two cannot disagree; with `wall_limit_mm=null` (as with
+`action=clip`) every control is available. Configure joint travel with
+`max_angle_deg` and final-tip clearance with `wall_limit_mm` in the shared
 [`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
 or through `+foil.<name>=<value>` overrides. See
 [Sequential joint controls](#sequential-joint-controls) to choose the mapping.
@@ -430,7 +435,9 @@ affect its proposals: run it with `mode=<reward mode>` only, since an
 `objective=` preset would replace novelty with that reward.
 
 The source folder must contain recorded trials with enough complete force
-measurements to fit the model. Each trial must contain `action_1` through
+measurements to fit the model. Trials whose pose the current foil settings'
+soft wall would correct are left out of the model, with a warning: their
+forces were measured at the pose the wall moved them to. Each trial must contain `action_1` through
 `action_7` in [-1, 1]. Replay and warm starts reject degree-based `joint_*`
 records, even when their values fall inside that range. BEACON excludes
 source controls from new proposals; `agent.budget` counts only new episodes.

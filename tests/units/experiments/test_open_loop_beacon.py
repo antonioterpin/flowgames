@@ -1130,3 +1130,18 @@ def test_warm_start_rejects_incompatible_parameters(
             _config(tmp_path),
             start=[Trial("source", params, {"u": 0.0, "v": 0.0}, {})],
         )
+
+
+def test_warm_start_rejects_inadmissible_trials(tmp_path: Path) -> None:
+    """A source point the filter refuses cannot enter the model."""
+
+    def below_the_diagonal(poses: np.ndarray) -> np.ndarray:
+        return poses[:, 0] + poses[:, 1] <= 0.5
+
+    source = Trial(
+        "source", {"a": 0.5, "b": 0.5}, {"lift_mn": 1.0, "drag_mn": 0.0}, {}
+    )
+    with pytest.raises(ValueError, match="outside the search constraints"):
+        BeaconSolver(
+            _config(tmp_path), admissible=below_the_diagonal, start=[source]
+        )

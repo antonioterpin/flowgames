@@ -298,6 +298,9 @@ def test_beacon_uses_resolved_device_rates_and_pose_limits(
     assert foil["wall_limit_mm"] == 18, "Clearance override must reach the node"
     assert foil["max_angle_deg"] == 2, "Angle override must reach the node"
     assert (
+        agent["foil"] == foil
+    ), "BEACON must judge poses by the foil node's own settings"
+    assert (
         agent["env_wrapper_config"]["obs_polling_freq"] == poll_hz
     ), "Polling rate"
     assert (
@@ -395,6 +398,9 @@ def test_drag_min_searches_and_repeats_the_lowest_drag_pose(
     assert (
         config["objective"] == "mean_reward"
     ), f"Search the episode reward, got {config}"
+    assert (
+        config["foil"] == search.process_configs[Nodes.FOIL]["config"]
+    ), "The analysis must judge poses by the foil node's own settings"
     assert "objective" not in config["beacon"], "Not a BEACON solver setting"
     assert (
         search.agents_config.agents[Agents.AGENT_0].reward_fn == "drag_min"
