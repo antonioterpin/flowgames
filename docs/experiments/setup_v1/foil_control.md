@@ -256,6 +256,12 @@ propellers report their speeds: a propeller that misses its command is
 commanded again, every 2 s up to `propellers.actuator.max_attempts` times
 (20), and one that never reaches its speed ends the run. It then moves to the candidate and waits
 `reset_settle_s` again. Episode timing and recording start after this sequence.
+
+Set `home_settle_s` to wait a different time at home than at the candidate.
+For example, `home_settle_s=20.0 reset_settle_s=50.0 max_steps_per_episode=300`
+waits 20 s at home and 50 s at the candidate, then measures for 10 s.
+A run whose episodes start at home, such as a learning run, waits
+`reset_settle_s` there. The reference is collected after the home wait.
 `max_steps_per_episode` sets the measurement length. Scores use every episode
 observation, including the initial observation returned by reset.
 
@@ -504,7 +510,8 @@ For example, `reference.topic=foil.joint_angles reference.duration=2.0`
 measures a baseline for the joint-angle topic. Set `reference=null` to
 disable collection.
 
-Every reset pose uses the same `reset_settle_s` wait, including the offset pose.
+Every reset pose uses the same `reset_settle_s` wait, including the offset
+pose, unless `home_settle_s` sets the wait at home.
 Reference collection follows the first pose's settling wait and finishes
 before movement to a fixed or agent-supplied pose. That pose then settles
 for `reset_settle_s` before the episode starts. Searches that move directly

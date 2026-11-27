@@ -227,6 +227,28 @@ def test_static_pose_settles_before_the_episode(tmp_path: Path) -> None:
     assert run.env_config["max_episodes"] == 2, "Use the preset episode budget"
 
 
+def test_a_search_may_settle_less_at_home_than_at_its_pose(
+    tmp_path: Path,
+) -> None:
+    """home_settle_s reaches the reset's stop at home, and only that stop."""
+    config = _composed(
+        "agent=beacon",
+        "home_settle_s=20.0",
+        "reset_settle_s=50.0",
+        "reference=null",
+    )
+    reset = build_run(config, output_dir=str(tmp_path)).env_config["reset_spec"]
+    assert reset[1][0][1].data == {
+        "duration": 20.0
+    }, f"Wait home_settle_s at home, got {reset[1][0][1].data}"
+    assert reset[2] == {
+        "from_agent": Agents.AGENT_0
+    }, f"Then move to BEACON's pose, got {reset[2]}"
+    assert reset[3][0][1].data == {
+        "duration": 50.0
+    }, f"Settle reset_settle_s at the pose, got {reset[3][0][1].data}"
+
+
 @pytest.mark.parametrize("preset", ["dreamer", "dreamer_cpu"])
 def test_the_dreamer_run_logs_and_saves_in_its_output_folder(
     tmp_path: Path, preset: str

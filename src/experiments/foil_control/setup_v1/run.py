@@ -373,6 +373,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
     reset_settle_s = float(config["reset_settle_s"])
+    home_settle_s = config.get("home_settle_s")
     if agent_type == "ldmax_analysis":
         max_episodes = int(agent["budget"])
     network_camera = _network_camera_config(
@@ -411,6 +412,9 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=reset_settle_s,
+            home_settle_s=(
+                None if home_settle_s is None else float(home_settle_s)
+            ),
             reference=reference,
             reset_home=reset_home,
             network_camera=network_camera is not None,

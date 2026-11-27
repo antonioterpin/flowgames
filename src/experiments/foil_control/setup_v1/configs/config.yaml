@@ -37,8 +37,12 @@ storage:
 
 # Episode length in environment steps.
 max_steps_per_episode: 1800
-# Wait after every reset pose, including neutral.
+# Wait at the pose each episode starts from, and at every other reset pose
+# unless home_settle_s is set.
 reset_settle_s: 60.0
+# Wait at home before the reset moves on to the episode's pose, e.g.
+# home_settle_s=20.0 with reset_settle_s=50.0; null waits reset_settle_s.
+home_settle_s: null
 # Collect the neutral baseline after settling; null disables collection.
 reference:
   topic: loadcell.forces

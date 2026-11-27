@@ -79,7 +79,7 @@
 | `test_foil_control_presets.py` | Explicit reward, action-correction and BEACON/replay/Dreamer input combinations deliver the intended reward and forward fixed offsets. Fixed actions and dense or timestamped replay files settle at the first action and retain normalized controls. L/D, lift and drag fluctuation histories restart each episode. Soft lift constraints use percentage target bounds, with zero cost inside and linear or Huber penalties outside, and reject invalid settings before startup. |
 | `foil_control_configs/test_network.py` | Topic routing and enabled nodes, including the optional recording camera. |
 | `foil_control_configs/test_devices.py` | Device presets, runtime overrides, and launcher selection. |
-| `foil_control_configs/test_reset.py` | Reset commands, including propeller speeds confirmed before the settle, settling, episode limits, and configurable topic reference collection. |
+| `foil_control_configs/test_reset.py` | Reset commands, including propeller speeds confirmed before the settle, settling (with a separate wait at home), episode limits, and configurable topic reference collection. |
 | `foil_control_configs/test_camera.py` | Independent recording presets, capture timing, and lifecycle wiring. |
 | `foil_control_configs/test_defaults.py` | Propeller lifecycle reporting and routing. |
 | `test_foil_control_ldmax_analysis.py` | Warm starts for lift over drag, the mean reward or continued novelty exploration, whole-episode force and reward statistics, unchanged normalized reset and episode inputs, and interrupted runs. A warm-start pose the foil would move stays out of the model. |
