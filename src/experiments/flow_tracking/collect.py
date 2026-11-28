@@ -11,9 +11,9 @@ import time
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
-import goggles as gg
 import numpy as np
 import yaml
 
@@ -39,10 +39,18 @@ def read_config(path: Path = CONFIG) -> dict[str, Any]:
 def write_json(path: Path, value: dict) -> None:
     """Publish complete metadata, rejecting nonfinite values."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    json.dumps(value, allow_nan=False)
-    gg.PrettyConfig(value).to_json(str(temporary))
-    temporary.replace(path)
+    # Standalone metadata needs strict JSON and an atomic rename.
+    encoded = json.dumps(value, indent=2, allow_nan=False)
+    handle = NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=path.parent, delete=False
+    )
+    temporary = Path(handle.name)
+    try:
+        with handle:
+            handle.write(encoded)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def motor_command(setting: dict, config: dict) -> list[float]:

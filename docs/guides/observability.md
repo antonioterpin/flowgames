@@ -155,7 +155,8 @@ acquisition arrays, and metadata. Each capture or export owns its handler and
 closes it after the last event. This makes payloads available to validation
 before the command returns. Each directory's `log.jsonl` records the payload
 paths; completion metadata is written last. These offline writes use the
-handler directly, independently of the shared transport host.
+handler directly, independently of the shared transport host. Session metadata
+is published at fixed paths by atomic rename after strict JSON encoding.
 
 ### Large observation summaries
 
