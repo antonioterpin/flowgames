@@ -6,5 +6,7 @@ defaults:
 type: ldmax_analysis
 max_episodes: ${.budget}
 warm_start: null
+# Lift over drag; any objective=<preset> searches its reward; null explores.
+objective: lift_to_drag
 budget: 100
 init_size: 2

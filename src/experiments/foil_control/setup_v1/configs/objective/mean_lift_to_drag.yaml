@@ -1,0 +1,11 @@
+# @package _global_
+mode: mean_lift_to_drag
+reward:
+  mean_lift_to_drag:
+    # Collect at the settled starting pose before the episode begins.
+    min_readings: 30
+    subtract_initial_potential: false
+    # Denominator floor for episode and neutral mean drag, in mN.
+    min_drag_mn: 1.0
+agent:
+  objective: mean_reward

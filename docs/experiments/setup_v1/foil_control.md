@@ -10,8 +10,8 @@ These three selectors compose independently:
 
 | Selector | Presets |
 |---|---|
-| `agent` | `beacon`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
-| `objective` | `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
+| `agent` | `beacon`, `ldmax_analysis`, `repeatability`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
+| `objective` | `mean_lift_to_drag`, `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
 | `action` | `scale`, `project`, `clip` |
 
 For example, minimize L/D fluctuations with BEACON and projected actions:
@@ -25,8 +25,12 @@ FLOWGAMES_SIM=true uv run --extra sim-foil python -m \
 Change any selector to run another combination. Use `FLOWGAMES_SIM=false`
 for hardware, and append `--cfg job --resolve` to inspect a configuration.
 The objective presets make BEACON maximize the mean of the same reward
-Dreamer receives. Replay records that reward while playing its supplied
-actions. `lift_to_drag` maximizes the mean per-observation ratio;
+Dreamer receives, including the warm-started
+[`ldmax_analysis` search](#episode-based-ld-search); `repeatability`
+repeats the trial with the best recorded mean reward. Replay records that
+reward while playing its supplied actions. `mean_lift_to_drag` rewards
+changes in mean lift divided by floored mean drag; `lift_to_drag` maximizes
+the mean per-observation ratio;
 `lift_max` maximizes lift, `drag_min` minimizes drag, and
 `lift_to_drag_std_min`, `lift_std_min`, and `drag_std_min` minimize rolling
 standard deviation of L/D, lift, and drag respectively. The
@@ -58,9 +62,57 @@ cap. There are no shifted wall bounds. Absolute joint travel remains capped
 at +/-10 degrees. Offsets are fixed, not accumulated; a zero command targets
 the offset pose, subject to wall correction. Rewards are unchanged.
 
+## Ratio of episode mean forces
+
+Use `objective=mean_lift_to_drag` for an undiscounted episode return equal
+to mean lift divided by floored mean drag:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=dreamer objective=mean_lift_to_drag action=project \
+  reward.mean_lift_to_drag.min_readings=30 \
+  reward.mean_lift_to_drag.min_drag_mn=1.0
+```
+
+At each completed reward delivery, the potential is
+`Q = mean_lift / max(mean_drag, min_drag_mn)`, and reward is
+`Q - previous_Q`, starting from zero by default. The sum of rewards is the
+last scored potential, even when the agent skips an estimate or receives
+it repeatedly. The floor applies
+after averaging drag; negative individual readings remain in that mean.
+
+The `loadcell.force_mean` observation contains
+`[mean_lift_mn, mean_drag_mn, n_readings]`. Each published load-cell force
+pair has equal weight, independently of the agent polling rate. After the
+final starting pose settles, the means are cleared and reset waits for
+`min_readings` fresh samples (default 30, about one second at 30 Hz).
+The episode starts with this estimate available. These warmup samples
+remain in the means alongside the episode samples, up to the last scored
+estimate. Fixed-rate sampling approximates a time average; irregularly
+spaced readings are not time-weighted.
+
+The reset observation earns zero reward. The first action credits the
+accumulated potential, including warmup readings. The denominator floor
+`reward.mean_lift_to_drag.min_drag_mn` defaults to 1 mN and must be finite
+and positive. Mean drag at or below the floor, including zero or negative
+values, uses the floor. Nonfinite force means still fail the run.
+
+Set `reward.mean_lift_to_drag.subtract_initial_potential=true` to credit
+improvement over the neutral potential:
+`return = Q_final - Q_neutral`, applying the same floor to both ratios.
+The neutral means are collected before each episode using
+`reference.topic=loadcell.forces` and `reference.duration`; those samples
+are excluded from the episode means. The offset is subtracted once, at the
+first eligible reward.
+
+Read `agent0/cumulative_reward` for the final ratio, or its improvement
+over neutral when the offset is enabled. The generic episode `score` is
+this return divided by the episode's step count.
+
 ## Observation ablations for learning agents
 
-PPO and Dreamer start with `[joint_angles, forces]`. Modify that set with
+PPO and Dreamer start with `[joint_angles, forces]`; `mean_lift_to_drag`
+also adds `force_mean` and `episode_time`. Modify that set with
 `agent.add_observations`, `agent.remove_observations`, and
 `agent.zero_observations`. Zeroing keeps an input's shape while hiding its
 signal. Rewards and action presets are independent of these changes.
@@ -69,6 +121,7 @@ signal. Rewards and action presets are independent of these changes.
 |---|---|
 | `joint_angles` | Seven measured joint angles in degrees (motor feedback) |
 | `forces` | Lift and drag in mN |
+| `force_mean` | Mean lift and drag in mN across warmup and the episode, then the number of readings |
 | `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
 | `flow` | Flow grid with two velocity channels |
 | `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |
@@ -189,7 +242,10 @@ startup, before the flow starts.
 
 Each proposed pose runs for one episode. The reset returns the joints to
 the zero-command pose and sets the propeller speeds, waits `reset_settle_s`,
-and collects the configured reference. It then moves to the candidate and waits
+and collects the configured reference. The settle starts only once both
+propellers report their speeds: a propeller that misses its command is
+commanded again, every 2 s up to `propellers.actuator.max_attempts` times
+(20), and one that never reaches its speed ends the run. It then moves to the candidate and waits
 `reset_settle_s` again. Episode timing and recording start after this sequence.
 `max_steps_per_episode` sets the measurement length. Scores use every episode
 observation, including the initial observation returned by reset.
@@ -242,13 +298,15 @@ metadata.
 ## Foil rewards and search objectives
 
 In `experiments.foil_control.setup_v1.run`, `mode` selects the reward returned
-to every agent. Rewards use filtered load-cell forces; L/D modes floor
-drag at 1 mN. The objective presets above select the mode and configure
-BEACON to optimize its episode mean:
+to every agent. Rewards use filtered load-cell forces. Instantaneous L/D
+modes floor drag at 1 mN; `mean_lift_to_drag` floors mean drag at its
+configured `min_drag_mn` (default 1 mN). The objective presets above select
+the mode and configure BEACON to optimize its episode mean:
 
 | Mode | Reward at each observation |
 |---|---|
 | `lift_to_drag` | The measured L/D ratio. |
+| `mean_lift_to_drag` | Change in mean lift divided by floored mean drag, optionally offset by the neutral ratio. |
 | `lift_max` | Measured lift in mN. |
 | `drag_min` | Negative measured drag in mN, so maximizing reward minimizes drag. |
 | `lift_to_drag_std_min` | Negative rolling L/D standard deviation, so maximizing reward minimizes fluctuations. |
@@ -320,6 +378,11 @@ uv run python -m experiments.foil_control.setup_v1.run agent=repeatability \
     agent.beacon_run=results/experiments/foil_control/<source-run>
 ```
 
+Add any `objective=<preset>` to repeat the trial with the highest recorded
+mean reward instead, such as `objective=drag_min` for the lowest-drag pose.
+The ranking uses the reward recorded by the source run, so the source run
+must use the same reward mode.
+
 Each episode repeats the [reset sequence](#reset-and-measurement), then
 holds the selected pose for the whole episode. Set the number and length of
 episodes with
@@ -345,6 +408,18 @@ uv run python -m experiments.foil_control.setup_v1.run agent=ldmax_analysis \
     agent.warm_start=results/experiments/foil_control/<earlier-search>
 ```
 
+Without an objective preset, the search maximizes the ratio of episode-mean
+lift to drag. Any `objective=<preset>` instead maximizes the episode mean of
+that preset's reward: `lift_to_drag` (per observation), `lift_max`,
+`drag_min`, the three fluctuation presets, or `drag_min_lift_1pct` with
+`reward.lift_constraint.target_mn`. Set `agent.objective=null` to continue
+the novelty exploration from the earlier trials.
+
+A reward search ranks the source trials by their recorded mean reward, so
+record them with the same reward mode. A novelty search's mode does not
+affect its proposals: run it with `mode=<reward mode>` only, since an
+`objective=` preset would replace novelty with that reward.
+
 The source folder must contain recorded trials with enough complete force
 measurements to fit the model. Each trial must contain `action_1` through
 `action_7` in [-1, 1]. Replay and warm starts reject degree-based `joint_*`
@@ -352,7 +427,7 @@ records, even when their values fall inside that range. BEACON excludes
 source controls from new proposals; `agent.budget` counts only new episodes.
 
 Reset moves directly from the previous pose to the next candidate, keeps the
-propellers running and waits `reset_settle_s`. The whole settled episode is
+propellers running, confirms their speeds and waits `reset_settle_s`. The whole settled episode is
 scored, including its initial observation and excluding the repeated terminal
 observation. `max_steps_per_episode` controls its length. The agent ends the
 run when its search finishes.

@@ -381,6 +381,15 @@ a warning and returns cached feedback. Before the first successful
 measurement, MyActuator raises an error rather than returning an empty
 array.
 
+Speed and current commands send one frame per motor without waiting for a
+reply, so a motor that misses a speed frame keeps its previous speed. A
+command sent with `wait=True` polls feedback until every addressed motor is
+within tolerance, 5 % of its speed limit and at least 1 RPM in speed mode,
+or `wait_timeout_s` expires. In speed mode, expiry raises a timeout that
+names each motor off its speed; the controller then sends the command again,
+up to `max_attempts` times, and reports `fatal` if every attempt fails. In
+position and current modes, expiry logs a warning.
+
 Select `--mode speed` (default), `current`, or `position`. Commands and
 feedback use RPM, mA, or revolutions (position feedback modulo one turn).
 Each repeated `--motor` uses `ID=BIAS[:AMPL[:FREQ_HZ]]`. A motor's

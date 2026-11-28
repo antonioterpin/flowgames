@@ -2,3 +2,5 @@
 type: replay
 max_episodes: 20
 beacon_run: null
+# Rank trials by lift over drag, or by the reward of any objective=<preset>.
+objective: lift_to_drag

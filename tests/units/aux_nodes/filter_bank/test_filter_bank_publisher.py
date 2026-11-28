@@ -6,6 +6,8 @@ from collections.abc import Callable
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import numpy as np
+import portal
 import pytest
 from tinyros import TinyNetworkConfig
 
@@ -122,6 +124,112 @@ def test_reset_filter_bank_command_recreates_filter(
     ), "Filter output should reflect the recreated filter after reset."
 
 
+def test_reset_warmup_waits_for_fresh_inputs_and_preserves_bootstrap(
+    make_publisher: Callable[..., FilterBankPublisher],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Acknowledge warmup once; bootstrap keeps the collected history."""
+    monkeypatch.setattr(
+        "flowgames.aux_nodes.filter_bank.publisher.log_value", MagicMock()
+    )
+    monkeypatch.setattr(
+        "flowgames.component.start_episode_logging", MagicMock()
+    )
+
+    def factory():
+        total = 0.0
+
+        def update(value):
+            nonlocal total
+            if value is not None:
+                if value < 0:
+                    raise ValueError("negative sample")
+                total += value
+            return total
+
+        return update
+
+    pub = make_publisher(factory, publish_on_input=True)
+    pub.publish = MagicMock()
+    ready = MagicMock()
+    monkeypatch.setattr(pub, "ready", ready)
+    pub.on_input(100)
+    for _ in range(2):
+        ready.reset_mock()
+        command = {
+            "command": "reset_filter_bank",
+            "data": {"warmup_samples": 3},
+        }
+        pub.on_cmd(portal.unpack(b"".join(portal.pack(command))))
+        pub.on_input(None)
+        with pytest.raises(ValueError, match="negative sample"):
+            pub.on_input(-1)
+        pub.on_input(1)
+        pub.on_input(2)
+        ready.assert_not_called()
+        pub.on_input(3)
+        ready.assert_called_once_with()
+        assert pub.get_filtered_output() == (
+            True,
+            6.0,
+        ), "Warmup must use only readings since the latest reset"
+        pub.on_cmd(
+            {"command": "start_episode", "data": {"episode_start_time": 0.0}}
+        )
+        assert pub.get_filtered_output() == (
+            True,
+            6.0,
+        ), "Bootstrap must preserve a filter that returns its warmed estimate"
+        ready.reset_mock()
+        pub.on_input(4)
+        ready.assert_not_called()
+        assert pub.get_filtered_output() == (
+            True,
+            10.0,
+        ), "Episode inputs continue from the warmed filter state"
+
+
+@pytest.mark.parametrize(
+    "samples",
+    [-1, True, 1.5, "3", None, np.array(True), np.array(1.5), np.array([3])],
+)
+def test_reset_warmup_rejects_invalid_counts_without_clearing_history(
+    make_publisher: Callable[..., FilterBankPublisher], samples: Any
+) -> None:
+    """Validate the reset command before discarding any filter state."""
+    pub = make_publisher(lambda: lambda value: value)
+    pub.on_input(7)
+    with pytest.raises(ValueError, match="warmup_samples"):
+        pub.on_cmd(
+            {
+                "command": "reset_filter_bank",
+                "data": {"warmup_samples": samples},
+            }
+        )
+    assert pub.get_filtered_output() == (
+        True,
+        7,
+    ), "An invalid warmup request must leave the existing estimate intact"
+
+
+def test_new_reset_replaces_pending_warmup(
+    make_publisher: Callable[..., FilterBankPublisher],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replacement reset must start counting fresh samples again."""
+    pub = make_publisher(lambda: lambda value: value)
+    ready = MagicMock()
+    monkeypatch.setattr(pub, "ready", ready)
+    command = {"command": "reset_filter_bank", "data": {"warmup_samples": 2}}
+    pub.on_cmd(command)
+    pub.on_input(1)
+    pub.on_cmd(command)
+    pub.on_input(2)
+    ready.assert_not_called()
+    pub.on_input(3)
+    ready.assert_called_once_with()
+
+
 def test_on_input_publishes_immediately_in_event_mode(
     make_publisher: Callable[..., FilterBankPublisher],
 ) -> None:
@@ -132,6 +240,34 @@ def test_on_input_publishes_immediately_in_event_mode(
     pub.on_input(2.0)
 
     pub.publish.assert_called_once_with("/filter/output", 3.0)
+
+
+def test_input_during_construction_waits_for_publication_transport(
+    empty_network_config: TinyNetworkConfig,
+) -> None:
+    """Retain early inputs without publishing through an uninitialized node."""
+
+    def initialize(node: FilterBankPublisher, **kwargs: Any) -> None:
+        node.on_input(7)
+
+    with patch(
+        "flowgames.aux_nodes.filter_bank.publisher.ComponentNode.__init__",
+        new=initialize,
+    ):
+        pub = FilterBankPublisher(
+            name="filter_bank_node",
+            network_config=empty_network_config,
+            config=_config(),
+            filter_fn_factory=lambda: lambda value: value,
+            publish_on_input=True,
+        )
+    assert pub.get_filtered_output() == (
+        True,
+        7,
+    ), "Keep the input that arrived before transport construction completed"
+    pub.publish = MagicMock()
+    pub.on_input(8)
+    pub.publish.assert_called_once_with("/filter/output", 8)
 
 
 def test_on_input_can_publish_none_output(

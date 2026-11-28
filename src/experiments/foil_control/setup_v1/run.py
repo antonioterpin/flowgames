@@ -81,7 +81,9 @@ _BEACON_RUN_KEYS: frozenset[str] = frozenset(
 )
 
 
-_LDMAX_ANALYSIS_RUN_KEYS = frozenset({"type", "warm_start", "max_episodes"})
+_LDMAX_ANALYSIS_RUN_KEYS = frozenset(
+    {"type", "warm_start", "max_episodes", "objective"}
+)
 
 
 @dataclass(frozen=True)
@@ -182,6 +184,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
             return build_repeatability_agent_config(
                 beacon_run=str(beacon_run),
                 obs_polling_freq=obs_polling_freq,
+                objective=str(agent.get("objective", "lift_to_drag")),
             )
         return build_action_replay_config(
             obs_polling_freq=obs_polling_freq,
@@ -229,6 +232,7 @@ def _ldmax_analysis_config(
         beacon={
             k: v for k, v in agent.items() if k not in _LDMAX_ANALYSIS_RUN_KEYS
         },
+        objective=agent.get("objective", "lift_to_drag"),
     )
 
 
@@ -267,6 +271,22 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         raise ValueError(
             f"Unknown foil reward mode {mode!r}; select objective=<name>"
         )
+    reset_home = agent_type != "ldmax_analysis"
+    reference = config["reference"] if reset_home else None
+    if (
+        mode == "mean_lift_to_drag"
+        and config["reward"]
+        .get("mean_lift_to_drag", {})
+        .get("subtract_initial_potential", False)
+        and (
+            not isinstance(reference, Mapping)
+            or reference.get("topic") != Topics.LOADCELL_FORCES
+        )
+    ):
+        raise ValueError(
+            "reward.mean_lift_to_drag.subtract_initial_potential requires "
+            "neutral reference collection with reference.topic=loadcell.forces"
+        )
     max_episodes = int(agent["max_episodes"])
     max_steps_per_episode = int(config["max_steps_per_episode"])
     timestamp = main_process_timestamp(fmt="%Y%m%d_%H%M%S")
@@ -282,7 +302,15 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         "myactuator", overrides=config["propellers"].get("actuator", {})
     )
     obs_polling_freq = float(config["obs_polling_freq"])
-    observations = resolve_observations(agent, max_steps_per_episode)
+    observations = resolve_observations(
+        agent,
+        max_steps_per_episode,
+        mean_lift_to_drag=mode == "mean_lift_to_drag",
+    )
+    force_mean = mode == "mean_lift_to_drag" or (
+        "force_mean" in observations.names
+        and "force_mean" not in observations.zero
+    )
     vision_config = _vision_config(config, observations)
     if vision_config is not None:
         observations = replace(
@@ -303,9 +331,10 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         obs_polling_freq=obs_polling_freq,
         observations=observations,
     )
+    if mode == "mean_lift_to_drag":
+        agent_config["env_wrapper_config"]["repeat_terminal_reward"] = False
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
-    reset_home = agent_type != "ldmax_analysis"
     reset_settle_s = float(config["reset_settle_s"])
     if agent_type == "ldmax_analysis":
         max_episodes = int(agent["budget"])
@@ -324,6 +353,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     network = build_network_config(
         network_camera=network_camera is not None,
         vision=vision_config is not None,
+        force_mean=force_mean,
     )
     agents_config = build_agents_config(mode, observations)
     return FoilRun(
@@ -337,13 +367,14 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             propeller_config=propeller_config,
             vision_config=vision_config,
             network_camera=network_camera,
+            force_mean=force_mean,
         ),
         env_config=build_env_config(
             training_run_name=training_run_name,
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=reset_settle_s,
-            reference=config["reference"] if reset_home else None,
+            reference=reference,
             reset_home=reset_home,
             network_camera=network_camera is not None,
             reset_foil_targets=(
@@ -357,6 +388,14 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             experiment_name=EXPERIMENT_NAME,
             propellers=propellers,
             observe_flow=vision_config is not None,
+            force_mean=force_mean,
+            force_mean_warmup_readings=(
+                config["reward"]
+                .get("mean_lift_to_drag", {})
+                .get("min_readings", 30)
+                if mode == "mean_lift_to_drag"
+                else 0
+            ),
         ),
         agents_config=agents_config,
         reward_fns=reward_fns,

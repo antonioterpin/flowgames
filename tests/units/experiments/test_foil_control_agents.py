@@ -653,6 +653,32 @@ def test_a_warm_start_must_be_an_earlier_search_in_this_box(
         _ldmax_analysis(wide)
 
 
+def test_the_ldmax_analysis_searches_a_named_foil_objective(
+    tmp_path: Path,
+) -> None:
+    """Searching the mean reward requires it in two warm-start trials."""
+    warm = _earlier_search(tmp_path, [[0.0] * 7, _BEST], [10.0, 50.0])
+    assert (
+        _ldmax_analysis(warm)["objective"] == "lift_to_drag"
+    ), "Lift over drag remains the default"
+    assert (
+        _ldmax_analysis(warm, objective=None)["objective"] is None
+    ), "No objective explores from the earlier trials"
+    with pytest.raises(ValueError, match="measured"):
+        _ldmax_analysis(warm, objective="mean_reward")
+    path = warm / "trials.jsonl"
+    trials = [json.loads(line) for line in path.read_text().splitlines()]
+    for trial in trials:
+        trial["scores"]["mean_reward"] = -trial["scores"]["drag_mn"]
+    path.write_text("".join(json.dumps(t) + "\n" for t in trials))
+    assert (
+        _ldmax_analysis(warm, objective="mean_reward")["objective"]
+        == "mean_reward"
+    ), "Search the warm start's recorded episode rewards"
+    with pytest.raises(ValueError, match="Unknown foil objective"):
+        _ldmax_analysis(warm, objective="drag")
+
+
 def test_the_ldmax_analysis_launches_through_its_launcher() -> None:
     """agent0 runs the analysis's agent on the config it is given."""
     config = {"warm_start": "earlier_search"}

@@ -337,10 +337,10 @@ def test_bad_search_or_device_settings_fail_before_process_start(
 @pytest.mark.parametrize("penalty", ["linear", "huber"])
 @pytest.mark.parametrize("target", [-25.0, 0.0, 25.0])
 @pytest.mark.parametrize("elements", [[2], [1, 3], [1, 2, 3, 4]])
-def test_all_foil_reward_modes_and_constraint_options_are_retained(
+def test_shared_force_objectives_and_constraint_options_are_retained(
     tmp_path: Path, penalty: str, target: float, elements: list[int]
 ) -> None:
-    """Each wing objective equals foil for the same selected force series."""
+    """Shared objectives agree for the same selected force series."""
     config = {
         "average_readings": 2,
         "window_readings": 3,
@@ -353,6 +353,7 @@ def test_all_foil_reward_modes_and_constraint_options_are_retained(
         },
     }
     foil = foil_rewards(config)
+    foil.pop("mean_lift_to_drag")
     run = _run(
         tmp_path,
         "mode=drag_min_lift_constrained",
@@ -366,7 +367,7 @@ def test_all_foil_reward_modes_and_constraint_options_are_retained(
         ],
     )
     wing = run["reward_fns"]
-    assert set(wing) == set(foil), "Foil and wing expose the same objectives"
+    assert set(wing) == set(foil), "Foil and wing retain the shared objectives"
     foil_state = FlowGamesEnvironmentState(
         agents={Agents.AGENT_0: AgentState()}
     )

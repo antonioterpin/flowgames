@@ -300,6 +300,7 @@ def test_time_actions_force_components_and_masking() -> None:
     )
     sensors = {
         Topics.LOADCELL_FORCES: np.array([10.0, 2.0]),
+        Topics.FORCE_MEAN: np.array([12.0, 3.0, 8.0]),
         Topics.VISION_FLOW: np.ones((64, 64, 2)),
     }
     action = np.full(7, 0.3, dtype=np.float32)
@@ -307,6 +308,7 @@ def test_time_actions_force_components_and_masking() -> None:
     np.testing.assert_array_equal(result["episode.time"], [0.5])
     np.testing.assert_array_equal(result["loadcell.lift"], [10])
     np.testing.assert_array_equal(result["loadcell.drag"], [2])
+    np.testing.assert_array_equal(result[Topics.FORCE_MEAN], [12, 3, 8])
     np.testing.assert_array_equal(result[Topics.FOIL_JOINT_ANGLES], np.zeros(7))
     action[:] = 0
     np.testing.assert_allclose(result["agent.previous_action"], 0.3)
@@ -316,6 +318,7 @@ def test_time_actions_force_components_and_masking() -> None:
     )
     assert inputs.sources == [
         Topics.LOADCELL_FORCES,
+        Topics.FORCE_MEAN,
         Topics.VISION_FLOW,
     ], "Deduplicate force slices and omit masked feedback"
 

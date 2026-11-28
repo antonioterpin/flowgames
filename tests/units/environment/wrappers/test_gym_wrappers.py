@@ -1054,3 +1054,78 @@ def test_observation_transform_tracks_completed_steps_and_resets(
         1,
     ], "Only complete steps and resets invoke the transform"
     env.close()
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_terminal_reward_can_be_zero_without_repeating_a_delivery(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: WrapperSpec,
+    make_ready_feedback: Callable[[], dict[str, Any]],
+    accepted: bool,
+) -> None:
+    """The opt-in terminal zero preserves the sum of fresh rewards."""
+    first = {**make_ready_feedback(), "reward": 0.0}
+    second = {**make_ready_feedback(), "reward": 3.5}
+    terminal = {
+        "ready": False,
+        "complete": False,
+        "episode_done": True,
+        "observation": None,
+        "reward": None,
+    }
+    client = FakePortalClient([first, second, terminal])
+    monkeypatch.setattr(_CLIENT, lambda *args, **kwargs: client)
+    network = MagicMock()
+    network.get_node_by_name.return_value.host = "localhost"
+    env = spec.make_env(
+        {
+            "env_node_name": "env",
+            "agent_id": "agent_0",
+            "action_descriptions": {
+                "steering": {"type": "continuous", "size": 1}
+            },
+            "obs_shapes": {"pressure": (1,), "velocity": (2,)},
+            "obs_polling_freq": 100.0,
+            "repeat_terminal_reward": False,
+        },
+        AgentsConfig(
+            obs_barrier=False,
+            env_agent_rpc_port=5555,
+            env_agent_server_name="test",
+            agents={"agent_0": AgentConfig()},
+        ),
+        network,
+    )
+    env.reset()
+    action = {"steering": np.zeros(1, dtype=np.float32)}
+    _, reward, done, _ = _unpack_step(env.step(action), spec)
+    assert reward == 3.5, "Deliver the fresh reward unchanged"
+    assert not done, "A fresh delivery is not a terminal notification"
+    client.perform_action = lambda action: FakeFuture(accepted)
+    env._perform_action = client.perform_action
+    # The same notification can follow an accepted or rejected last action.
+    _, last_reward, done, _ = _unpack_step(env.step(action), spec)
+    assert done, "The lifecycle notification ends the episode"
+    assert last_reward == 0, "A lifecycle notification earns no reward"
+    assert (
+        reward + last_reward == 3.5
+    ), "The terminal handshake must not change the return"
+    env.close()
+
+
+@pytest.mark.parametrize("value", [None, 0, "false"])
+def test_terminal_reward_option_rejects_non_boolean_values(
+    spec: WrapperSpec,
+    value: Any,
+) -> None:
+    """An invalid terminal reward policy fails before opening the connection."""
+    with pytest.raises(ValueError, match="repeat_terminal_reward"):
+        spec.env_cls(
+            agent_id="agent_0",
+            rpc_host="localhost",
+            rpc_port=5555,
+            action_descriptions={"cmd": {"type": "continuous", "size": 1}},
+            obs_shapes={},
+            obs_polling_freq=30,
+            repeat_terminal_reward=value,
+        )

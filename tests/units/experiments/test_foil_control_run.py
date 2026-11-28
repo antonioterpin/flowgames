@@ -109,6 +109,27 @@ def test_ppo_run_uses_the_requested_training_budget(tmp_path: Path) -> None:
     ), f"The run is named after its agent, got {run.training_run_name}"
 
 
+@pytest.mark.parametrize(
+    ("overrides", "attempts"),
+    [((), 20), (("++propellers.actuator.max_attempts=5",), 5)],
+)
+def test_propellers_get_twenty_tries_to_reach_their_speeds(
+    tmp_path: Path, overrides: tuple[str, ...], attempts: int
+) -> None:
+    """A reset sends the propeller speeds up to 20 times by default.
+
+    On the rig, one propeller missed seven start commands in a row before it
+    started. The limit can still be overridden per run.
+    """
+    run = build_run(
+        _composed("agent=ppo", *overrides), output_dir=str(tmp_path)
+    )
+    propellers = run.process_configs[Nodes.PROPELLERS]["config"]
+    assert (
+        propellers["max_attempts"] == attempts
+    ), f"Expected {attempts} tries, got {propellers['max_attempts']}"
+
+
 def test_run_drives_selected_propellers_and_waits_for_settling(
     tmp_path: Path,
 ) -> None:
@@ -335,6 +356,135 @@ def _beacon_folder(tmp_path: Path) -> Path:
     }
     (run / "trials.jsonl").write_text(json.dumps(trial) + "\n")
     return run
+
+
+def _scored_folder(tmp_path: Path) -> Path:
+    """Two measured poses: the better lift over drag, and the lower drag."""
+    run = tmp_path / "scored_run"
+    run.mkdir()
+    trials = [
+        {
+            "trial_id": f"beacon_000{i}",
+            "params": {f"action_{j}": action for j in range(1, 8)},
+            "scores": {"lift_mn": lift, "drag_mn": drag, "mean_reward": -drag},
+        }
+        for i, (action, lift, drag) in enumerate(
+            [(0.5, 60.0, 12.0), (-0.5, 10.0, 5.0)]
+        )
+    ]
+    (run / "trials.jsonl").write_text(
+        "".join(json.dumps(t) + "\n" for t in trials)
+    )
+    return run
+
+
+def test_drag_min_searches_and_repeats_the_lowest_drag_pose(
+    tmp_path: Path,
+) -> None:
+    """Minimizing drag warm-starts on minus drag and repeats its best pose."""
+    scored = _scored_folder(tmp_path)
+    search = build_run(
+        _composed(
+            "agent=ldmax_analysis",
+            "objective=drag_min",
+            f"agent.warm_start={scored}",
+        ),
+        output_dir=str(tmp_path / "search"),
+    )
+    config = search.process_configs[Agents.AGENT_0]["config"]
+    assert (
+        config["objective"] == "mean_reward"
+    ), f"Search the episode reward, got {config}"
+    assert "objective" not in config["beacon"], "Not a BEACON solver setting"
+    assert (
+        search.agents_config.agents[Agents.AGENT_0].reward_fn == "drag_min"
+    ), "Episodes are rewarded with minus drag"
+
+    def repeated_pose(*overrides: str) -> list[float]:
+        repeat = build_run(
+            _composed(
+                "agent=repeatability", f"agent.beacon_run={scored}", *overrides
+            ),
+            output_dir=str(tmp_path / "repeat"),
+        )
+        events = repeat.process_configs[Agents.AGENT_0]["config"]["events"]
+        return [steps[0][1] for steps in events.values()]
+
+    assert (
+        repeated_pose("objective=drag_min") == [-0.5] * 7
+    ), "Repeat the lowest-drag pose"
+    assert repeated_pose() == [0.5] * 7, "Lift over drag remains the default"
+
+
+@pytest.mark.parametrize(
+    ("preset", "mode"),
+    [
+        ("lift_to_drag", "lift_to_drag"),
+        ("lift_max", "lift_max"),
+        ("drag_min", "drag_min"),
+        ("lift_to_drag_std_min", "lift_to_drag_std_min"),
+        ("lift_std_min", "lift_std_min"),
+        ("drag_std_min", "drag_std_min"),
+        ("drag_min_lift_1pct", "drag_min_lift_constrained"),
+    ],
+)
+def test_every_objective_preset_drives_warm_searches_and_repeatability(
+    tmp_path: Path, preset: str, mode: str
+) -> None:
+    """Any reward preset is searched and repeated through its mean reward."""
+    scored = _scored_folder(tmp_path)
+    target = (
+        ["reward.lift_constraint.target_mn=100"]
+        if preset == "drag_min_lift_1pct"
+        else []
+    )
+    search = build_run(
+        _composed(
+            "agent=ldmax_analysis",
+            f"objective={preset}",
+            f"agent.warm_start={scored}",
+            *target,
+        ),
+        output_dir=str(tmp_path / "search"),
+    )
+    assert (
+        search.process_configs[Agents.AGENT_0]["config"]["objective"]
+        == "mean_reward"
+    ), "Search the preset's episode reward"
+    repeat = build_run(
+        _composed(
+            "agent=repeatability",
+            f"objective={preset}",
+            f"agent.beacon_run={scored}",
+            *target,
+        ),
+        output_dir=str(tmp_path / "repeat"),
+    )
+    events = repeat.process_configs[Agents.AGENT_0]["config"]["events"]
+    assert [steps[0][1] for steps in events.values()] == [
+        -0.5
+    ] * 7, "Repeat the trial with the highest recorded mean reward"
+    for run in (search, repeat):
+        assert (
+            run.agents_config.agents[Agents.AGENT_0].reward_fn == mode
+        ), f"Episodes are rewarded by the {preset} preset"
+
+
+def test_a_warm_search_without_an_objective_keeps_exploring(
+    tmp_path: Path,
+) -> None:
+    """agent.objective=null continues the novelty search from the trials."""
+    search = build_run(
+        _composed(
+            "agent=ldmax_analysis",
+            "agent.objective=null",
+            f"agent.warm_start={_scored_folder(tmp_path)}",
+        ),
+        output_dir=str(tmp_path / "search"),
+    )
+    assert (
+        search.process_configs[Agents.AGENT_0]["config"]["objective"] is None
+    ), "No objective explores lift and drag"
 
 
 def test_a_repeatability_test_needs_a_beacon_run(tmp_path: Path) -> None:
@@ -1474,3 +1624,91 @@ def test_removed_reward_modes_fail_before_startup(
     """Reject removed objectives without mapping them to another reward."""
     with pytest.raises(ValueError, match=f"Unknown foil reward mode {mode!r}"):
         build_run(_composed(f"mode={mode}"), output_dir=str(tmp_path))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("subtract_initial", [False, True])
+def test_mean_lift_to_drag_return_matches_final_estimate_in_simulation(
+    tmp_path: Path,
+    subtract_initial: bool,
+) -> None:
+    """Warmup precedes each episode and the first action receives credit."""
+    min_drag_mn = 100.0
+    min_readings = 30
+    run_dir = _run_in_simulation(
+        tmp_path,
+        "agent=static",
+        "agent.max_episodes=2",
+        "objective=mean_lift_to_drag",
+        f"reward.mean_lift_to_drag.min_readings={min_readings}",
+        f"reward.mean_lift_to_drag.min_drag_mn={min_drag_mn}",
+        f"reward.mean_lift_to_drag.subtract_initial_potential={str(subtract_initial).lower()}",
+        "+simulation.sim_params.aero_model=constant",
+        "+simulation.sim_params.cl=0.5",
+        "+simulation.sim_params.cd=0.1",
+    )
+    metrics: dict[int, dict[str, list[float]]] = {}
+    references: list[list[float]] = [[], []]
+    for line in (run_dir / "log.jsonl").read_text().splitlines():
+        event = json.loads(line)
+        scope = event.get("scope", "")
+        payload = event.get("payload")
+        if event.get("kind") != "metric" or not isinstance(payload, dict):
+            continue
+        for component in range(2):
+            key = f"data_collection/loadcell.forces_reference_{component}"
+            if key in payload:
+                references[component].append(payload[key])
+        if not (
+            scope.startswith("flowgames.episode") and scope.endswith(".agent0")
+        ):
+            continue
+        episode = int(scope.split(".")[1].removeprefix("episode"))
+        values = metrics.setdefault(episode, {})
+        for key, value in payload.items():
+            values.setdefault(key, []).append(value)
+    assert set(metrics) == {0, 1}, "Both episodes must complete"
+    assert all(
+        len(component) == 2 for component in references
+    ), "Collect fresh neutral lift and drag before each episode"
+    previous_count: float | None = None
+    for episode, values in metrics.items():
+        rewards = values["agent0/reward"]
+        lift = values["agent0/loadcell.force_mean_0"]
+        drag = values["agent0/loadcell.force_mean_1"]
+        count = values["agent0/loadcell.force_mean_2"]
+        assert (
+            len(rewards) == _SIM_EPISODE_STEPS
+        ), "Record every reward delivery"
+        assert (
+            rewards[0] == 0
+        ), "The reset sample must not consume reward credit"
+        assert (
+            count[0] >= min_readings
+        ), "Warmup must be complete before the reset observation"
+        assert count[-1] > count[0], "Episode samples extend the warmup means"
+        if previous_count is not None:
+            assert (
+                count[0] < previous_count
+            ), "A new episode must discard the previous episode's history"
+        previous_count = count[-1]
+        initial = (
+            references[0][episode] / max(references[1][episode], min_drag_mn)
+            if subtract_initial
+            else 0.0
+        )
+        assert (
+            max(drag[-1], references[1][episode]) < min_drag_mn
+        ), "Exercise the floor for both episode and neutral drag"
+        assert rewards[1] == pytest.approx(
+            lift[1] / max(drag[1], min_drag_mn) - initial
+        ), "The first action earns its full potential without warmup delay"
+        assert sum(rewards) == pytest.approx(
+            lift[-1] / max(drag[-1], min_drag_mn) - initial
+        ), "The return must equal the final ratio minus its chosen offset"
+        assert lift[-1] / drag[-1] == pytest.approx(
+            5.0, abs=0.1
+        ), "The ratio agrees with the constant simulated lift/drag coefficients"
+        assert values["agent0/cumulative_reward"][-1] == pytest.approx(
+            sum(rewards)
+        ), "Use the cumulative reward to report the episode force ratio"

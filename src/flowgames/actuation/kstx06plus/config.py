@@ -25,10 +25,10 @@ WALL_LIMIT_CEILING_MM = 38.0
 # Hard ceilings on how fast every joint's setpoint may move (deg/s) and
 # change speed (deg/s^2), bound by the same rule: max_velocity_deg_s and
 # max_acceleration_deg_s2 may narrow them but never widen them. Until the
-# servos' own limits are measured, they are 0.6 rad/s and 0.8 rad/s^2,
-# which are also the defaults.
-JOINT_VELOCITY_LIMIT_DEG_S = math.degrees(0.6)
-JOINT_ACCELERATION_LIMIT_DEG_S2 = math.degrees(0.8)
+# servos' own limits are measured, they are 1.2 rad/s and 2.4 rad/s^2,
+# which are also the defaults; the foil has run at these since Nov 8, 2026.
+JOINT_VELOCITY_LIMIT_DEG_S = math.degrees(1.2)
+JOINT_ACCELERATION_LIMIT_DEG_S2 = math.degrees(2.4)
 
 # The foil's joints, joint 1 first: joint N is node 100+N.
 FOIL_JOINT_NODES: tuple[int, ...] = (101, 102, 103, 104, 105, 106, 107)

@@ -394,3 +394,95 @@ def test_apply_local_preserves_file_after_write_failure(
     assert (
         local.read_text() == original
     ), "A failed write must preserve machine settings."
+
+
+@pytest.mark.parametrize("crop_x", [0, 4])
+def test_outer_horizontal_corners_widen_output(
+    capture: tuple[Path, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+    crop_x: int,
+) -> None:
+    """Extend horizontally across tags while retaining inner vertical bounds."""
+    config, _ = capture
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["flowgames-calibrate", "--outer-x", "--crop-x", str(crop_x)],
+    )
+    calibration.main()
+    saved = yaml.safe_load(config.read_text())
+    assert (saved["rectified_width"], saved["rectified_height"]) == (
+        80 - 2 * crop_x,
+        56,
+    ), "Outer corners must widen only the horizontal output."
+    x, y = saved["offset_x"], saved["offset_y"]
+    corners = np.array(
+        [
+            [
+                [8 - x, 20 - y],
+                [88 - x, 20 - y],
+                [88 - x, 76 - y],
+                [8 - x, 76 - y],
+            ]
+        ],
+        dtype=np.float32,
+    )
+    actual = cv2.perspectiveTransform(corners, np.asarray(saved["homography"]))
+    np.testing.assert_allclose(
+        actual,
+        [[[-crop_x, 0], [79 - crop_x, 0], [79 - crop_x, 55], [-crop_x, 55]]],
+        atol=1e-5,
+        err_msg="Rectification must use outer x corners and inner y edges.",
+    )
+
+
+@pytest.mark.parametrize("plot_flag", ["--visualize", "--store-viz"])
+@pytest.mark.parametrize("outer_x", [False, True])
+def test_base_and_final_crop_outlines(
+    capture: tuple[Path, MagicMock],
+    monkeypatch: pytest.MonkeyPatch,
+    plot_flag: str,
+    outer_x: bool,
+) -> None:
+    """Show the base before margins and the final output in every plot."""
+    config, _ = capture
+    flags = ["--outer-x"] if outer_x else []
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "flowgames-calibrate",
+            plot_flag,
+            "--crop-x",
+            "4",
+            "--crop-y",
+            "8",
+            *flags,
+        ],
+    )
+    monkeypatch.setattr(calibration.plt, "show", lambda: None)
+    calibration.main()
+    lines = calibration.plt.gcf().axes[1].lines
+    assert len(lines) == 2, "Every plot must show base and crop outlines."
+    base, crop = lines
+    assert base.get_color() == "lime", "The base must use green."
+    assert crop.get_color() == "orange", "The final crop must use orange."
+    left, right = (8, 88) if outer_x else (20, 76)
+    np.testing.assert_allclose(
+        np.column_stack([base.get_xdata(), base.get_ydata()]),
+        [[left, 20], [right, 20], [right, 76], [left, 76], [left, 20]],
+        err_msg="Base bounds must precede extra crop margins.",
+    )
+    saved = yaml.safe_load(config.read_text())
+    points = np.column_stack([crop.get_xdata(), crop.get_ydata()])
+    local = points - [saved["offset_x"], saved["offset_y"]]
+    actual = cv2.perspectiveTransform(
+        local.astype(np.float32)[None], np.asarray(saved["homography"])
+    )
+    w, h = saved["rectified_width"], saved["rectified_height"]
+    np.testing.assert_allclose(
+        actual,
+        [[[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1], [0, 0]]],
+        atol=1e-5,
+        err_msg="Crop outline must map to the final output boundary.",
+    )

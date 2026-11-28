@@ -245,8 +245,10 @@ class ActuatorConfigMyActuator(ActuatorConfig):
         position_min: Lower angular bound in [0, 1] revolutions.
         position_max: Upper angular bound in [0, 1] revolutions.
         position_tolerance: Target-reached tolerance in revolutions.
-        wait_timeout_s: Target-reached wait limit in seconds. Expiry logs a
-            warning in every mode. A missing initial position reference
+        wait_timeout_s: Target-reached wait limit in seconds. In speed mode,
+            expiry raises TimeoutError, so the controller sends the command
+            again, up to max_attempts times; in position and current modes,
+            it logs a warning. A missing initial position reference
             raises TimeoutError when waiting, or FeedbackTimeoutError otherwise.
 
     All limits accept scalars or one value per motor. Position maps
