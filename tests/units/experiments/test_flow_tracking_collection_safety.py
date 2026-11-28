@@ -14,17 +14,17 @@ from flowgames.actuation.myactuator.hw import actuator
 from flowgames.vision.optolution.hw import camera
 
 
-def test_metadata_publication_preserves_previous_value_on_failure(tmp_path):
-    """Reject nonfinite metadata without replacing the published document."""
+@pytest.mark.parametrize("nonfinite", [float("nan"), float("inf"), float("-inf")])
+def test_metadata_rejects_nonfinite_values_before_writing(tmp_path, nonfinite):
+    """Reject nested nonfinite metadata before opening the destination."""
     path = tmp_path / "collection_plan.json"
     value = {"records": [{"label": 1}], "started_unix": 1.5}
     collect.write_json(path, value)
 
     with pytest.raises(ValueError, match="Out of range float"):
-        collect.write_json(path, {"records": [{"label": float("nan")}]})
+        collect.write_json(path, {"records": [{"label": (nonfinite,)}]})
 
     assert json.loads(path.read_text()) == value, "Preserve published metadata."
-    assert list(tmp_path.iterdir()) == [path], "Leave no temporary metadata."
 
 
 @pytest.fixture
