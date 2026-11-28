@@ -11,7 +11,7 @@ import time
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import numpy as np
@@ -41,16 +41,10 @@ def write_json(path: Path, value: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Standalone metadata needs strict JSON and an atomic rename.
     encoded = json.dumps(value, indent=2, allow_nan=False)
-    handle = NamedTemporaryFile(
-        mode="w", encoding="utf-8", dir=path.parent, delete=False
-    )
-    temporary = Path(handle.name)
-    try:
-        with handle:
-            handle.write(encoded)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        temporary = Path(directory) / path.name
+        temporary.write_text(encoded, encoding="utf-8")
         temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def motor_command(setting: dict, config: dict) -> list[float]:
