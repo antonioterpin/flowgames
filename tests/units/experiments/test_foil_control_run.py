@@ -1095,6 +1095,63 @@ def test_objective_selection_keeps_the_foil_environment(
     ), "Objective selection belongs to the experiment"
 
 
+def _reset_steps(run: Any) -> list[Any]:
+    """Each reset stage's commands and their durations, for comparison."""
+    return [
+        (
+            stage
+            if isinstance(stage, dict)
+            else [
+                (node, cmd.command, cmd.data.get("duration"))
+                for node, cmd in stage
+            ]
+        )
+        for stage in run.env_config["reset_spec"]
+    ]
+
+
+def test_the_random_search_preset_draws_every_pose_at_random(
+    tmp_path: Path,
+) -> None:
+    """agent=random_search: the novelty run's measurements without its model.
+
+    All poses are uniform draws from the command grid: ``init_size`` follows
+    the budget, so the model is never fitted. Reset, devices and agent are
+    the novelty search's.
+    """
+    novelty = build_run(_composed("agent=beacon"), output_dir=str(tmp_path))
+    random = build_run(
+        _composed("agent=random_search"), output_dir=str(tmp_path)
+    )
+
+    agent = random.process_configs[Agents.AGENT_0]
+    assert (
+        agent["launch_fn_name"] == "launch_beacon_agent"
+    ), "Reuse the search agent"
+    solver = agent["config"]["beacon"]
+    assert (
+        solver["init_sampler"] == "grid_uniform"
+    ), f"Draw poses uniformly from the grid, got {solver}"
+    assert (
+        solver["init_size"] == solver["budget"] == 500
+    ), f"Every one of the 500 poses must be a random draw, got {solver}"
+    assert agent["config"]["objective"] is None, "No objective: novelty's"
+    assert random.env_config["max_episodes"] == 500, "One episode per pose"
+    assert _reset_steps(random) == _reset_steps(novelty), "Reuse the reset"
+    for node in (Nodes.FOIL, Nodes.LOADCELL, Nodes.PROPELLERS):
+        assert (
+            random.process_configs[node] == novelty.process_configs[node]
+        ), "Reuse device configuration"
+
+    smaller = build_run(
+        _composed("agent=random_search", "agent.budget=100"),
+        output_dir=str(tmp_path),
+    ).process_configs[Agents.AGENT_0]["config"]["beacon"]
+    assert (
+        smaller["init_size"] == 100
+    ), f"The draws follow a changed budget, got {smaller}"
+
+
 def test_unknown_objective_fails_during_run_configuration(
     tmp_path: Path,
 ) -> None:
