@@ -12,7 +12,6 @@ configs/network
 configs/environment
 flow_tracking
 channel_tracking
-quieting
 setup_v0/viewer_demo
 setup_v0/drag_control
 setup_v0/open_loop_optimization
@@ -112,11 +111,11 @@ tree and only grows more confusing as devices and setups multiply. Each experime
 still keeps its *own* configs -- network, agents, config groups, per-trial
 overrides -- under its `configs/` directory.
 
-### Quieting simulation campaign
+### Simulated channel-flow tracking
 
-[Quieting](quieting.md) collects particle image pairs, trains
-ART of PIV, evaluates closed-loop policies, and runs sensitivity/rescoring
-studies. A standalone dense-label collector is also available.
+[Channel-flow tracking](channel_tracking.md) compares iterative fixed-DIS tuning
+with ART of PIV feedback using a common PI controller. It includes image-pair
+collection, selection-agent training, validation-based updates, and evaluation.
 
 ### Available experiments (setup v0)
 

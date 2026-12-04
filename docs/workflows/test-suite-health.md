@@ -47,8 +47,7 @@ uv run pytest -p randomly -n 4 --dist loadscope --durations=30 -m "not slow"
 ```
 
 Omit `-m "not slow"` for the full default suite, or use `-n 0` to reproduce a
-failure serially. The real quieting collection/training pipeline belongs to
-the slow tier; its complete regression cases remain in full runs.
+failure serially.
 
 CI persists JAX compilations between runs, keyed by CPU model and `uv.lock`.
 Dependency changes start a new cache. Every compilation is eligible, and
