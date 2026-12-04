@@ -35,3 +35,5 @@ multi-process TinyROS pipeline).
 | File | What it tests |
 |---|---|
 | `test_quieting.py` | A seeded channel advances exactly one held-command interval, resets deterministically, rejects stale or invalid actions, and exports continuous material trajectories; discarded solvers release their compiled state, and live solvers reuse step compilation. |
+
+| `test_channel_tracking.py` | Modal decay and displacement integration, pressure-driven equilibrium, no-slip boundaries, force-profile normalization, actuator lag, seeded target switching, and command/particle alignment. |

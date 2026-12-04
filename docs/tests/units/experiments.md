@@ -114,3 +114,5 @@ sim coupling and never touch hardware.
   `NotImplementedError`) and the GridSolver's bookkeeping contracts
   (deterministic trial ids, per-trial `extra` status in recorded artifacts,
   `direction` handling) are genuinely untested.
+
+| `test_channel_tracking_study.py` | PI anti-windup, temporal split isolation, greedy library selection, validation-based retention, unique rollout seeds, and portable released-model resolution. |

@@ -1,0 +1,26 @@
+estimator: art_of_piv
+load_from: ???
+config:
+  estimators_list_path: ???
+  router_config:
+    encoder:
+      features_list:
+      - 16
+      - 32
+      first_conv_stride: 4
+      norm_fn: none
+      output_dim: 32
+      use_residual: false
+    head:
+      activation: relu
+      hidden_dims:
+      - 64
+  use_last_estimate: false
+  use_temporal_propagation: false
+  initialize_estimators: true
+  output_full_res: true
+  training_mode: classification
+  train_type: supervised
+  loss_config:
+    name: softmax_cross_entropy_with_integer_labels
+    reduction: mean

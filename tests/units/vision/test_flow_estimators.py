@@ -59,6 +59,10 @@ def test_pair_estimator_geometry_and_independence(resize: str) -> None:
     estimate(current, previous).block_until_ready()
     np.testing.assert_array_equal(flow, estimate(previous, current))
     np.testing.assert_allclose(estimate(previous, previous), 0, atol=1e-5)
+    with_choice = make_pair_estimator(config, shape, return_choice=True)
+    selected_flow, choice = with_choice(previous, current)
+    assert int(choice) == 0, "A fixed estimator has one library index"
+    np.testing.assert_allclose(selected_flow, flow, atol=1e-5)
 
 
 @pytest.mark.parametrize("load_from", [None, "/runs/art/checkpoints/120"])

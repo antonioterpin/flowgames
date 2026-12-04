@@ -1,0 +1,652 @@
+[
+  {
+    "id": "r086",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 5,
+      "patch_stride": 4,
+      "grad_desc_iters": 4,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c080",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 8,
+      "grad_desc_iters": 3,
+      "levels": 1,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c018",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 6,
+      "grad_desc_iters": 1,
+      "levels": 1,
+      "start_level": 1,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c036",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 5,
+      "levels": 3,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s051",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 5,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c055",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 12,
+      "grad_desc_iters": 3,
+      "levels": 1,
+      "start_level": 1,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "r072",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 3,
+      "patch_stride": 2,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s068",
+    "config": {
+      "start_level": 2,
+      "levels": 2,
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 5,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s060",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 25,
+      "patch_stride": 24,
+      "grad_desc_iters": 5,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c026",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 6,
+      "grad_desc_iters": 5,
+      "levels": 3,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s057",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 5,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "r074",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 7,
+      "patch_stride": 3,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s042",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 10,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c028",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 7,
+      "grad_desc_iters": 10,
+      "levels": 1,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c023",
+    "config": {
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 10,
+      "levels": 1,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "r076",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 9,
+      "patch_stride": 4,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c024",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 3,
+      "levels": 5,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c070",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 10,
+      "levels": 1,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "r089",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 3,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c043",
+    "config": {
+      "patch_size": 9,
+      "patch_stride": 6,
+      "grad_desc_iters": 5,
+      "levels": 5,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s035",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 25,
+      "patch_stride": 24,
+      "grad_desc_iters": 1,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "r085",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 5,
+      "patch_stride": 4,
+      "grad_desc_iters": 3,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s066",
+    "config": {
+      "start_level": 2,
+      "levels": 2,
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 1,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s023",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 5,
+      "patch_stride": 4,
+      "grad_desc_iters": 1,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s064",
+    "config": {
+      "start_level": 2,
+      "levels": 2,
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 5,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c017",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 1,
+      "levels": 1,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c052",
+    "config": {
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 3,
+      "levels": 1,
+      "start_level": 0,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s062",
+    "config": {
+      "start_level": 2,
+      "levels": 2,
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 1,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c076",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 10,
+      "levels": 3,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c087",
+    "config": {
+      "patch_size": 5,
+      "patch_stride": 4,
+      "grad_desc_iters": 5,
+      "levels": 3,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s037",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 25,
+      "patch_stride": 24,
+      "grad_desc_iters": 5,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s067",
+    "config": {
+      "start_level": 2,
+      "levels": 2,
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s026",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 1,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s038",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 10,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s050",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c035",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 12,
+      "grad_desc_iters": 3,
+      "levels": 3,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c060",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 7,
+      "grad_desc_iters": 1,
+      "levels": 3,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c012",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 16,
+      "grad_desc_iters": 1,
+      "levels": 1,
+      "start_level": 0,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c067",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 8,
+      "grad_desc_iters": 5,
+      "levels": 1,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s007",
+    "config": {
+      "start_level": 0,
+      "levels": 1,
+      "patch_size": 13,
+      "patch_stride": 12,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s048",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 5,
+      "patch_stride": 4,
+      "grad_desc_iters": 5,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c089",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 6,
+      "grad_desc_iters": 3,
+      "levels": 1,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c039",
+    "config": {
+      "patch_size": 17,
+      "patch_stride": 8,
+      "grad_desc_iters": 3,
+      "levels": 3,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s059",
+    "config": {
+      "start_level": 2,
+      "levels": 1,
+      "patch_size": 25,
+      "patch_stride": 24,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c056",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 12,
+      "grad_desc_iters": 5,
+      "levels": 1,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "s036",
+    "config": {
+      "start_level": 1,
+      "levels": 1,
+      "patch_size": 25,
+      "patch_stride": 24,
+      "grad_desc_iters": 2,
+      "output_full_res": true,
+      "var_refine_iters": 0,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c041",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 12,
+      "grad_desc_iters": 1,
+      "levels": 3,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c019",
+    "config": {
+      "patch_size": 5,
+      "patch_stride": 2,
+      "grad_desc_iters": 3,
+      "levels": 1,
+      "start_level": 3,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c016",
+    "config": {
+      "patch_size": 9,
+      "patch_stride": 8,
+      "grad_desc_iters": 5,
+      "levels": 3,
+      "start_level": 2,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  },
+  {
+    "id": "c008",
+    "config": {
+      "patch_size": 13,
+      "patch_stride": 12,
+      "grad_desc_iters": 1,
+      "levels": 1,
+      "start_level": 0,
+      "var_refine_iters": 0,
+      "output_full_res": true,
+      "use_temporal_propagation": false
+    }
+  }
+]

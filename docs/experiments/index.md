@@ -11,6 +11,7 @@ configs/agents
 configs/network
 configs/environment
 flow_tracking
+channel_tracking
 quieting
 setup_v0/viewer_demo
 setup_v0/drag_control
