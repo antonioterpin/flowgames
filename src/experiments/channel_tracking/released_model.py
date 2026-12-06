@@ -2,11 +2,18 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import yaml
 
 
-def configuration(directory, *, repetition=0, update=5, method="art"):
+def configuration(
+    directory: Path,
+    *,
+    repetition: int = 0,
+    update: int = 5,
+    method: str = "art",
+) -> dict[str, Any]:
     """Resolve the estimator actually deployed after validation review."""
     directory = Path(directory).resolve()
     if (directory / "deployments.json").exists():

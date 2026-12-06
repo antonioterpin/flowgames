@@ -1,9 +1,18 @@
 """Compute absolute and relative episode tracking errors."""
 
+from typing import Any
+
 import numpy as np
+from numpy.typing import ArrayLike
 
 
-def tracking_score(trace, dt, targets, *, normalization_speed=None):
+def tracking_score(
+    trace: ArrayLike,
+    dt: float,
+    targets: ArrayLike,
+    *,
+    normalization_speed: float | None = None,
+) -> dict[str, Any]:
     """Average spatial RMS, with a common speed scale for zero targets."""
     trace = np.asarray(trace, dtype=float)
     targets = np.asarray(targets, dtype=float)

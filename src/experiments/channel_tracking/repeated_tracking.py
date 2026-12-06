@@ -6,6 +6,8 @@ import json
 import signal
 import time
 from pathlib import Path
+from types import FrameType
+from typing import Any, NoReturn
 
 import numpy as np
 import psutil
@@ -21,7 +23,14 @@ from experiments.channel_tracking.storage import write_json
 from .study import Study, deployment
 
 
-def split_pairs(count, cadence, stride, period=10, duration=2, gap=0.2):
+def split_pairs(
+    count: int,
+    cadence: float,
+    stride: int,
+    period: int = 10,
+    duration: int = 2,
+    gap: float = 0.2,
+) -> dict[str, list[int]]:
     """Reserve time blocks and keep training frames away from their edges."""
     pairs = np.arange(0, count, stride)
     phase = np.remainder(pairs * cadence, period)
@@ -34,24 +43,9 @@ def split_pairs(count, cadence, stride, period=10, duration=2, gap=0.2):
     )
 
 
-def fixed_pool(candidates, timings, budget, count):
-    """Keep the random ordering and exclude configurations over budget."""
-    selected = [
-        row
-        for row in candidates
-        if row["id"] in timings and timings[row["id"]]["p95_ms"] <= budget
-    ][:count]
-    if len(selected) != count:
-        raise ValueError(f"Only {len(selected)} candidates meet the budget")
-    if (
-        len({json.dumps(row["config"], sort_keys=True) for row in selected})
-        != count
-    ):
-        raise ValueError("The candidate pool contains duplicate configurations")
-    return selected
-
-
-def compare_validation(rows, iteration, branch="art"):
+def compare_validation(
+    rows: list[dict[str, Any]], iteration: int, branch: str = "art"
+) -> dict[str, Any]:
     """Compare candidate and incumbent on exactly the same validation pairs."""
     groups = {}
     for update in (iteration - 1, iteration):
@@ -86,7 +80,9 @@ def compare_validation(rows, iteration, branch="art"):
     )
 
 
-def review_update(root, iteration, branch="art"):
+def review_update(
+    root: Path, iteration: int, branch: str = "art"
+) -> dict[str, Any]:
     """Retain the incumbent unless its replacement improves validation."""
     directory = root / f"models/{branch}/{iteration}"
     selected = read(directory / "selected.json")
@@ -111,11 +107,11 @@ class RepeatedTracking(Study):
     """Share a frozen pool while keeping each repetition's data separate."""
 
     @property
-    def methods(self):
+    def methods(self) -> list[str]:
         """Procedures assigned to this coordinator."""
         return self.protocol.get("methods", ["fixed", "art"])
 
-    def prepare_pool(self):
+    def prepare_pool(self) -> None:
         """Require the same frozen candidate pool for every update."""
         candidates = read(self.root / "candidates.json")
         ids = [row["id"] for row in candidates]
@@ -138,7 +134,7 @@ class RepeatedTracking(Study):
                 "Eligibility must preserve the frozen candidate ordering"
             )
 
-    def prepare_repetitions(self):
+    def prepare_repetitions(self) -> list[Study]:
         """Give each repetition its own datasets and selected models."""
         studies = []
         for repeat in range(self.protocol["repetitions"]):
@@ -163,7 +159,15 @@ class RepeatedTracking(Study):
             studies.append(Study(folder))
         return studies
 
-    def episode(self, raw, library, repeat, phase, branch=None, update=None):
+    def episode(
+        self,
+        raw: dict[str, Any],
+        library: list[str],
+        repeat: int,
+        phase: str,
+        branch: str | None = None,
+        update: int | None = None,
+    ) -> dict[str, Any]:
         """Assign one new seed to a recording used by exactly one deployment."""
         parts = ["repetitions", str(repeat), phase]
         if update is not None:
@@ -174,7 +178,7 @@ class RepeatedTracking(Study):
         seed = self.rollout_seeds(group, [0])[0]
         return self.make_job(raw, library, seed, f"{group}/{seed}")
 
-    def cache_recordings(self, jobs):
+    def cache_recordings(self, jobs: list[dict[str, Any]]) -> list[str]:
         """Append separate training and validation blocks from each episode."""
         names = []
         for job in jobs:
@@ -200,7 +204,7 @@ class RepeatedTracking(Study):
                 names.append(str(destination.relative_to(self.root)))
         return names
 
-    def initial_models(self, studies):
+    def initial_models(self, studies: list[Study]) -> None:
         """Choose the initial DIS from one uncontrolled recording."""
         raw = copy.deepcopy(self.raw)
         raw["feedback_source"] = "none"
@@ -227,7 +231,9 @@ class RepeatedTracking(Study):
                 )
                 choose_model(study.root, f"models/{branch}/0")
 
-    def collect_update(self, studies, update, final=False):
+    def collect_update(
+        self, studies: list[Study], update: int, final: bool = False
+    ) -> list[dict[str, Any]]:
         """Measure each preceding deployment before its next tuning update."""
         jobs = []
         for repeat, study in enumerate(studies):
@@ -251,28 +257,7 @@ class RepeatedTracking(Study):
         self.recordings(jobs, f"{'final' if final else 'collect'}-{update}")
         return jobs
 
-    def run_tasks(self, tasks, label):
-        """Use every available GPU without overlapping workers on a device."""
-        pending, running = list(tasks), {}
-        slots = len(self.protocol["gpu_ids"])
-        self.status(label)
-        while pending or running:
-            for slot in range(slots):
-                if slot not in running and pending:
-                    module, arguments, name = pending.pop(0)
-                    running[slot] = self.launch(module, arguments, name, slot)
-            for slot, worker in list(running.items()):
-                code = worker.poll()
-                if code is None:
-                    continue
-                if code:
-                    raise RuntimeError(
-                        f"{label} worker exited with status {code}"
-                    )
-                del running[slot]
-            time.sleep(1)
-
-    def tune_update(self, studies, update):
+    def tune_update(self, studies: list[Study], update: int) -> None:
         """Reselect estimators and train a router on the accumulated data."""
         tasks = []
         for repeat, study in enumerate(studies):
@@ -348,7 +333,7 @@ class RepeatedTracking(Study):
                 for branch in self.methods:
                     review_update(study.root, update, branch)
 
-    def run(self):
+    def run(self) -> None:
         """Run the configured repetitions and accumulated-data updates."""
         if (self.root / "state.json").exists() and read(
             self.root / "state.json"
@@ -366,14 +351,14 @@ class RepeatedTracking(Study):
         self.status("Complete")
 
 
-def main():
+def main() -> None:
     """Start or resume the declared repeated tracking experiment."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)
     args = parser.parse_args()
     study = RepeatedTracking(args.root.resolve())
 
-    def stop(signum, frame):
+    def stop(signum: int, frame: FrameType | None) -> NoReturn:
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, stop)

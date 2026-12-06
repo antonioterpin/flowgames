@@ -6,6 +6,7 @@ import json
 import time
 from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Any
 
 import cv2
 import goggles as gg
@@ -16,43 +17,43 @@ import yaml
 
 from flowgames.vision.estimators import make_pair_estimator
 
-from .config import load
-from .storage import local_logging, write_json
+from .config import Study, load
+from .storage import digest, local_logging, write_json
 from .training import train
 
 logger = gg.get_logger(__name__, scope="flowgames.channel_tracking")
 
 
-def read(path):
+def read(path: Path) -> Any:
     """Read one JSON configuration or result."""
     return json.loads(Path(path).read_text())
 
 
-def deployment_directory(root, directory):
+def deployment_directory(root: Path, directory: Path | str) -> Path:
     """Resolve a retained selector without changing its library ordering."""
     root = Path(root).resolve()
-    directory = Path(directory)
-    if not directory.is_absolute():
-        directory = root / directory
+    current = Path(directory)
+    if not current.is_absolute():
+        current = root / current
     visited = set()
     while True:
-        directory = directory.resolve()
-        if directory in visited or not directory.is_relative_to(root):
+        current = current.resolve()
+        if current in visited or not current.is_relative_to(root):
             raise ValueError("Invalid retained selector reference")
-        visited.add(directory)
-        source = read(directory / "selected.json").get("deployment_source")
+        visited.add(current)
+        source = read(current / "selected.json").get("deployment_source")
         if source is None:
-            return directory
-        directory = root / source
+            return current
+        current = root / source
 
 
-def save_study(path, study):
+def save_study(path: Path, study: Study) -> None:
     """Save the resolved study configuration."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(asdict(study), sort_keys=False))
 
 
-def configured(root, ids):
+def configured(root: Path, ids: list[str]) -> Study:
     """Bind an ordered candidate subset to the study configuration."""
     base = load(root / "base.yaml")
     candidates = {c["id"]: c["config"] for c in read(root / "candidates.json")}
@@ -63,11 +64,15 @@ def configured(root, ids):
         base,
         estimators=estimators,
         selectable_count=len(ids),
-        collection_selectable_count=len(ids),
     )
 
 
-def build_dataset(directory, recordings, *, pair_indices=None):
+def build_dataset(
+    directory: Path,
+    recordings: list[Path],
+    *,
+    pair_indices: dict[str, list[int]] | None = None,
+) -> None:
     """Cache recorded image pairs with exact displacement and provenance."""
     directory.mkdir(parents=True, exist_ok=True)
     if (directory / "manifest.json").exists():
@@ -119,7 +124,7 @@ def build_dataset(directory, recordings, *, pair_indices=None):
         for offset in range(2):
             path = (
                 Path(row["recording"])
-                / f'images/frame_{row["pair"] + offset}.png'
+                / f"images/frame_{row['pair'] + offset}.png"
             )
             image = cv2.imread(str(path), 0)
             if image is None or image.shape != (size, size):
@@ -134,9 +139,19 @@ def build_dataset(directory, recordings, *, pair_indices=None):
     logger.info(str(f"Dataset {directory}: {len(rows)} image pairs"))
 
 
+def error_file(directory: Path, candidate: str, config: dict[str, Any]) -> Path:
+    """Name cached errors by candidate and estimator configuration."""
+    return directory / "errors" / f"{candidate}-{digest(config)[:12]}.npy"
+
+
 def score_candidates(
-    root, datasets, ids, shard, shards, reject_nonfinite=False
-):
+    root: Path,
+    datasets: list[str],
+    ids: list[str],
+    shard: int,
+    shards: int,
+    reject_nonfinite: bool = False,
+) -> None:
     """Cache full-field AEPE; no control score enters candidate selection."""
     pool = {c["id"]: c["config"] for c in read(root / "candidates.json")}
     chunks = []
@@ -157,7 +172,7 @@ def score_candidates(
         missing = [
             x
             for x in chunks
-            if not (x[0] / "errors" / f"{candidate}.npy").exists()
+            if not error_file(x[0], candidate, pool[candidate]).exists()
         ]
         if not missing:
             continue
@@ -167,7 +182,7 @@ def score_candidates(
         )
 
         @jax.jit
-        def epe(images, profile):
+        def epe(images: np.ndarray, profile: np.ndarray) -> jax.Array:
             images = images.astype(jnp.float32)
             flow = estimator(images[0], images[1])
             return jnp.mean(
@@ -177,7 +192,7 @@ def score_candidates(
             )
 
         @jax.jit
-        def score_chunk(images, profiles):
+        def score_chunk(images: np.ndarray, profiles: np.ndarray) -> jax.Array:
             # Sequential mapping preserves single-pair patch arithmetic.
             return jax.lax.map(
                 lambda pair: epe(pair[0], pair[1]), (images, profiles)
@@ -221,9 +236,10 @@ def score_candidates(
                 raise FloatingPointError(
                     f"Nonfinite EPE: {candidate}, {directory}"
                 )
-            temporary = directory / "errors" / f"{candidate}.tmp.npy"
+            destination = error_file(directory, candidate, pool[candidate])
+            temporary = destination.with_suffix(".tmp.npy")
             np.save(temporary, values)
-            temporary.replace(directory / "errors" / f"{candidate}.npy")
+            temporary.replace(destination)
             logger.info(
                 str(
                     json.dumps(
@@ -240,12 +256,15 @@ def score_candidates(
         gc.collect()
 
 
-def error_matrix(root, datasets, ids, *, relative=False):
+def error_matrix(
+    root: Path, datasets: list[str], ids: list[str], *, relative: bool = False
+) -> np.ndarray:
     """Load raw AEPE or normalize each pair by its target displacement."""
+    pool = {c["id"]: c["config"] for c in read(root / "candidates.json")}
     errors = np.concatenate(
         [
             np.stack(
-                [np.load(root / name / "errors" / f"{c}.npy") for c in ids],
+                [np.load(error_file(root / name, c, pool[c])) for c in ids],
                 axis=1,
             )
             for name in datasets
@@ -256,7 +275,7 @@ def error_matrix(root, datasets, ids, *, relative=False):
     return errors
 
 
-def target_displacements(root, datasets):
+def target_displacements(root: Path, datasets: list[str]) -> np.ndarray:
     """Read positive normalization scales without changing cached errors."""
     scales = np.concatenate(
         [np.load(root / name / "target_displacement.npy") for name in datasets]
@@ -266,8 +285,8 @@ def target_displacements(root, datasets):
     return scales
 
 
-def select_library(errors, candidates, previous=()):
-    """Minimize average EPE, retaining the existing library when expanding."""
+def select_library(errors: np.ndarray, candidates: list[str]) -> list[str]:
+    """Pick the single candidate minimizing average EPE."""
     errors = np.asarray(errors)
     if (
         errors.ndim != 2
@@ -279,15 +298,12 @@ def select_library(errors, candidates, previous=()):
         )
     if not np.isfinite(errors).all():
         raise ValueError("Candidate errors must be finite")
-    if not previous:
-        return [candidates[int(np.argmin(errors.mean(axis=0)))]]
-    current = errors[:, [candidates.index(c) for c in previous]].min(axis=1)
-    means = np.minimum(current[:, None], errors).mean(axis=0)
-    chosen = candidates[int(np.argmin(means))]
-    return list(previous) + ([chosen] if chosen not in previous else [])
+    return [candidates[int(np.argmin(errors.mean(axis=0)))]]
 
 
-def greedy_reselect(errors, candidates, maximum_size):
+def greedy_reselect(
+    errors: np.ndarray, candidates: list[str], maximum_size: int
+) -> list[str]:
     """Rebuild a bounded library, stopping when no candidate reduces AEPE."""
     if not isinstance(maximum_size, int) or maximum_size < 1:
         raise ValueError("maximum_size must be a positive integer")
@@ -307,7 +323,14 @@ def greedy_reselect(errors, candidates, maximum_size):
 class CachedDataset:
     """Image pairs and AEPE labels from a declared sequence of datasets."""
 
-    def __init__(self, root, names, library, *, relative=False):
+    def __init__(
+        self,
+        root: Path,
+        names: list[str],
+        library: list[str],
+        *,
+        relative: bool = False,
+    ) -> None:
         """Load cached pairs, errors, and exposure identities."""
         self.images = [
             np.load(root / name / "images.npy", mmap_mode="r") for name in names
@@ -326,7 +349,7 @@ class CachedDataset:
             for offset in (0, 1)
         }
 
-    def pairs(self, indices):
+    def pairs(self, indices: np.ndarray) -> jax.Array:
         """Gather indexed grayscale pairs in training input order."""
         chunks = np.searchsorted(self.offsets[1:], indices, side="right")
         local = indices - self.offsets[chunks]
@@ -338,7 +361,7 @@ class CachedDataset:
         )
 
 
-def fit(root, model_name, seed):
+def fit(root: Path, model_name: str, seed: int) -> None:
     """Train a library and retain its selected checkpoint."""
     directory = root / model_name
     spec = read(directory / "spec.json")
@@ -383,7 +406,13 @@ def fit(root, model_name, seed):
     write_json(destination / "summary.json", result)
 
 
-def select_updates(root, iteration, branch, train_names, validation_names):
+def select_updates(
+    root: Path,
+    iteration: int,
+    branch: str,
+    train_names: list[str],
+    validation_names: list[str],
+) -> dict[str, Any]:
     """Select fixed DIS or a greedy library on the accumulated training data."""
     protocol = read(root / "protocol.json")
     update = protocol.get("library_update", "greedy_reselect")
@@ -438,7 +467,7 @@ def select_updates(root, iteration, branch, train_names, validation_names):
     return spec
 
 
-def choose_model(root, name):
+def choose_model(root: Path, name: str) -> dict[str, Any]:
     """Choose the trained checkpoint with lowest validation relative AEPE."""
     directory = root / name
     if (directory / "selected.json").exists():
@@ -470,7 +499,7 @@ def choose_model(root, name):
     return result
 
 
-def main():
+def main() -> None:
     """Dispatch offline candidate scoring or selection-agent training."""
     p = argparse.ArgumentParser()
     p.add_argument("--root", type=Path, required=True)

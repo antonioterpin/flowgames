@@ -19,7 +19,7 @@ from .storage import write_json
 logger = gg.get_logger(__name__, scope="flowgames.channel_tracking")
 
 
-def benchmark(root, image_folder, budget):
+def benchmark(root: Path, image_folder: Path, budget: float) -> None:
     """Measure the frozen pool on one pair and reject over-budget candidates."""
     directory = root / "timing"
     directory.mkdir(parents=True, exist_ok=True)
@@ -31,7 +31,7 @@ def benchmark(root, image_folder, budget):
         for i in [0, 1]
     )
     for candidate in read(root / "candidates.json"):
-        destination = directory / f'{candidate["id"]}.json'
+        destination = directory / f"{candidate['id']}.json"
         if destination.exists():
             continue
         fn = make_pair_estimator(
@@ -71,13 +71,13 @@ def benchmark(root, image_folder, budget):
     eligible = [
         c["id"]
         for c in read(root / "candidates.json")
-        if read(directory / f'{c["id"]}.json')["qualified"]
+        if read(directory / f"{c['id']}.json")["qualified"]
     ]
     write_json(root / "eligible.json", eligible)
     logger.info(str(f"{len(eligible)} configurations satisfy {budget} ms"))
 
 
-def main():
+def main() -> None:
     """Time independent-pair inference on the selected device."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)

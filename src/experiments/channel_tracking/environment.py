@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import goggles as gg
+import jax
 import jax.numpy as jnp
 import numpy as np
 import portal
@@ -30,7 +31,7 @@ from flowgames.sim_water_channel.channel_tracking import (
     ChannelConfig,
 )
 from flowgames.utils import flag_to_bool
-from flowgames.vision.estimators import make_pair_estimator
+from flowgames.vision.estimators import PairChoiceEstimator, make_pair_estimator
 
 from .metrics import tracking_score
 
@@ -53,7 +54,12 @@ class TrackingActor(EnvironmentActor):
     """Use an ordinary FlowGym estimator as bounded velocity feedback."""
 
     def __init__(
-        self, raw: dict, client: Any, agent_id: str, *, estimate=None
+        self,
+        raw: dict[str, Any],
+        client: Any,
+        agent_id: str,
+        *,
+        estimate: PairChoiceEstimator | None = None,
     ) -> None:
         """Initialize the configured estimator and feedback projection."""
         super().__init__(client, agent_id)
@@ -88,7 +94,9 @@ class TrackingActor(EnvironmentActor):
             )
         )
 
-    def _field(self, previous, current, truth):
+    def _field(
+        self, previous: jax.Array, current: jax.Array, truth: np.ndarray
+    ) -> tuple[jax.Array | np.ndarray, int]:
         if self.estimate is not None:
             flow, choice = self.estimate(previous, current)
             return flow, int(choice)

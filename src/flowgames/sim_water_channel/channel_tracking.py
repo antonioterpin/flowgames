@@ -1,8 +1,10 @@
 """No-slip flow tracking with constant pressure and an actuator array."""
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 
 @dataclass(frozen=True)
@@ -28,11 +30,11 @@ class ChannelConfig:
     target_switch_range: tuple[float, float] | None = (25.0, 35.0)
 
     @property
-    def actuator_count(self):
+    def actuator_count(self) -> int:
         """Number of independently commanded array elements."""
         return self.local_count
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Require resolved control intervals and finite physical scales."""
         positive = (
             self.length,
@@ -102,7 +104,7 @@ class ChannelConfig:
 class Channel:
     """Sine-series viscous dynamics with depth-uniform streamwise forcing."""
 
-    def __init__(self, config, *, seed=0):
+    def __init__(self, config: ChannelConfig, *, seed: int = 0) -> None:
         """Build the no-slip basis, normalized force profiles, and reference."""
         self.config = c = config
         self.set_target_seed(seed)
@@ -133,7 +135,7 @@ class Channel:
         self.unit_target_state = steady / center
         self.unit_target_modes = self.observed_modes(self.unit_target_state)
 
-    def _lift(self, coefficients):
+    def _lift(self, coefficients: np.ndarray) -> np.ndarray:
         """Expand depth-uniform forcing in the vertical no-slip basis."""
         vertical = self.vertical_forcing.reshape(
             (1, -1) + (1,) * (coefficients.ndim - 1)
@@ -142,13 +144,13 @@ class Channel:
             (-1, *coefficients.shape[1:])
         )
 
-    def observed_modes(self, state):
+    def observed_modes(self, state: ArrayLike) -> np.ndarray:
         """Project velocity or integrated displacement onto the PIV plane."""
         return np.asarray(state).reshape(self.config.modes, -1) @ (
             self.vertical_observation
         )
 
-    def set_target_seed(self, seed):
+    def set_target_seed(self, seed: int) -> None:
         """Choose the external switch time from the episode seed."""
         c = self.config
         self.target_switch_time = None
@@ -161,7 +163,7 @@ class Channel:
                 rng.integers(low, high + 1) * c.cadence
             )
 
-    def target_speed(self, time):
+    def target_speed(self, time: ArrayLike) -> np.ndarray:
         """Evaluate the requested center speed at the control time."""
         c = self.config
         if self.target_switch_time is not None:
@@ -179,17 +181,17 @@ class Channel:
             indices.astype(int) % len(c.target_speeds)
         ]
 
-    def target_profile(self, y, time=0):
+    def target_profile(self, y: ArrayLike, time: float = 0) -> np.ndarray:
         """Steady no-slip profile scaled to the requested center speed."""
         return (self.basis(y) @ self.unit_target_modes) * self.target_speed(
             time
         )
 
-    def basis(self, y):
+    def basis(self, y: ArrayLike) -> np.ndarray:
         """Evaluate the sine basis at physical transverse positions."""
         return np.sin(np.asarray(y)[..., None] * self.wave)
 
-    def profiles(self, y):
+    def profiles(self, y: ArrayLike) -> np.ndarray:
         """Evaluate local force weights, which sum to one across actuators."""
         c = self.config
         centers = (np.arange(c.local_count) + 0.5) * c.length / c.local_count
@@ -199,7 +201,9 @@ class Channel:
         weights = np.exp(-0.5 * z**2)
         return weights / weights.sum(axis=-1, keepdims=True)
 
-    def actuator_interval(self, applied, target):
+    def actuator_interval(
+        self, applied: np.ndarray, target: np.ndarray
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Mean applied command in each substep and its final value."""
         c = self.config
         steps = round(c.cadence / c.dt)
@@ -216,30 +220,32 @@ class Channel:
         end = target + np.exp(-c.cadence / c.actuator_tau) * (applied - target)
         return means, end
 
-    def rms(self, state):
+    def rms(self, state: ArrayLike) -> np.float64:
         """Compute transverse RMS velocity in the observation plane."""
         return np.sqrt(0.5 * np.sum(self.observed_modes(state) ** 2))
 
-    def tracking_rms(self, state, time=0):
+    def tracking_rms(self, state: ArrayLike, time: float = 0) -> np.float64:
         """Compute RMS velocity error against the target observation plane."""
         error = self.observed_modes(
             state
         ) - self.unit_target_modes * self.target_speed(time)
         return np.sqrt(0.5 * np.sum(error**2))
 
-    def initial(self, seed):
+    def initial(self, seed: int) -> np.ndarray:
         """Start from the pressure-driven steady flow with zero actuation."""
         del seed
         return self.config.base_pressure * self.uniform / self.decay
 
-    def feedback(self, profile):
+    def feedback(self, profile: np.ndarray) -> np.ndarray:
         """Average velocity error under each actuator's force profile."""
         profile = np.asarray(profile)
         y = np.arange(len(profile)) * self.config.length / len(profile)
         weights = self.profiles(y)
         return weights.T @ profile / weights.sum(axis=0)
 
-    def interval(self, state, command, time):
+    def interval(
+        self, state: np.ndarray, command: ArrayLike, time: float
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Integrate velocity and displacement over one camera interval."""
         c = self.config
         steps = round(c.cadence / c.dt)
@@ -267,8 +273,11 @@ class Channel:
 
 
 def channel_tracking_law(
-    sim_params, actuator_values, sensor_values, state_values
-):
+    sim_params: dict[str, Any],
+    actuator_values: dict[str, Any],
+    sensor_values: dict[str, Any],
+    state_values: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Advance an indexed command and expose its image-pair displacement."""
     del sensor_values
     if not state_values:

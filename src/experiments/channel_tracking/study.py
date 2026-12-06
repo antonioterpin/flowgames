@@ -7,15 +7,16 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any
 
 import goggles as gg
 import jax
 import numpy as np
 import yaml
 
-from experiments.channel_tracking.config import load
 from experiments.channel_tracking.iterative_study import (
     CachedDataset,
     deployment_directory,
@@ -28,14 +29,18 @@ from experiments.channel_tracking.storage import (
     read_artifact,
     write_json,
 )
-from experiments.channel_tracking.training import load_selector
+from experiments.channel_tracking.training import (
+    deployed_selector,
+    selector_choices,
+)
+from experiments.shared.isolated_run import kill_process_group
 
 from .environment import run
 
 logger = gg.get_logger(__name__, scope="flowgames.channel_tracking")
 
 
-def collect(root, jobs_path, shard, shards):
+def collect(root: Path, jobs_path: Path, shard: int, shards: int) -> None:
     """Run each recording through the simulation environment."""
     groups = {}
     for job in read(root / jobs_path)[shard::shards]:
@@ -90,7 +95,9 @@ def collect(root, jobs_path, shard, shards):
             )
 
 
-def deployment(root, branch, iteration):
+def deployment(
+    root: Path, branch: str, iteration: int
+) -> tuple[dict[str, Any], list[str]]:
     """Restore the validation-selected configuration through FlowGym."""
     directory = deployment_directory(root, f"models/{branch}/{iteration}")
     spec = read(directory / "spec.json")
@@ -116,7 +123,7 @@ def deployment(root, branch, iteration):
     return raw, spec["library"]
 
 
-def audit(root, iteration):
+def audit(root: Path, iteration: int) -> None:
     """Compare both updated estimates on every accumulated validation batch."""
     branches = read(root / "protocol.json").get("methods", ["fixed", "art"])
     models = [root / f"models/{branch}/{iteration}" for branch in branches]
@@ -137,18 +144,10 @@ def audit(root, iteration):
         directory = deployment_directory(root, requested)
         spec = read(directory / "spec.json")
         selected = read(directory / "selected.json")
-        selector = None
-        if selected["selector"]:
-            selector, _ = load_selector(
-                load(directory / "config.yaml"), root / selected["selector"]
-            )
+        selector = deployed_selector(directory, root, selected)
         for name in names:
             dataset = CachedDataset(root, [name], spec["library"])
-            choices = np.zeros(len(dataset.errors), dtype=np.int32)
-            if selector is not None:
-                for i in range(len(choices)):
-                    pair = dataset.pairs([i])[0]
-                    choices[i] = int(selector(pair[0], pair[1]))
+            choices = selector_choices(selector, dataset)
             errors = dataset.errors[np.arange(len(choices)), choices]
             scales = (
                 target_displacements(root, [name])
@@ -198,7 +197,7 @@ def audit(root, iteration):
 class Study:
     """Resume frozen collection, tuning, and evaluation stages."""
 
-    def __init__(self, root):
+    def __init__(self, root: Path) -> None:
         """Load the frozen protocol and resume existing outputs."""
         self.root = root.resolve()
         self.protocol = read(root / "protocol.json")
@@ -206,13 +205,13 @@ class Study:
         for name in ("logs", "jobs", "audits", "site"):
             (root / name).mkdir(exist_ok=True)
 
-    def status(self, stage, **details):
+    def status(self, stage: str, **details: Any) -> None:
         """Publish the active stage for inspection."""
         value = dict(stage=stage, updated=time.time(), **details)
         write_json(self.root / "state.json", value)
         logger.info(str(json.dumps(value)))
 
-    def rollout_seeds(self, name, configured):
+    def rollout_seeds(self, name: str, configured: Sequence[int]) -> list[int]:
         """Reserve unique consecutive seeds for a recording batch."""
         policy = self.protocol.get("rollout_seed_policy", "configured")
         if policy == "configured":
@@ -260,7 +259,14 @@ class Study:
             write_json(path, ledger)
             return seeds
 
-    def launch(self, module, args, label, gpu, cpus=None):
+    def launch(
+        self,
+        module: str,
+        args: list[str],
+        label: str,
+        gpu: int,
+        cpus: list[int] | None = None,
+    ) -> subprocess.Popen[bytes]:
         """Start one worker with a dedicated GPU and recording scope."""
         devices = self.protocol.get("gpu_ids", [0, 1, 2, 3])
         device = devices[gpu % len(devices)]
@@ -293,77 +299,114 @@ class Study:
                 env=env,
                 stdout=log,
                 stderr=subprocess.STDOUT,
+                start_new_session=True,
             )
 
-    def wait(self, processes, label):
-        """Wait for all workers and stop the study if a worker fails."""
-        write_json(
-            self.root / f"jobs/{label}_pids.json", [p.pid for p in processes]
-        )
-        while any(p.poll() is None for p in processes):
-            time.sleep(5)
-        if any(p.returncode for p in processes):
-            raise RuntimeError(
-                f"{label} failed: {[p.returncode for p in processes]}"
-            )
-
-    def stage(self, stage, args, label):
-        """Distribute independent recordings or candidates across GPUs."""
+    def run_tasks(
+        self,
+        tasks: Sequence[
+            tuple[str, list[str], str]
+            | tuple[str, list[str], str, list[int] | None]
+        ],
+        label: str,
+        slots: int | None = None,
+    ) -> None:
+        """Run tasks on dedicated GPU slots, stopping all workers on failure."""
+        pending, running = list(tasks), {}
+        slots = slots or len(self.protocol.get("gpu_ids", [0, 1, 2, 3]))
         self.status(label)
+        try:
+            while pending or running:
+                for slot in range(slots):
+                    if slot not in running and pending:
+                        module, arguments, name, *cpus = pending.pop(0)
+                        running[slot] = self.launch(
+                            module, arguments, name, slot, *cpus
+                        )
+                write_json(
+                    self.root / f"jobs/{label}_pids.json",
+                    [p.pid for p in running.values()],
+                )
+                for slot, worker in list(running.items()):
+                    code = worker.poll()
+                    if code is None:
+                        continue
+                    if code:
+                        raise RuntimeError(
+                            f"{label} worker exited with status {code}"
+                        )
+                    del running[slot]
+                time.sleep(1)
+        finally:
+            for worker in running.values():
+                kill_process_group(worker)
+
+    def stage(self, stage: str, args: list[str], label: str) -> None:
+        """Distribute independent recordings or candidates across GPUs."""
+        collect = stage == "collect"
         module = (
             "experiments.channel_tracking.study"
-            if stage == "collect"
+            if collect
             else "experiments.channel_tracking.iterative_study"
         )
         workers = (
             self.protocol.get("collection_workers", 4)
-            if stage == "collect"
+            if collect
             else len(self.protocol.get("gpu_ids", [0, 1, 2, 3]))
         )
-        if stage == "collect":
-            workers = min(workers, len(read(self.root / args[1])))
         available_cpus = sorted(os.sched_getaffinity(0))
-        if stage == "collect":
+        if collect:
+            workers = min(workers, len(read(self.root / args[1])))
             workers = min(workers, len(available_cpus))
         width = max(1, len(available_cpus) // workers)
-        jobs = [
-            self.launch(
-                module,
-                [
-                    "--stage",
-                    stage,
-                    *args,
-                    "--shard",
-                    str(shard),
-                    "--shards",
-                    str(workers),
-                ],
-                f"{label}-worker{shard}",
-                shard,
-                cpus=(
-                    available_cpus[shard * width : (shard + 1) * width]
-                    if stage == "collect"
-                    else None
-                ),
-            )
-            for shard in range(workers)
-        ]
-        self.wait(jobs, label)
+        self.run_tasks(
+            [
+                (
+                    module,
+                    [
+                        "--stage",
+                        stage,
+                        *args,
+                        "--shard",
+                        str(shard),
+                        "--shards",
+                        str(workers),
+                    ],
+                    f"{label}-worker{shard}",
+                    (
+                        available_cpus[shard * width : (shard + 1) * width]
+                        if collect
+                        else None
+                    ),
+                )
+                for shard in range(workers)
+            ],
+            label,
+            slots=workers,
+        )
 
-    def recordings(self, jobs, label):
+    def recordings(self, jobs: list[dict[str, Any]], label: str) -> None:
         """Save and execute the recording jobs."""
         write_json(self.root / f"jobs/{label}.json", jobs)
         self.stage("collect", ["--jobs", f"jobs/{label}.json"], label)
 
-    def score(self, names, label):
+    def score(self, names: list[str], label: str) -> None:
         """Cache each candidate's AEPE on the newly collected pairs."""
         self.stage("score", ["--datasets", *names], label)
 
-    def make_job(self, raw, library, seed, output):
+    def make_job(
+        self, raw: dict[str, Any], library: list[str], seed: int, output: str
+    ) -> dict[str, Any]:
         """Associate an episode seed with its configuration and destination."""
         return dict(config=raw, library=library, seed=seed, output=output)
 
-    def select(self, iteration, branch, training, validation):
+    def select(
+        self,
+        iteration: int,
+        branch: str,
+        training: list[str],
+        validation: list[str],
+    ) -> None:
         """Preserve completed tuning decisions when resuming the study."""
         directory = self.root / f"models/{branch}/{iteration}"
         if (directory / "selected.json").exists():
@@ -374,7 +417,7 @@ class Study:
         select_updates(self.root, iteration, branch, training, validation)
 
 
-def main():
+def main() -> None:
     """Dispatch a study or a collection/validation worker."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)

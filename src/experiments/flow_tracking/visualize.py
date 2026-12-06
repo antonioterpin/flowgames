@@ -32,7 +32,7 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
     render_slots = threading.BoundedSemaphore(2)
 
     @app.after_request
-    def headers(response):
+    def headers(response: Response) -> Response:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = (
@@ -42,11 +42,11 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
         return response
 
     @app.get("/")
-    def home():
+    def home() -> Response:
         return app.send_static_file("index.html")
 
     @app.get("/api/report")
-    def report():
+    def report() -> Response | tuple[Response, int]:
         try:
             times = [
                 float(value.strip())
@@ -110,7 +110,7 @@ def create_app(index: RunIndex) -> Flask:  # noqa: PLR0915
         return output.getvalue()
 
     @app.get("/api/frames/<int:frame_id>")
-    def frame(frame_id):
+    def frame(frame_id: int) -> Response | tuple[Response, int]:
         if not render_slots.acquire(blocking=False):
             return jsonify(error="Preview busy; try again shortly."), 429
         try:

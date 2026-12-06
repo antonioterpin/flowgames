@@ -4,6 +4,7 @@ import argparse
 import csv
 import json
 from pathlib import Path
+from typing import Any
 
 import goggles as gg
 import numpy as np
@@ -14,7 +15,7 @@ from .storage import write_json
 logger = gg.get_logger(__name__, scope="flowgames.channel_tracking")
 
 
-def summarize(root):
+def summarize(root: Path) -> list[dict[str, Any]]:
     """Associate independent episodes with their deployed updates."""
     rows, usage = [], []
     for result_path in sorted(root.glob("repetitions/*/*/*/*/*/result.json")):
@@ -86,7 +87,7 @@ def summarize(root):
     return groups
 
 
-def main():
+def main() -> None:
     """Write per-episode metrics and selection fractions."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)

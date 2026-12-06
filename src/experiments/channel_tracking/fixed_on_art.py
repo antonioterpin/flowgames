@@ -15,7 +15,7 @@ from .repeated_tracking import split_pairs
 from .study import Study, deployment
 
 
-def run(root):
+def run(root: Path) -> None:
     """Pool final ART recordings, tune fixed DIS, and evaluate new episodes."""
     study = Study(root)
     source = Path(study.protocol["art_source"])
@@ -84,7 +84,7 @@ def run(root):
     study.status("Complete")
 
 
-def main():
+def main() -> None:
     """Run the frozen complementary comparison."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)

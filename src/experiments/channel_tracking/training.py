@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import goggles as gg
 import jax
@@ -18,11 +18,14 @@ from flowgym.types import CachePayload, SupervisedExperience
 
 from flowgames.vision.estimators import PairEstimator
 
-from .config import Study
-from .storage import digest, file_digest, read_artifact, read_events
+from .config import Study, load
+from .storage import digest, file_digest, read_artifact
+
+if TYPE_CHECKING:
+    from .iterative_study import CachedDataset
 
 
-def build_router(study: Study, directory: Path) -> Any:
+def build_router(study: Study, directory: Path) -> ArtOfPIVEstimator:
     """Build a classifier with the ordered DIS configurations.
 
     Args:
@@ -60,7 +63,11 @@ def build_router(study: Study, directory: Path) -> Any:
     )
 
 
-def validate_split(training, validation, unit="recordings"):
+def validate_split(
+    training: CachedDataset,
+    validation: CachedDataset,
+    unit: str = "recordings",
+) -> None:
     """Reject shared recordings or frames according to the declared split."""
     if unit == "recordings":
         if training.seeds & validation.seeds:
@@ -78,7 +85,12 @@ def validate_split(training, validation, unit="recordings"):
         raise ValueError(f"Unknown validation unit: {unit}")
 
 
-def transfer_router_params(params, previous, names, previous_names):
+def transfer_router_params(
+    params: FrozenDict | dict[str, Any],
+    previous: FrozenDict | dict[str, Any],
+    names: list[str],
+    previous_names: list[str],
+) -> FrozenDict | dict[str, Any]:
     """Reuse the encoder and match each estimator's complete output head."""
     if len(set(names)) != len(names) or len(set(previous_names)) != len(
         previous_names
@@ -97,7 +109,7 @@ def transfer_router_params(params, previous, names, previous_names):
         if name in previous_names:
             mapping[f"head_{index}"] = f"head_{previous_names.index(name)}"
 
-    def shapes(tree):
+    def shapes(tree: dict[str, Any]) -> dict[str, Any]:
         return jax.tree.map(lambda value: value.shape, tree)
 
     for target, source in mapping.items():
@@ -107,7 +119,12 @@ def transfer_router_params(params, previous, names, previous_names):
     return freeze(result) if isinstance(params, FrozenDict) else result
 
 
-def warm_start_router(state, study, previous_study, directory):
+def warm_start_router(
+    state: NNEstimatorTrainableState,
+    study: Study,
+    previous_study: Study,
+    directory: Path,
+) -> NNEstimatorTrainableState:
     """Transfer selected weights and initialize optimizer moments anew."""
     checkpoint, _ = selected_checkpoint(previous_study, directory)
     model = build_router(previous_study, directory)
@@ -132,8 +149,8 @@ def warm_start_router(state, study, previous_study, directory):
 
 def train(
     study: Study,
-    training: Any,
-    validation: Any,
+    training: CachedDataset,
+    validation: CachedDataset,
     seed: int,
     directory: Path,
     *,
@@ -190,7 +207,7 @@ def train(
         )
     )
 
-    def validation_error(current):
+    def validation_error(current: NNEstimatorTrainableState) -> float:
         errors = []
         for offset in range(0, len(validation.errors), config.batch_size):
             ids = np.arange(
@@ -325,12 +342,42 @@ def load_selector(study: Study, directory: Path) -> tuple[PairEstimator, str]:
     return selector, signature
 
 
-def read_history(directory: Path) -> list[dict[str, Any]]:
-    """Read training metrics, discarding events rolled back by a resume."""
-    history = []
-    for event in read_events(directory):
-        if event["kind"] == "artifact" and event.get("extra.name") == "resume":
-            history = [row for row in history if row["step"] <= event["step"]]
-        elif event["kind"] == "metric" and "mean_epe" in event["payload"]:
-            history.append({"step": event["step"], **event["payload"]})
-    return history
+def deployed_selector(
+    directory: Path, base: Path, selected: dict[str, Any]
+) -> PairEstimator | None:
+    """Load a deployment's selector, or ``None`` for a fixed library.
+
+    Args:
+        directory: Resolved deployment directory holding ``config.yaml``.
+        base: Study root the selector checkpoint is relative to.
+        selected: The deployment's ``selected.json`` contents.
+
+    Returns:
+        The jitted selector, or ``None`` when the deployment has none.
+    """
+    if not selected["selector"]:
+        return None
+    selector, _ = load_selector(
+        load(directory / "config.yaml"), base / selected["selector"]
+    )
+    return selector
+
+
+def selector_choices(
+    selector: PairEstimator | None, dataset: CachedDataset
+) -> np.ndarray:
+    """Pick the selector's library index for every cached pair.
+
+    Args:
+        selector: Selector from :func:`deployed_selector`, or ``None``.
+        dataset: Cached pairs exposing ``pairs`` and ``errors``.
+
+    Returns:
+        Library indices, all zero when there is no selector.
+    """
+    choices = np.zeros(len(dataset.errors), dtype=np.int32)
+    if selector is not None:
+        for i in range(len(choices)):
+            pair = dataset.pairs(np.array([i]))[0]
+            choices[i] = int(selector(pair[0], pair[1]))
+    return choices

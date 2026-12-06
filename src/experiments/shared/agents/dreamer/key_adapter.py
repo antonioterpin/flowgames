@@ -100,7 +100,7 @@ class DreamerKeyAdapter(gym.Wrapper):
         split_observation_keys: (
             Mapping[str, Mapping[str, tuple[int, ...]]] | None
         ) = None,
-    ):
+    ) -> None:
         """Initialize key mappings and sanitized dictionary spaces.
 
         Args:

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 import goggles as gg
@@ -12,7 +13,9 @@ from .storage import write_json
 logger = gg.get_logger(__name__, scope="flowgames.channel_tracking")
 
 
-def prepare(root, *, gpu_ids=(0,), source=None):
+def prepare(
+    root: Path, *, gpu_ids: Sequence[int] = (0,), source: Path | None = None
+) -> Path:
     """Freeze configurations and reserve a separate output directory."""
     root = Path(root).resolve()
     if root.exists():
@@ -45,7 +48,6 @@ def prepare(root, *, gpu_ids=(0,), source=None):
             training=yaml.safe_load((templates / "training.yaml").read_text()),
             estimators=[raw["estimator"]],
             selectable_count=1,
-            collection_selectable_count=1,
         )
         (root / "base.yaml").write_text(yaml.safe_dump(base))
         write_json(
@@ -71,7 +73,7 @@ def prepare(root, *, gpu_ids=(0,), source=None):
     return root
 
 
-def main():
+def main() -> None:
     """Prepare either the iterative study or its fixed-on-ART comparison."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)

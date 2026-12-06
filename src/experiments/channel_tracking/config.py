@@ -37,7 +37,7 @@ class Controller:
     ki: float = 10.0
     max_acceleration: float = 50 / 1045
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """Require finite gains and a positive acceleration limit."""
         if (
             not all(
@@ -51,7 +51,7 @@ class Controller:
                 "PI gains must be nonnegative and acceleration limit positive"
             )
 
-    def limits(self, channels):
+    def limits(self, channels: int) -> tuple[float, ...]:
         """Apply the same acceleration bound to each independent actuator."""
         return (self.max_acceleration,) * channels
 
@@ -87,10 +87,9 @@ class Study:
     training: Training
     estimators: tuple
     selectable_count: int = 2
-    collection_selectable_count: int = 2
 
 
-def load(path):
+def load(path: Path | str) -> Study:
     """Load a resolved study configuration."""
     raw = yaml.safe_load(Path(path).read_text())
     return Study(
@@ -100,5 +99,4 @@ def load(path):
         Training(**raw["training"]),
         tuple(raw["estimators"]),
         raw.get("selectable_count", 2),
-        raw.get("collection_selectable_count", 2),
     )

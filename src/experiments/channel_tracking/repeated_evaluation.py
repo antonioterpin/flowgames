@@ -11,20 +11,22 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from experiments.channel_tracking.config import load
 from experiments.channel_tracking.iterative_study import (
     CachedDataset,
     deployment_directory,
     read,
 )
 from experiments.channel_tracking.storage import write_json
-from experiments.channel_tracking.training import load_selector
+from experiments.channel_tracking.training import (
+    deployed_selector,
+    selector_choices,
+)
 from flowgames.vision.estimators import make_pair_estimator
 
 logger = gg.get_logger(__name__, scope="flowgames.channel_tracking")
 
 
-def study_roots(root):
+def study_roots(root: Path) -> dict[str, Path]:
     """Use the explicitly selected completed procedures."""
     if read(root / "state.json")["stage"] != "Complete":
         raise ValueError("The repeated study must be complete")
@@ -33,7 +35,7 @@ def study_roots(root):
     return {"fixed": root, "art": root}
 
 
-def evaluate(root, repetition):
+def evaluate(root: Path, repetition: int) -> None:
     """Predict all validation pairs once per distinct deployed selector."""
     sources = study_roots(root)
     output = root / f"analysis/paper/validation-{repetition}.json"
@@ -70,12 +72,7 @@ def evaluate(root, repetition):
             )
             key = str(directory)
             if key not in predictions:
-                selector = None
-                if selected["selector"] is not None:
-                    selector, _ = load_selector(
-                        load(directory / "config.yaml"),
-                        base / selected["selector"],
-                    )
+                selector = deployed_selector(directory, base, selected)
                 choices = []
                 for dataset in datasets:
                     data = CachedDataset(
@@ -83,11 +80,7 @@ def evaluate(root, repetition):
                         [dataset["name"]],
                         spec["library"],
                     )
-                    chosen = np.zeros(len(data.errors), dtype=np.int32)
-                    if selector is not None:
-                        for i in range(len(chosen)):
-                            pair = data.pairs([i])[0]
-                            chosen[i] = int(selector(pair[0], pair[1]))
+                    chosen = selector_choices(selector, data)
                     choices.append([spec["library"][i] for i in chosen])
                     del data
                 predictions[key] = choices
@@ -111,7 +104,7 @@ def evaluate(root, repetition):
     )
 
 
-def snapshots(root, repetition):
+def snapshots(root: Path, repetition: int) -> None:
     """Reconstruct saved evaluation pairs through the estimator API."""
     sources = study_roots(root)
     output = root / "analysis/paper/snapshots"
@@ -182,7 +175,7 @@ def snapshots(root, repetition):
     write_json(output / "metadata.json", metadata)
 
 
-def main():
+def main() -> None:
     """Export common-pair predictions or representative flow snapshots."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, required=True)

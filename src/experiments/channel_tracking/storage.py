@@ -55,7 +55,7 @@ def digest(value: Any) -> str:
     ).hexdigest()
 
 
-def write_json(path, value):
+def write_json(path: Path, value: Any) -> None:
     """Replace a complete JSON document atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
