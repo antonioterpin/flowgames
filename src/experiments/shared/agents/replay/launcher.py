@@ -14,7 +14,7 @@ from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
 from flowgames.utils import POLLING_TIME_S
 
-from .loader import load_trajectory
+from .loader import load_trajectories
 from .trajectory import ReplayTrajectory
 
 
@@ -44,20 +44,33 @@ class ReplayPolicy:
         ):
             raise ValueError("Supply exactly one of events or trajectory_path")
         if config.get("events") is not None:
-            self.trajectory = ReplayTrajectory.from_events(
-                config["events"], motor_names=self.names
-            )
+            self.trajectories = [
+                ReplayTrajectory.from_events(
+                    config["events"], motor_names=self.names
+                )
+            ]
         else:
-            self.trajectory = load_trajectory(
+            self.trajectories = load_trajectories(
                 config["trajectory_path"],
                 rate_hz=config.get("rate_hz"),
                 motor_names=self.names,
             )
+        self.trajectory = self.trajectories[0]
+        self._episode = -1
         self._origin = 0.0
 
     def __call__(self, step: int, elapsed: float) -> dict[str, Any] | None:
-        """Restart per episode and apply stop, hold or loop at exhaustion."""
+        """Restart per episode and apply stop, hold or loop at exhaustion.
+
+        Step 0 starts an episode: episode N plays trajectory N, starting
+        again from the first after the last (a single file plays in every
+        episode).
+        """
         if step == 0:
+            self._episode += 1
+            self.trajectory = self.trajectories[
+                self._episode % len(self.trajectories)
+            ]
             self._origin = 0.0
         position = float(step) if self.clock == "steps" else elapsed
         t = position - self._origin

@@ -28,7 +28,7 @@ from experiments.open_loop_optimization.foil_v1.config import (
     read_trials,
     trial_action,
 )
-from experiments.shared.agents.replay import load_trajectory
+from experiments.shared.agents.replay import load_trajectories
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 
@@ -299,11 +299,15 @@ def build_action_replay_config(
     rate_hz: float | None = None,
     on_exhausted: str = "hold",
 ) -> dict[str, Any]:
-    """Replay a file or hold controls, settling at its first action on reset."""
+    """Replay a file or hold controls, settling at its first action on reset.
+
+    A folder of per-episode files (see ``load_trajectories``) replays a
+    recorded run; resets settle at the first file's first action.
+    """
     if trajectory_path is not None:
-        trajectory = load_trajectory(
+        trajectory = load_trajectories(
             trajectory_path, rate_hz=rate_hz, motor_names=ACTIONS
-        )
+        )[0]
         initial = trajectory.command_at(0.0)
         action = [initial[joint] for joint in ACTIONS]
     controls = _action_config(action, obs_polling_freq)

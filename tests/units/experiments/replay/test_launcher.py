@@ -108,6 +108,35 @@ def _run(
     return [a["actions"]["/action"][_MOTOR_ID] for a in fake.actions]
 
 
+def test_folder_plays_the_next_file_each_episode(tmp_path: Path) -> None:
+    """A folder of trajectories replays a recorded run episode by episode.
+
+    Each episode starts the next file (by name) from ``t=0``; after the
+    last file the folder starts again from the first.
+    """
+    for i, value in enumerate([0.1, 0.2]):
+        np.savez(file=tmp_path / f"ep{i:03d}.npz", m=np.array([value, -value]))
+    policy = ReplayPolicy(
+        {
+            "action_topic": "/action",
+            "trajectory_path": str(tmp_path),
+            "motor_names": ["m"],
+            "motor_ids": [int(_MOTOR_ID)],
+            "rate_hz": 1.0,
+            "on_exhausted": "hold",
+        }
+    )
+    played = []
+    for _ in range(3):
+        for step, elapsed in enumerate([0.0, 1.0]):
+            actions = policy(step, elapsed)
+            assert actions is not None, "Replay holds after a file ends"
+            played.append(float(actions["/action"][0]))
+    assert played == pytest.approx(
+        [0.1, -0.1, 0.2, -0.2, 0.1, -0.1]
+    ), "Episode N plays file N from its start, wrapping after the last"
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Multi-episode re-anchoring
 # ──────────────────────────────────────────────────────────────────────────────

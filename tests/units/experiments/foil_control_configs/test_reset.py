@@ -167,7 +167,6 @@ def test_reference_rejects_invalid_topics(topic: object) -> None:
 @pytest.mark.parametrize(
     "pose",
     [
-        {"reset_foil_targets": [0.0] * len(FOIL_JOINT_NODES)},
         {"reset_foil_targets": [0.1] * len(FOIL_JOINT_NODES)},
         {"reset_agent": "agent0"},
     ],
@@ -197,6 +196,25 @@ def test_every_pose_settles_with_reference_between_poses(
         assert stage[0][1].data == {
             "duration": settle_s
         }, "Use the same settling duration for every pose"
+
+
+def test_a_home_replay_pose_resets_like_a_learning_run() -> None:
+    """A replay starting at home adds no second settle at the same pose.
+
+    The neutral stage already brought the joints home and settled there, so
+    the reset matches a learning run's: one settle, then the reference.
+    """
+    home = _env_config(
+        reset_foil_targets=[0.0] * len(FOIL_JOINT_NODES),
+        reference=_REFERENCE,
+        reset_settle_s=0.4,
+    )["reset_spec"]
+    learning = _env_config(reference=_REFERENCE, reset_settle_s=0.4)[
+        "reset_spec"
+    ]
+    assert [stage[0][1].command for stage in home] == [
+        stage[0][1].command for stage in learning
+    ], "Settle once at home, then collect the reference"
 
 
 @pytest.mark.parametrize(

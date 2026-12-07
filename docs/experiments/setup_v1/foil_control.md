@@ -236,6 +236,14 @@ and settles at the first file action before playback starts from time zero.
 the sequence. Keep the source run's mapping and joint limits to reproduce
 its physical motion. See the [replay formats](../../guides/launchers/replay-agent.md#supported-file-formats).
 
+To replay a whole run, point `agent.trajectory_path` at a folder of
+per-episode files: episode N plays its Nth `.csv` or `.npz` file in
+file-name order (`ep000.csv`, `ep001.csv`, ...), and after the last file
+the folder starts again. Set `agent.max_episodes` to the number of files.
+A sequence that starts at home (all zeros) settles once per reset, at home,
+as a learning run does; any other first action is reached and settled at
+after the neutral settle and reference.
+
 ## Reset and measurement
 
 Devices remain running between evaluations. The load cell tares once at
