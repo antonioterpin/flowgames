@@ -2,12 +2,15 @@
 
 Actions range from -1 to 1. The receiving actuator maps them to joint
 angles using its configuration; agents and trial records retain controls.
-Outputs are lift and drag, or mean reward for reward optimization.
+BEACON measures only controls whose pose the foil's soft wall leaves
+alone, so each record's controls name the pose its forces were measured
+at. Outputs are lift and drag, or mean reward for reward optimization.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -19,10 +22,13 @@ from experiments.open_loop_optimization.shared.solvers._io import (
 )
 from experiments.open_loop_optimization.shared.solvers.base import Trial
 from experiments.open_loop_optimization.shared.solvers.beacon import (
+    Admissible,
     BeaconSolverConfig,
     Objective,
 )
 from experiments.shared.force_metrics import DRAG_FLOOR_MN
+from flowgames.actuation.kstx06plus.actions import held_unchanged
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.actuation.kstx06plus.kinematics import N_JOINTS
 
 ACTIONS: tuple[str, ...] = tuple(f"action_{i + 1}" for i in range(N_JOINTS))
@@ -54,6 +60,42 @@ def trial_action(params: Mapping[str, float]) -> np.ndarray:
 def action_box() -> dict[str, dict[str, float]]:
     """The complete normalized action box, in command order."""
     return {name: {"low": -1.0, "high": 1.0} for name in ACTIONS}
+
+
+def admissible(foil: ActuatorConfigKstx06Plus) -> Admissible:
+    """BEACON's filter: the controls the foil holds at the pose they name.
+
+    The soft wall moves a pose past it onto the wall, and the forces then
+    measured belong to that other pose. A search that measured it would
+    pair the controls it records with another pose's forces.
+
+    Args:
+        foil: The foil node's actuator settings.
+
+    Returns:
+        Rows of controls, in ``ACTIONS`` order, to one boolean each.
+    """
+    return partial(held_unchanged, foil)
+
+
+def held_trials(
+    trials: Sequence[Trial], foil: ActuatorConfigKstx06Plus
+) -> list[Trial]:
+    """The trials whose controls the foil holds unchanged, in order.
+
+    Args:
+        trials: Recorded trials with normalized controls.
+        foil: The foil node's actuator settings.
+
+    Returns:
+        The trials :func:`admissible` admits.
+    """
+    if not trials:
+        return []
+    held = admissible(foil)(
+        np.array([trial_action(trial.params) for trial in trials])
+    )
+    return [trial for trial, ok in zip(trials, held, strict=True) if ok]
 
 
 def beacon_config(

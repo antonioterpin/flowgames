@@ -724,7 +724,7 @@ class BeaconSolver:
                 use novelty when omitted.
             objective_name: Acquisition label for objective-based proposals.
             start: Earlier trials used for fitting, excluded from the
-                new budget.
+                new budget. Each must be admissible.
             logger: Destination for trial metrics and artifacts. Handlers
                 are configured by the caller.
         """
@@ -770,7 +770,7 @@ class BeaconSolver:
                 not np.isfinite(point).all()
                 or np.any(point < self.lows)
                 or np.any(point > self.highs)
-                or not len(self._admit(point[None, :]))
+                or not self._admit(point[None, :])[0]
             ):
                 raise ValueError(
                     f"Warm-start trial {trial.trial_id} is outside "

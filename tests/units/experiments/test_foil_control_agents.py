@@ -2,7 +2,8 @@
 
 Check shared observations and actions, PPO and Dreamer training settings,
 reward calculation and launcher selection. BEACON tests
-cover the shared interface, pose timing and default search settings.
+cover the shared interface, pose timing and default search settings, and
+that the foil node's settings reach the search.
 
 """
 
@@ -46,6 +47,13 @@ _PROPELLERS = build_motor_layout(
     cylinder_ids=[],
     cylinder_max_rpm=0.0,
 )
+# The foil node's settings, which BEACON measures poses within.
+_FOIL: dict[str, Any] = {
+    "joint_nodes": [101, 102, 103, 104, 105, 106, 107],
+    "max_angle_deg": 10.0,
+    "wall_limit_mm": 35.0,
+    "wall_violation": "project",
+}
 
 
 def _ppo(**overrides: Any) -> dict[str, Any]:
@@ -79,6 +87,7 @@ def _beacon(**overrides: Any) -> dict[str, Any]:
         "obs_polling_freq": 90.0,
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
+        "foil": _FOIL,
     }
     return build_beacon_agent_config(**{**settings, **overrides})
 
@@ -245,6 +254,7 @@ def test_beacon_uses_the_shared_environment_configuration() -> None:
         "forces_topic": Topics.LOADCELL_FORCES,
         "artifacts_dir": "run",
         "beacon": {"budget": 4, "init_size": 3, "seed": 2},
+        "foil": _FOIL,
     }
     got = {key: config.get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"
@@ -584,6 +594,7 @@ def _ldmax_analysis(warm_start: Path, **overrides: Any) -> dict[str, Any]:
         "obs_polling_freq": 90.0,
         "artifacts_dir": "run",
         "beacon": {"budget": 100, "seed": 0},
+        "foil": _FOIL,
     }
     return build_ldmax_analysis_agent_config(**{**settings, **overrides})
 
@@ -605,6 +616,7 @@ def test_the_ldmax_analysis_measures_each_pose_as_an_episode(
         "artifacts_dir": "run",
         "warm_start": str(warm),
         "beacon": {"init_size": 2, "budget": 100, "seed": 0},
+        "foil": _FOIL,
     }
     got = {key: config.get(key) for key in expected}
     assert got == expected, f"Expected {expected}, got {got}"

@@ -3,7 +3,8 @@
 Scores use all filtered force observations and rewards from the episode.
 Reset moves directly from the last pose to the next candidate and settles
 there. Warm-start measurements should use comparable conditions and
-measurement settings.
+measurement settings. Like the search's own picks, only warm-start poses the
+foil's soft wall leaves alone enter the model.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
     TeamScores,
     Trial,
 )
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
@@ -156,10 +158,14 @@ def launch_ldmax_analysis_agent(
 ) -> None:
     """Run an episode-based search initialized from earlier trials.
 
+    Earlier trials whose pose the foil's soft wall would move are left out:
+    their forces were measured at the pose it moved them to.
+
     Args:
-        config: Resolved actuator, measurement and solver settings, and the
-            foil objective: lift over drag by default, the mean reward of
-            an ``objective=`` preset, or None to keep exploring.
+        config: Resolved actuator, measurement and solver settings, the
+            foil node's actuator settings (``foil``), and the foil
+            objective: lift over drag by default, the mean reward of an
+            ``objective=`` preset, or None to keep exploring.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -180,15 +186,25 @@ def launch_ldmax_analysis_agent(
         ),
         **config["beacon"],
     )
+    foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
+    earlier = foil_config.read_trials(Path(config["warm_start"]))
+    start = foil_config.held_trials(earlier, foil)
+    if len(start) < len(earlier):
+        logger.warning(
+            f"Left {len(earlier) - len(start)} of {len(earlier)} warm-start "
+            "trials out of the model: the foil's soft wall would move their "
+            "poses, so their forces belong to other poses."
+        )
     solver = cast(
         "BeaconSolver",
         SOLVERS["beacon"](
             settings,
+            admissible=foil_config.admissible(foil),
             objective=(
                 None if objective is None else foil_config.OBJECTIVES[objective]
             ),
             objective_name=objective or "objective",
-            start=foil_config.read_trials(Path(config["warm_start"])),
+            start=start,
         ),
     )
 

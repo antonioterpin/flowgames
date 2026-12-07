@@ -86,6 +86,7 @@ def build_env_config(
     reset_settle_s: float,
     experiment_name: str,
     propellers: MotorLayout,
+    home_settle_s: float | None = None,
     reset_foil_targets: Sequence[float] | None = None,
     reset_agent: str | None = None,
     reset_home: bool = True,
@@ -101,10 +102,14 @@ def build_env_config(
         training_run_name: Name identifying this training run.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Maximum number of steps per episode.
-        reset_settle_s: Wait after every reset pose, including zero commands.
+        reset_settle_s: Wait at the pose the episode starts from, and at
+            every other reset pose unless ``home_settle_s`` is set.
         experiment_name: Name of the experiment.
         propellers: Propeller layout and reset speeds. Every reset waits
             until each propeller reports its speed.
+        home_settle_s: Wait at home when the reset then moves to another
+            pose; None waits ``reset_settle_s``. An episode that starts at
+            home waits ``reset_settle_s`` there.
         reset_foil_targets: Normalized pose to reach before the episode. A
             home pose (all zeros) after the neutral stage adds no second
             settle.
@@ -123,6 +128,10 @@ def build_env_config(
     """
     if not np.isfinite(reset_settle_s) or reset_settle_s < 0:
         raise ValueError("reset_settle_s must be finite and nonnegative")
+    if home_settle_s is not None and (
+        not np.isfinite(home_settle_s) or home_settle_s < 0
+    ):
+        raise ValueError("home_settle_s must be finite and nonnegative")
     pose_stages = _pose_stages(reset_foil_targets, reset_agent, reset_home)
     reference_command = (
         _reference_command(reference) if reference is not None else None
@@ -150,7 +159,14 @@ def build_env_config(
         pose_stages.insert(0, initial_stage)
     else:
         reset_spec.append(initial_stage)
-    for index, stage in enumerate(pose_stages):
+    # The stop at home before another pose may take its own wait; the pose
+    # the episode starts from always waits reset_settle_s.
+    settles = [reset_settle_s] * len(pose_stages)
+    if reset_home and len(pose_stages) > 1 and home_settle_s is not None:
+        settles[0] = home_settle_s
+    for index, (stage, settle_s) in enumerate(
+        zip(pose_stages, settles, strict=True)
+    ):
         reset_spec.extend(
             [
                 stage,
@@ -158,7 +174,7 @@ def build_env_config(
                     (
                         Nodes.ENV,
                         FlowGamesCmd(
-                            command="sleep", data={"duration": reset_settle_s}
+                            command="sleep", data={"duration": settle_s}
                         ),
                     )
                 ],

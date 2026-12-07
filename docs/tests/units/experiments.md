@@ -18,7 +18,7 @@
 | `test_open_loop_beacon.py` | Solver registration, reproducible suggestion and observation, pending evaluations, configurable numerics, admissibility, novelty selection, posterior sampling and trial records. |
 | `test_open_loop_foil_ldmax.py` | Scalar objective progress and summaries preserve completed measurements, failed trials, drag flooring and empty interrupted runs. |
 | `test_open_loop_foil_beacon.py` | Shared solver defaults, normalized action bounds, tip clearance and the lift-to-drag objective. |
-| `test_open_loop_foil_agent.py` | One pose per episode, whole-episode force statistics, scalar reward optimization, normalized controls, explicit run completion and preservation of completed trials on interruption. |
+| `test_open_loop_foil_agent.py` | One pose per episode, whole-episode force statistics, scalar reward optimization, normalized controls, explicit run completion and preservation of completed trials on interruption. A search measures only poses the foil holds as commanded. |
 
 | `test_open_loop_report.py` | The end-of-run console summary (`shared/report.py`): the winner line with its parameters, direction-aware ranking, constant parameters dropped and the shared dotted prefix stripped, the row cap pointing at the recorded trial artifacts, per-outer-point best responses with the outer winner marked in bilevel runs, and failure counts by status. |
 | `test_open_loop_topic_hz.py` | The open-loop `topic_hz` session override: it moves every publisher, the clock tick, and the viewer's pull rate together; a device's `measure_hz` and an agent's `command_hz` survive it; a config named by path is loaded so the override reaches the same components on either backend; `None` keeps every configured rate; a non-positive rate fails fast. |
@@ -79,10 +79,10 @@
 | `test_foil_control_presets.py` | Explicit reward, action-correction and BEACON/replay/Dreamer input combinations deliver the intended reward and forward fixed offsets. Fixed actions and dense or timestamped replay files settle at the first action and retain normalized controls. L/D, lift and drag fluctuation histories restart each episode. Soft lift constraints use percentage target bounds, with zero cost inside and linear or Huber penalties outside, and reject invalid settings before startup. |
 | `foil_control_configs/test_network.py` | Topic routing and enabled nodes, including the optional recording camera. |
 | `foil_control_configs/test_devices.py` | Device presets, runtime overrides, and launcher selection. |
-| `foil_control_configs/test_reset.py` | Reset commands, including propeller speeds confirmed before the settle, settling, episode limits, and configurable topic reference collection. |
+| `foil_control_configs/test_reset.py` | Reset commands, including propeller speeds confirmed before the settle, settling (with a separate wait at home), episode limits, and configurable topic reference collection. |
 | `foil_control_configs/test_camera.py` | Independent recording presets, capture timing, and lifecycle wiring. |
 | `foil_control_configs/test_defaults.py` | Propeller lifecycle reporting and routing. |
-| `test_foil_control_ldmax_analysis.py` | Warm starts for lift over drag, the mean reward or continued novelty exploration, whole-episode force and reward statistics, unchanged normalized reset and episode inputs, and interrupted runs. |
+| `test_foil_control_ldmax_analysis.py` | Warm starts for lift over drag, the mean reward or continued novelty exploration, whole-episode force and reward statistics, unchanged normalized reset and episode inputs, and interrupted runs. A warm-start pose the foil would move stays out of the model. |
 | `test_foil_mean_lift_to_drag.py` | Cumulative force estimates, warmup preserved across episode startup, immediate first-action credit, fresh episode history, and exact telescoping with skipped or repeated deliveries and mean drag crossing its floor. Checks the optional neutral-potential offset, reference validation, configurable denominator floors, and producer/reward/observation wiring. |
 | `test_foil_control_static.py` | Normalized controls pass unchanged through reset and the shared sinusoidal controller. Checks bounds, full-episode rewards and shutdown. |
 | `test_camera_roles.py` | PIV acquisition and recording coexist with separate configurations, backends, command topics, and ports. |
