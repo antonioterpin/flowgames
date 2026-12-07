@@ -454,6 +454,20 @@ Set `network_camera.mode=image` to save an image at
 [recording guide](../../guides/launchers/recording.md) for setup,
 output paths and timing limitations.
 
+`++vision.log_full_s.image=<period>` logs the PIV camera's image pairs
+during every episode with any agent, at most one pair per `<period>`
+seconds: 0.033 keeps every pair of the 30 Hz image stream, larger periods
+skip pairs (the camera launcher's
+[full payload logging](../../guides/launchers/camera.md)). With
+`++vision.log_full_wandb=false` they stay out of W&B and the run's storage
+writes each pair as one raw uint8 array,
+`vector_fields/vision/image_pair/episode<N>_<step>.npy`, about 1.5 MB per
+pair, so about 2.7 GB per 60 s episode at the full rate. When the agent
+observes flow the pairs come from the camera that feeds it; otherwise the
+camera runs only to log them, publishing nothing and estimating no flow, so
+the agent's observations do not change. Videos are assembled from the
+logged pairs afterwards.
+
 The node endpoints are configured by `FLOWGAMES_ENVIRONMENT_PORT`,
 `FLOWGAMES_FOIL_PORT`, `FLOWGAMES_LOADCELL_PORT`,
 `FLOWGAMES_PROPELLERS_PORT`, `FLOWGAMES_VISION_PORT` and

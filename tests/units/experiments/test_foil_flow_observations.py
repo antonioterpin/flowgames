@@ -395,3 +395,73 @@ def test_flow_observations_and_recording_are_independent(
         vision = run.process_configs[Nodes.VISION]["config"]
         assert vision["publish"]["flow"], "Keep the policy's live flow input"
         assert "mode" not in vision, "PIV has no episode recording mode"
+
+
+def _checked_vision(run: FoilRun) -> dict[str, Any]:
+    """The run's vision config, validated as the launcher will see it."""
+    vision = dict(run.process_configs[Nodes.VISION]["config"])
+    injected = {
+        "env_node_name": Nodes.ENV,
+        "command_topic": Topics.VISION_CMD,
+        "info_topic": Topics.INFO,
+        "first_episode_number": 0,
+        "run_start_time": 0.0,
+        "name": Nodes.VISION,
+    }
+    checked = {**vision, **injected, INJECTED_KEYS_KEY: sorted(injected)}
+    vision_input_checks(checked, NETWORK_CONFIG)
+    return vision
+
+
+@pytest.mark.parametrize("agent", ["static", "replay", "beacon"])
+def test_logged_images_start_the_camera_without_flow(agent: str) -> None:
+    """Logging images runs the camera alone: no flow, observations as set."""
+    run = _run(
+        f"agent={agent}",
+        "++vision.log_full_s.image=0.1",
+        "++vision.log_full_s.flow=0.1",
+    )
+    vision = _checked_vision(run)
+    assert (
+        vision["log_full_s"]["image"] == 0.1
+    ), f"Log the images, got {vision['log_full_s']}"
+    assert (
+        vision["log_full_s"].get("flow") is None
+    ), f"Without observed flow no flow is logged, got {vision['log_full_s']}"
+    assert not any(
+        vision["publish"].values()
+    ), f"A camera kept for images publishes nothing, got {vision['publish']}"
+    assert not any(
+        vision["log"].values()
+    ), f"Nor does it log stream statistics, got {vision['log']}"
+    assert (
+        run.env_config["command_topics"][Nodes.VISION] == Topics.VISION_CMD
+    ), "The camera must get episode commands to scope the images."
+    assert (
+        Topics.VISION_FLOW
+        not in run.agents_config.agents[Agents.AGENT_0].obs_topics
+    ), "Logging images must not change what the agent observes."
+
+
+@pytest.mark.parametrize("agent", ["static", "replay", "beacon"])
+def test_no_camera_without_flow_or_logged_images(agent: str) -> None:
+    """Without observed flow or logged images the camera does not start."""
+    run = _run(f"agent={agent}")
+    assert (
+        Nodes.VISION not in run.process_configs
+    ), "No camera is needed when nothing uses it."
+
+
+def test_logged_images_keep_the_camera_for_zeroed_flow() -> None:
+    """Zeroed flow keeps the camera for its images but computes no flow."""
+    run = _run(
+        "agent=dreamer",
+        "agent.add_observations=[flow]",
+        "agent.zero_observations=[flow]",
+        "++vision.log_full_s.image=0.1",
+    )
+    vision = _checked_vision(run)
+    assert not vision["publish"][
+        "flow"
+    ], "Zeroed flow must not be estimated for the images."
+    assert vision["log_full_s"]["image"] == 0.1, "The images must be logged."
