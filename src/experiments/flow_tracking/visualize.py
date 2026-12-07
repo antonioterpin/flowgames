@@ -58,7 +58,7 @@ def preprocess_image(pixels: np.ndarray, steps: list[dict]) -> np.ndarray:
     if pixels.ndim != 2:
         raise ValueError("Preprocessing requires a grayscale exposure.")
     with jax.default_device(jax.devices("cpu")[0]):
-        # Importing the transform builder also loads the estimator registry.
+        # FlowGym creates JAX arrays at import time. Place them on CPU.
         from flowgym.common.preprocess import (  # noqa: PLC0415
             build_preprocessing_steps,
         )

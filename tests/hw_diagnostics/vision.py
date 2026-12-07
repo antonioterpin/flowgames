@@ -38,14 +38,15 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import cv2
 import goggles as gg
 import jax
 import numpy as np
-from flowgym.common.preprocess import build_preprocessing_steps
+from flask import Flask, Response, abort, jsonify, render_template
 from tinyros import TinyNetworkConfig
+from werkzeug.serving import make_server
 
 from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
@@ -60,9 +61,6 @@ from tests.hw_diagnostics._harness import (
     load_local_config,
     save_gray,
 )
-
-if TYPE_CHECKING:
-    from flask import Flask
 
 try:  # matplotlib only needed for --flow / --visualize (the `dev` extra)
     import matplotlib
@@ -341,6 +339,11 @@ def load_preprocess(
         raise ValueError("config.preprocess must be a list of named stages.")
     cpu = jax.devices("cpu")[0]
     with jax.default_device(cpu):
+        # FlowGym creates JAX arrays at import time. Place them on CPU.
+        from flowgym.common.preprocess import (  # noqa: PLC0415
+            build_preprocessing_steps,
+        )
+
         transforms = build_preprocessing_steps(steps)
     pipeline = (
         " -> ".join(
@@ -515,15 +518,6 @@ class PreviewState:
 
 def create_preview_app(state: PreviewState) -> Flask:
     """Serve the preview, snapshots, and statistics using shared frame state."""
-    # Keep Flask and its template engine out of camera and laser checks.
-    from flask import (  # noqa: PLC0415
-        Flask,
-        Response,
-        abort,
-        jsonify,
-        render_template,
-    )
-
     app = Flask(__name__)
 
     @app.after_request
@@ -565,9 +559,6 @@ def create_preview_app(state: PreviewState) -> Flask:
 
 def run_preview(config: dict[str, Any], args: argparse.Namespace) -> None:
     """Serve a comparison of rectified and preprocessed camera frames."""
-    # Non-preview commands leave the HTTP server stack unloaded.
-    from werkzeug.serving import make_server  # noqa: PLC0415
-
     settings = _camera_config(config)
     if not settings.triggered_mode or settings.pixel_format != "Mono8":
         raise ValueError("Preview requires triggered Mono8 acquisition.")

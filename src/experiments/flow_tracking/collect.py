@@ -11,21 +11,20 @@ import time
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import cv2
 import goggles as gg
 import jax.numpy as jnp
 import numpy as np
-from flowgym.common.preprocess import build_preprocessing_steps
 
 from experiments.shared import composition
 from experiments.shared.motor_layout import build_motor_layout
-from flowgames.vision.camera import TriggeredCameraConfig
-from flowgames.vision.estimators import make_pair_estimator
-from flowgames.vision.utils import rectify_image
 
 from ._storage import RecordingWriter
+
+if TYPE_CHECKING:
+    from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 
 CONFIG = Path(__file__).with_name("configs") / "collection.yaml"
 FIELDS = ["frame1", "frame2", "label", "split"]
@@ -138,6 +137,11 @@ def rectified_shape(camera: dict) -> tuple[int, int]:
 
 def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
     """Use the deployed router's preprocessing on an already rectified image."""
+    # Loading transforms also loads the estimator registry.
+    from flowgym.common.preprocess import (  # noqa: PLC0415
+        build_preprocessing_steps,
+    )
+
     # art_of_piv imports the recording schema and validation from this module.
     from experiments.flow_tracking.art_of_piv import (  # noqa: PLC0415
         router_config,
@@ -154,6 +158,9 @@ def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
 
 @lru_cache(maxsize=2)
 def _phase_estimator(shape: tuple[int, int]):
+    # Planning and raw capture do not need the estimator registry.
+    from flowgames.vision.estimators import make_pair_estimator  # noqa: PLC0415
+
     return make_pair_estimator(
         {
             "estimator": "dis_jax",
@@ -356,6 +363,9 @@ def _validate_pairing(
     homography: np.ndarray | None,
     output_shape: tuple[int, int],
 ) -> tuple[np.ndarray, list[dict]]:
+    # The vision package loads the estimator registry.
+    from flowgames.vision.utils import rectify_image  # noqa: PLC0415
+
     count = len(frames)
     phases = []
     starts = np.linspace(0, count - 8, 5, dtype=int)
@@ -444,6 +454,9 @@ def export_record(
     archive: Path, camera_config: dict, record: dict, config: dict, output: Path
 ) -> dict:
     """Keep sensor and rectified PNGs; pair only rectified frames."""
+    # The vision package loads the estimator registry.
+    from flowgames.vision.utils import rectify_image  # noqa: PLC0415
+
     if Path(record["record_id"]).name != record["record_id"]:
         raise ValueError("Recording ID must be a single directory name.")
     folder = output / "recordings" / record["record_id"]
@@ -646,6 +659,9 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
         ActuatorMyActuator,
     )
 
+    # The vision package loads the estimator registry.
+    from flowgames.vision.camera import TriggeredCameraConfig  # noqa: PLC0415
+
     # The camera driver loads the native Basler SDK on import.
     from flowgames.vision.optolution.hw.camera import (  # noqa: PLC0415
         OptolutionCamera,
@@ -696,7 +712,11 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
             max_actuation_speed=MOTOR_LAYOUT.max_actuation_speed,
             feedback_motor_ids=config["motor_ids"],
         )
-        motors = ActuatorMyActuator(get_actuator_config_from_dict(motor_values))
+        settings = cast(
+            "ActuatorConfigMyActuator",
+            get_actuator_config_from_dict(motor_values),
+        )
+        motors = ActuatorMyActuator(settings)
         camera = OptolutionCamera(TriggeredCameraConfig(**camera_values))
         camera.start()
         for record in records:
