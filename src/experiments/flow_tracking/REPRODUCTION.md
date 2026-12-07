@@ -87,10 +87,6 @@ The archived DIS manifest is
 It contains 10794 training, 3598 validation, and 3598 test pairs. Labels specify
 expert estimator preferences; the MAT `V` arrays are placeholders.
 
-```bash
-python -m experiments.flow_tracking.art_of_piv audit --manifest "$MANIFEST"
-```
-
 `--source` selects a clean FlowGym checkout at the `flowgym_revision` commit
 in `configs/art_of_piv.yaml`. This pins the dataset builder and training CLI,
 including their cache format. Its committed `uv.lock` and `flowgym_extras`
@@ -105,12 +101,17 @@ python -m experiments.flow_tracking.art_of_piv train \
   --workspace "$WORKSPACE" --source "$FLOWGYM_SOURCE"
 ```
 
-Preparation requires a new workspace and both labels in training and
-validation. It records source revision, lock hash, manifest identity, and the
-resolved recipe. The builder applies the deployment crop and intensity
-transforms once; the training router consumes those processed images directly.
-Validation uses the full split without augmentation (`num_batches: all`). Test
-pairs remain reserved for evaluation.
+Prepare into a new workspace. The manifest must use explicit `train`, `val`,
+or `test` splits and labels A=0 or B=1. Training and validation each require
+both labels. Each pair must share a recording directory, each recording must
+keep one split and label, and frames cannot repeat. Frames must be uint8
+grayscale and at least 768x720 pixels (width x height).
+
+Preparation records the source revision, lock hash, manifest path and hash,
+and resolved recipe. It saves the deployment settings and ordered A/B library
+in `deployment.yaml` and `library.yaml`. The builder applies crop and intensity
+transforms once. Validation uses the full split without augmentation
+(`num_batches: all`). Test pairs remain reserved for evaluation.
 
 Defaults are seed 0, batch size 16, 3000 updates, Adam learning rate 0.001,
 validation and saving every 500 steps, and photometric augmentation from the
@@ -122,23 +123,26 @@ workspace or its inputs because the generated recipes contain absolute paths.
 ```bash
 python -m experiments.flow_tracking.art_of_piv select --checkpoint "$TRAINING_ROOT"
 python -m experiments.flow_tracking.art_of_piv evaluate \
-  --manifest "$MANIFEST" --checkpoint "$SELECTED_CHECKPOINT" \
-  --split val --output "$VALIDATION_OUTPUT"
+  --workspace "$WORKSPACE" --manifest "$MANIFEST" \
+  --checkpoint "$SELECTED_CHECKPOINT" --split val --output "$VALIDATION_OUTPUT"
 python -m experiments.flow_tracking.art_of_piv evaluate \
-  --manifest "$MANIFEST" --checkpoint "$SELECTED_CHECKPOINT" \
-  --split test --output "$TEST_OUTPUT"
+  --workspace "$WORKSPACE" --manifest "$MANIFEST" \
+  --checkpoint "$SELECTED_CHECKPOINT" --split test --output "$TEST_OUTPUT"
 ```
 
 Selection uses validation `mean_error`, with the earliest step breaking ties.
-Pass one run's checkpoint root. Evaluation restores weights in the installed
-runtime and evaluates every pair in the selected split, including a final
-partial batch. Outputs include relative image references, predictions,
+Pass one run's checkpoint root. For evaluation and export, pass the prepared
+workspace used to train the selected checkpoint. Both commands use its
+`deployment.yaml` and ordered `library.yaml`. Evaluation restores weights in
+the installed runtime and scores every pair in the selected split, including
+a final partial batch. Outputs include relative image references, predictions,
 probabilities, confusion counts, and counts by recording. Accuracy measures
 label agreement. Use `--limit N` for an explicitly marked smoke evaluation.
 
 ```bash
 python -m experiments.flow_tracking.art_of_piv export \
-  --checkpoint "$SELECTED_CHECKPOINT" --output "$DEPLOYMENT_BUNDLE"
+  --workspace "$WORKSPACE" --checkpoint "$SELECTED_CHECKPOINT" \
+  --output "$DEPLOYMENT_BUNDLE"
 ```
 
 The bundle contains the checkpoint, estimator library, checksums, and

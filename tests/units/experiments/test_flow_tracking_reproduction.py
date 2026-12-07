@@ -15,19 +15,18 @@ from PIL import Image
 from experiments.flow_tracking import art_of_piv, collect
 
 
-def manifest(tmp_path, rows, *, images=True):
-    """Write a manifest with images only when the test opens them."""
+def manifest(tmp_path, rows, *, image_splits=()):
+    """Write a manifest, with images for the splits that will be opened."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "pairs.csv"
     for row in rows:
-        for key in ("frame1", "frame2"):
-            frame = tmp_path / row[key]
-            frame.parent.mkdir(parents=True, exist_ok=True)
-            if images:
+        if row["split"] in image_splits:
+            for key in ("frame1", "frame2"):
+                frame = tmp_path / row[key]
+                frame.parent.mkdir(parents=True, exist_ok=True)
                 Image.fromarray(np.zeros((720, 768), dtype=np.uint8)).save(
                     frame
                 )
-            else:
-                frame.touch()
     with path.open("w", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=collect.FIELDS)
         writer.writeheader()
@@ -71,16 +70,24 @@ def test_paper_numbering_and_split_plans():
     }, "Later test collection is separate"
 
 
-def test_manifest_resolves_relocated_frames(tmp_path):
+@pytest.fixture
+def labeled_rows():
+    """Supply both classes in the training and validation splits."""
+    return [
+        row(f"{split}{label}", split, label)
+        for split in ("train", "val")
+        for label in (0, 1)
+    ]
+
+
+def test_manifest_resolves_relocated_frames(tmp_path, labeled_rows):
     """Relative frame paths follow the manifest directory."""
     original = tmp_path / "original"
-    original.mkdir()
-    pair = row("a")
-    manifest(original, [pair], images=False)
+    manifest(original, labeled_rows)
     moved = original.rename(tmp_path / "moved")
-    rows, _ = art_of_piv.audit_manifest(moved / "pairs.csv")
+    rows = art_of_piv.read_manifest(moved / "pairs.csv")
     assert rows[0]["frame1"] == str(
-        moved / pair["frame1"]
+        moved / labeled_rows[0]["frame1"]
     ), "Frame references follow the manifest"
 
 
@@ -102,9 +109,9 @@ def test_manifest_rejects_frame_reuse_and_split_leakage(
     tmp_path, second, message
 ):
     """Pairs cannot reuse a frame or split a recording."""
-    path = manifest(tmp_path, [row("a"), second], images=False)
+    path = manifest(tmp_path, [row("a"), second])
     with pytest.raises(ValueError, match=message):
-        art_of_piv.audit_manifest(path)
+        art_of_piv.read_manifest(path)
 
 
 def test_paper_library_order_and_central_crop():
@@ -172,15 +179,10 @@ def test_phase_detection_pairs_correlated_short_exposures(
 
 @pytest.mark.parametrize("builder_fails", [False, True])
 def test_prepare_uses_builder_and_preprocesses_only_once(
-    tmp_path, monkeypatch, builder_fails
+    tmp_path, monkeypatch, builder_fails, labeled_rows
 ):
     """Training uses the builder outputs without a second crop."""
-    rows = [
-        row(f"{split}{label}", split, label)
-        for split in ("train", "val")
-        for label in (0, 1)
-    ]
-    path = manifest(tmp_path, rows)
+    path = manifest(tmp_path, labeled_rows, image_splits=("train", "val"))
     source = tmp_path / "source"
     templates = source / "experiments/real_labels/datasets"
     templates.mkdir(parents=True)
@@ -225,17 +227,17 @@ def test_prepare_uses_builder_and_preprocesses_only_once(
 
 
 @pytest.mark.parametrize("missing_split", ["train", "val"])
-def test_prepare_requires_both_labels_in_each_split(tmp_path, missing_split):
-    """Refuse a preparation input with a single class in either split."""
+def test_manifest_requires_both_labels_in_each_split(
+    tmp_path, missing_split, labeled_rows
+):
+    """Reject a manifest with a single class in either split."""
     rows = [
-        row("train"),
-        row("val", "val"),
-        row("b", "val" if missing_split == "train" else "train", 1),
+        pair
+        for pair in labeled_rows
+        if (pair["split"], pair["label"]) != (missing_split, 1)
     ]
     with pytest.raises(ValueError, match="each contain both labels"):
-        art_of_piv.prepare(
-            manifest(tmp_path, rows), tmp_path / "prepared", tmp_path, {}
-        )
+        art_of_piv.read_manifest(manifest(tmp_path, rows))
 
 
 def test_source_requires_clean_pinned_revision(tmp_path, monkeypatch):
@@ -250,24 +252,38 @@ def test_source_requires_clean_pinned_revision(tmp_path, monkeypatch):
         art_of_piv.source_command(tmp_path, recipe, [])
 
 
-def test_export_bundle_survives_relocation(tmp_path):
+@pytest.fixture
+def workspace(tmp_path):
+    """Model a prepared workspace whose deployment differs from the preset."""
+    path = tmp_path / "prepared"
+    path.mkdir()
+    deployment = art_of_piv.router_config()
+    config = deployment["config"]
+    library = Path(config["estimators_list_path"])
+    (path / "library.yaml").write_text(
+        "# Prepared copy\n" + library.read_text()
+    )
+    config.update(jit=False, estimators_list_path="old/location/library.yaml")
+    (path / "deployment.yaml").write_text(yaml.safe_dump(deployment))
+    return path
+
+
+def test_export_bundle_survives_relocation(tmp_path, workspace):
     """A moved bundle uses its own ordered library and checkpoint."""
     checkpoint = tmp_path / "weights"
     checkpoint.mkdir()
     (checkpoint / "fixture").write_bytes(b"weights")
     bundle = tmp_path / "bundle"
-    art_of_piv.export_deployment(checkpoint, bundle)
+    art_of_piv.export_deployment(checkpoint, bundle, workspace=workspace)
     moved = bundle.rename(tmp_path / "moved")
     config = art_of_piv.load_deployment(moved / "estimator.yaml")
     assert Path(config["load_from"]) == moved / "checkpoint", "Local checkpoint"
     library = Path(config["config"]["estimators_list_path"])
     assert library == moved / "library.yaml", "Local library"
-    original = Path(
-        art_of_piv.router_config()["config"]["estimators_list_path"]
-    )
+    assert config["config"]["jit"] is False, "Use the prepared deployment"
     assert (
-        library.read_bytes() == original.read_bytes()
-    ), "Preserve library order"
+        library.read_bytes() == (workspace / "library.yaml").read_bytes()
+    ), "Preserve the prepared library order"
     assert (
         moved / "checkpoint/fixture"
     ).read_bytes() == b"weights", "Preserve weights"
@@ -331,21 +347,35 @@ def test_failed_camera_result_is_released(tmp_path):
     assert released == [True], "Failed grabs release their SDK result"
 
 
-def test_predictions_resolve_relative_to_export(tmp_path, monkeypatch):
+def test_predictions_resolve_relative_to_export(
+    tmp_path, monkeypatch, workspace, labeled_rows
+):
     """Evaluation references survive a different invocation directory."""
     inputs = tmp_path / "inputs"
-    original = row("record", "val")
-    path = manifest(inputs, [original])
+    original = row("record", "test")
+    path = manifest(inputs, [*labeled_rows, original], image_splits=("test",))
     model = SimpleNamespace(
         q_estimate=lambda a, b, s: jnp.zeros((a.shape[0], 2))
     )
-    monkeypatch.setattr(
-        flowgym.make, "make_estimator", lambda **_: (None, None, None, model)
-    )
+
+    def make_estimator(*, estimator_config, **_):
+        config = estimator_config["config"]
+        assert config["jit"] is False, "Use the prepared deployment"
+        assert (
+            Path(config["estimators_list_path"]) == workspace / "library.yaml"
+        ), "Use the workspace's ordered library"
+        return None, None, None, model
+
+    monkeypatch.setattr(flowgym.make, "make_estimator", make_estimator)
     output = tmp_path / "results" / "evaluation"
     monkeypatch.chdir(tmp_path)
     result = art_of_piv.evaluate(
-        path, tmp_path / "checkpoint", output, batch_size=2
+        path,
+        tmp_path / "checkpoint",
+        output,
+        workspace=workspace,
+        split="test",
+        batch_size=2,
     )
     with (output / "predictions.csv").open() as handle:
         prediction = next(csv.DictReader(handle))
