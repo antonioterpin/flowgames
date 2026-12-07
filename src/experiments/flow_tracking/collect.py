@@ -15,7 +15,6 @@ from typing import Any
 
 import goggles as gg
 import numpy as np
-import yaml
 
 from ._storage import RecordingWriter
 
@@ -25,7 +24,7 @@ FIELDS = ["frame1", "frame2", "label", "split"]
 
 def read_config(path: Path = CONFIG) -> dict[str, Any]:
     """Read and validate a collection protocol."""
-    config = yaml.safe_load(path.read_text())
+    config = dict(gg.load_configuration(str(path)))
     if config["frame_count"] < 8 or config["frame_rate"] <= 0:
         raise ValueError(
             "At least eight frames and a positive frame rate are required."

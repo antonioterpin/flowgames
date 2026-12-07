@@ -12,8 +12,8 @@ import subprocess
 from pathlib import Path
 from typing import cast
 
+import goggles as gg
 import numpy as np
-import yaml
 
 from experiments.flow_tracking.collect import (
     FIELDS,
@@ -27,7 +27,8 @@ SHARED = Path(__file__).parents[1] / "shared/configs/flow_estimators"
 
 def router_config() -> dict:
     """Resolve the shared deployment library from any working directory."""
-    config = yaml.safe_load((SHARED / "pinball_dis_router.yaml").read_text())
+    path = SHARED / "pinball_dis_router.yaml"
+    config = dict(gg.load_configuration(str(path)))
     library = SHARED / config["config"]["estimators_list_path"]
     config["config"]["estimators_list_path"] = str(library.resolve())
     return config
@@ -36,9 +37,7 @@ def router_config() -> dict:
 def verify_library(config: dict | None = None) -> None:
     """Fail if the shared ordered library no longer represents paper DIS A/B."""
     config = config or router_config()
-    library = yaml.safe_load(
-        Path(config["config"]["estimators_list_path"]).read_text()
-    )
+    library = gg.load_configuration(config["config"]["estimators_list_path"])
     expected = [
         dict(
             start_level=0,
@@ -200,11 +199,6 @@ def _run_source(
     subprocess.run(command, cwd=source.resolve(), env=environment, check=True)
 
 
-def _write_yaml(path: Path, value: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(value, sort_keys=False))
-
-
 def prepare(
     manifest: Path,
     output: Path,
@@ -243,25 +237,24 @@ def prepare(
         writer.writeheader()
         writer.writerows(rows)
     deployed = router_config()
-    library = yaml.safe_load(
-        Path(deployed["config"]["estimators_list_path"]).read_text()
-    )
-    _write_yaml(output / "library.yaml", library)
+    library = gg.load_configuration(deployed["config"]["estimators_list_path"])
+    gg.save_configuration(library, str(output / "library.yaml"))
     deployed["config"]["estimators_list_path"] = str(output / "library.yaml")
-    _write_yaml(output / "deployment.yaml", deployed)
+    gg.save_configuration(
+        gg.PrettyConfig(deployed), str(output / "deployment.yaml")
+    )
     training = copy.deepcopy(deployed)
     training["out_dir"] = str(output / "training")
     training["config"][
         "preprocess"
     ] = []  # Builder applies deployment preprocessing once.
     training["config"]["require_cached_labels"] = True
-    _write_yaml(output / "router.yaml", training)
-    train = yaml.safe_load(
-        (source / "experiments/real_labels/datasets/train.yaml").read_text()
+    gg.save_configuration(
+        gg.PrettyConfig(training), str(output / "router.yaml")
     )
-    val = yaml.safe_load(
-        (source / "experiments/real_labels/datasets/val.yaml").read_text()
-    )
+    templates = source / "experiments/real_labels/datasets"
+    train = gg.load_configuration(str(templates / "train.yaml"))
+    val = gg.load_configuration(str(templates / "val.yaml"))
     for data, split in ((train, "train"), (val, "val")):
         data.update(
             image_shape=[720, 768],
@@ -287,8 +280,8 @@ def prepare(
             dataset=str(output / "val.yaml"),
         ),
     )
-    _write_yaml(output / "train.yaml", train)
-    _write_yaml(output / "val.yaml", val)
+    gg.save_configuration(train, str(output / "train.yaml"))
+    gg.save_configuration(val, str(output / "val.yaml"))
     write_json(
         output / "provenance.json",
         dict(
@@ -586,7 +579,9 @@ def export_deployment(checkpoint: Path, output: Path) -> None:
     config["config"]["estimators_list_path"] = "library.yaml"
     config["config"]["require_cached_labels"] = False
     config["load_from"] = "checkpoint"
-    _write_yaml(output / "estimator.yaml", config)
+    gg.save_configuration(
+        gg.PrettyConfig(config), str(output / "estimator.yaml")
+    )
     write_json(
         output / "provenance.json",
         dict(
@@ -606,7 +601,7 @@ def export_deployment(checkpoint: Path, output: Path) -> None:
 def load_deployment(path: Path) -> dict:
     """Resolve a moved bundle's library and checkpoint relative to its YAML."""
     path = path.resolve()
-    config = yaml.safe_load(path.read_text())
+    config = dict(gg.load_configuration(str(path)))
     config["load_from"] = str((path.parent / config["load_from"]).resolve())
     config["config"]["estimators_list_path"] = str(
         (path.parent / config["config"]["estimators_list_path"]).resolve()
@@ -659,7 +654,7 @@ def main() -> None:
     for name in required[args.command]:
         if getattr(args, name) is None:
             parser.error(f"--{name} is required")
-    recipe = yaml.safe_load(args.config.read_text())
+    recipe = dict(gg.load_configuration(str(args.config)))
     if args.command == "audit":
         verify_library()
         print(json.dumps(audit_manifest(args.manifest)[1], indent=2))
