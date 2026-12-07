@@ -1,6 +1,10 @@
 # Search settings shared by the solver and experiment agent presets.
 budget: 500
 init_size: 40
+# How the initial points are drawn: lhs, a Latin hypercube, or grid_uniform,
+# every grid value of every parameter equally likely. grid_uniform with
+# init_size equal to budget is a random search.
+init_sampler: lhs
 candidate_pool_size: 5000
 novelty_k: 5
 gp_n_iter: 100

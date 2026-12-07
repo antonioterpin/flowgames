@@ -271,6 +271,36 @@ def test_a_campaign_measures_only_poses_the_foil_holds(
     )
 
 
+def test_a_random_search_measures_only_random_poses_the_foil_holds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Random-search settings reach the solver through the foil agent.
+
+    Every pose is a uniform draw from the command grid that the foil holds as
+    commanded; none is chosen by the model.
+    """
+    foil = {**_FOIL, "wall_limit_mm": 8.0}
+    env = _FakeEnv(episode_steps=2, max_episodes=8)
+    beacon = {
+        **_config(tmp_path)["beacon"],
+        "budget": 8,
+        "init_size": 8,
+        "init_sampler": "grid_uniform",
+    }
+
+    _launch(monkeypatch, env, _config(tmp_path, foil=foil, beacon=beacon))
+
+    trials = read_trials(tmp_path)
+    modes = [t.extra["acquisition_mode"] for t in trials]
+    assert modes == ["init"] * 8, f"Expected 8 random draws, got {modes}"
+    actions = np.array([foil_config.trial_action(t.params) for t in trials])
+    held = held_unchanged(ActuatorConfigKstx06Plus.from_config(foil), actions)
+    assert held.all(), (
+        "Every measured pose must be one the foil holds as commanded, "
+        f"got {actions[~held]}"
+    )
+
+
 def test_a_run_that_ends_early_keeps_what_was_measured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

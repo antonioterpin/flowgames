@@ -10,7 +10,7 @@ These three selectors compose independently:
 
 | Selector | Presets |
 |---|---|
-| `agent` | `beacon`, `ldmax_analysis`, `repeatability`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
+| `agent` | `beacon`, `random_search`, `ldmax_analysis`, `repeatability`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
 | `objective` | `mean_lift_to_drag`, `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
 | `action` | `scale`, `project`, `clip` |
 
@@ -308,6 +308,27 @@ Override settings with `agent.<name>=<value>`, including
 Device overrides such as `+foil.wall_limit_mm=<distance>` and
 `+load_cell.sampling_hz=<rate>` configure the receiving nodes.
 The run's `obs_polling_freq` sets the observation polling rate.
+
+### Random search
+
+`agent=random_search` measures poses as the novelty search does, but picks
+them without a model: every pose is a uniform draw from the same command
+grid, inside the soft wall and never repeated. It sets
+`agent.init_sampler=grid_uniform`, which draws every grid value of every
+control with equal probability, and makes `agent.init_size` follow
+`agent.budget`, so the Gaussian process is never fitted. Reset, devices,
+trial records and the boundary report are the novelty search's, so the two
+compare directly at the same budget:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=random_search agent.budget=500 +foil.wall_limit_mm=35
+```
+
+`agent.seed` selects the draws. The default `agent.init_sampler=lhs` keeps
+the novelty search's Latin-hypercube start. Snapped to the grid, a Latin
+hypercube draws the two end values of each control half as often as the
+others; `grid_uniform` draws them alike.
 
 With `storage.enabled=true`, `log.jsonl` records forces, observations and
 rewards. Boundary trials are under `artifacts/`; `boundary/*` scalar metrics in

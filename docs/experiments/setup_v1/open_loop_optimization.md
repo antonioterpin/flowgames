@@ -173,8 +173,12 @@ list; parameter and output dimensions are independent. Every configured
 output must be finite for a trial to enter the model. An incomplete trial
 is still recorded and counts toward the budget.
 
-The search starts with `init_size` Latin-hypercube points and evaluates up
-to `budget` points in total. Each subsequent iteration:
+The search starts with `init_size` points and evaluates up to `budget`
+points in total. `init_sampler` draws the start: `lhs`, a Latin hypercube
+snapped to the grid (the default), or `grid_uniform`, every grid value of
+every parameter equally likely. With `init_size` equal to `budget`,
+`grid_uniform` is a random search: no model is fitted. Each subsequent
+iteration:
 
 1. Fits a Gaussian process to the configured outputs.
 2. Samples the joint posterior over admissible, unmeasured candidates

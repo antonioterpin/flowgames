@@ -104,6 +104,9 @@ class BeaconNumerics:
 
 _NUMERICS = BeaconNumerics()
 
+# Latin hypercube, or independent uniform draws of each grid value.
+_INIT_SAMPLERS: frozenset[str] = frozenset({"lhs", "grid_uniform"})
+
 
 @dataclass
 class BeaconSolverConfig:
@@ -117,7 +120,11 @@ class BeaconSolverConfig:
             order defines the output coordinates of the model.
         artifacts_dir: Run directory containing the recorded trials.
         budget: Maximum number of evaluations, including the initial sample.
-        init_size: Number of initial Latin-hypercube evaluations.
+        init_size: Number of initial evaluations.
+        init_sampler: How the initial points are drawn: ``lhs``, a Latin
+            hypercube, or ``grid_uniform``, every grid value of every
+            parameter equally likely and independent. With ``init_size``
+            equal to ``budget``, ``grid_uniform`` is a random search.
         candidate_pool_size: Random grid points drawn per iteration.
         novelty_k: Nearest denoised outcomes used to compute novelty.
         gp_n_iter: Adam steps per Gaussian process fit.
@@ -133,6 +140,7 @@ class BeaconSolverConfig:
     artifacts_dir: Path
     budget: int = _DEFAULTS["budget"]
     init_size: int = _DEFAULTS["init_size"]
+    init_sampler: str = _DEFAULTS["init_sampler"]
     candidate_pool_size: int = _DEFAULTS["candidate_pool_size"]
     novelty_k: int = _DEFAULTS["novelty_k"]
     gp_n_iter: int = _DEFAULTS["gp_n_iter"]
@@ -149,8 +157,8 @@ class BeaconSolverConfig:
         Raises:
             ValueError: If output names are empty, invalid or repeated,
                 parameter bounds are empty or misaligned with the grid,
-                ``init_size`` is outside ``[2, budget]``, or a count or
-                rate is nonpositive.
+                ``init_size`` is outside ``[2, budget]``, ``init_sampler``
+                is unknown, or a count or rate is nonpositive.
         """
         if isinstance(self.numerics, dict):
             self.numerics = BeaconNumerics(**self.numerics)
@@ -169,6 +177,11 @@ class BeaconSolverConfig:
             raise ValueError("outputs must contain unique score names.")
         self._validate_grid()
         self._validate_counts()
+        if self.init_sampler not in _INIT_SAMPLERS:
+            raise ValueError(
+                f"init_sampler must be one of {sorted(_INIT_SAMPLERS)}, "
+                f"got {self.init_sampler!r}."
+            )
         if not np.isfinite(self.gp_lr) or self.gp_lr <= 0:
             raise ValueError(
                 f"gp_lr must be finite and positive, got {self.gp_lr}."
@@ -1031,7 +1044,11 @@ class BeaconSolver:
         return np.unique(candidates, axis=0) if len(candidates) else candidates
 
     def _start(self) -> np.ndarray:
-        """Generate distinct admissible points using a Latin hypercube.
+        """Generate distinct admissible initial points.
+
+        A Latin hypercube, snapped to the grid, or, with ``grid_uniform``,
+        independent draws of each parameter's grid values, as the candidate
+        pool draws them.
 
         Returns:
             Initial points, shape ``(init_size, n_params)``.
@@ -1044,11 +1061,18 @@ class BeaconSolver:
         kept: list[np.ndarray] = []
         seen: set[tuple[int, ...]] = set()
         for attempt in range(cfg.numerics.lhs_max_attempts):
-            lhs = LatinHypercube(
-                d=len(self.names), rng=np.random.default_rng(cfg.seed + attempt)
-            )
-            raw = scale(lhs.random(n=cfg.init_size), self.lows, self.highs)
-            points = self._snap(raw)
+            rng = np.random.default_rng(cfg.seed + attempt)
+            if cfg.init_sampler == "grid_uniform":
+                points = np.column_stack(
+                    [
+                        rng.choice(grid, size=cfg.init_size)
+                        for grid in self.grids
+                    ]
+                )
+            else:
+                lhs = LatinHypercube(d=len(self.names), rng=rng)
+                raw = scale(lhs.random(n=cfg.init_size), self.lows, self.highs)
+                points = self._snap(raw)
             for point, ok in zip(points, self._admit(points)):
                 key = self._key(point)
                 if ok and key not in seen:
