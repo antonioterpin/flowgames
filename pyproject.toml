@@ -123,6 +123,9 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
+# FlowGym 0.2.1 lacks anti-aliased DIS pyramid downsampling
+# (antonioterpin/flowgym#105). Drop this pin once a release includes ca11f751.
+flow-gym-suite = { git = "https://github.com/antonioterpin/flowgym.git", rev = "ca11f751219eb5548ef7d5d07f6c28ef18a3526e" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]
