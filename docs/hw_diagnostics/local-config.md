@@ -183,6 +183,9 @@ Component doc: [vision](vision.md).
 | --- | --- |
 | `camera_optolution.camera_config.laser_port` | Serial port of the PIV laser |
 | `camera_optolution.camera_config.homography` | Image-rectification matrix from the AprilTag camera calibration |
+| `camera_optolution.camera_config.camera_id` | Model or serial of the PIV camera when several Basler cameras are attached (unset: the first one listed) |
+| `camera_optolution.camera_config.gain` | Camera gain in dB, fixed with auto gain off (unset: the camera keeps its current gain); a value outside the camera's range refuses to start |
+| `camera_optolution.camera_config.illumination` | `led` when an LED on the camera's Line1/Line2 replaces the laser (with `triggered_mode: false`); see [vision](vision.md#led-in-place-of-the-laser) |
 
 The laser port is normally resolved at launch (the dashboard sets
 `detect_port: true`; the vision diagnostic takes `--detect-port`). To pin it

@@ -352,15 +352,22 @@ def main() -> None:
     # Each mode only needs the local keys it actually consumes: the laser port
     # is resolvable at runtime with --detect-port, and only --flow (a PIV
     # measurement) depends on the calibration homography.
+    # A camera-fired LED has no laser port to require or detect.
+    led = (
+        load_local_config("camera_optolution", path=args.config)[
+            "camera_config"
+        ].get("illumination")
+        == "led"
+    )
     require = []
-    if not args.detect_port:
+    if not args.detect_port and not led:
         require.append("camera_config.laser_port")
     if args.flow:
         require.append("camera_config.homography")
     config = load_local_config(
         "camera_optolution", path=args.config, require=require
     )
-    if args.detect_port:
+    if args.detect_port and not led:
         detect_laser_port(config)
 
     if args.stop:
