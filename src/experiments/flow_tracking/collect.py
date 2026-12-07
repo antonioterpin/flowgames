@@ -16,10 +16,19 @@ from typing import Any
 import goggles as gg
 import numpy as np
 
+from experiments.shared.motor_layout import build_motor_layout
+from flowgames.vision.utils import rectify_image
+
 from ._storage import RecordingWriter
 
 CONFIG = Path(__file__).with_name("configs") / "collection.yaml"
 FIELDS = ["frame1", "frame2", "label", "split"]
+MOTOR_LAYOUT = build_motor_layout(
+    cylinder_ids=[3, 4, 5],
+    cylinder_max_rpm=150,
+    prop_ids=[8, 20],
+    prop_speeds_rpm=[-200, 200],
+)
 
 
 def read_config(path: Path = CONFIG) -> dict[str, Any]:
@@ -51,13 +60,10 @@ def motor_command(setting: dict, config: dict) -> list[float]:
             strict=True,
         )
     )
-    if set(mapping) != {3, 4, 5} or list(config["motor_ids"]) != [
-        3,
-        4,
-        5,
-        8,
-        20,
-    ]:
+    if (
+        set(mapping) != {3, 4, 5}
+        or list(config["motor_ids"]) != MOTOR_LAYOUT.motor_ids
+    ):
         raise ValueError(
             "Expected cylinder motor order [3,4,5] and propellers [8,20]."
         )
@@ -355,8 +361,6 @@ def _validate_pairing(
     homography: np.ndarray | None,
     output_shape: tuple[int, int],
 ) -> tuple[np.ndarray, list[dict]]:
-    import cv2  # noqa: PLC0415 - image operations only
-
     count = len(frames)
     phases = []
     starts = np.linspace(0, count - 8, 5, dtype=int)
@@ -365,7 +369,7 @@ def _validate_pairing(
         if homography is not None:
             window = np.stack(
                 [
-                    cv2.warpPerspective(frame, homography, output_shape[::-1])
+                    rectify_image(frame, homography, output_shape[::-1])
                     for frame in window
                 ]
             )
@@ -445,8 +449,6 @@ def export_record(
     archive: Path, camera_config: dict, record: dict, config: dict, output: Path
 ) -> dict:
     """Keep sensor and rectified PNGs; pair only rectified frames."""
-    import cv2  # noqa: PLC0415 - image operations only
-
     if Path(record["record_id"]).name != record["record_id"]:
         raise ValueError("Recording ID must be a single directory name.")
     folder = output / "recordings" / record["record_id"]
@@ -463,9 +465,7 @@ def export_record(
         metadata = []
         with RecordingWriter(folder) as writer:
             for index, raw in enumerate(data["frames"]):
-                corrected = cv2.warpPerspective(
-                    raw, homography, output_shape[::-1]
-                )
+                corrected = rectify_image(raw, homography, output_shape[::-1])
                 frame_metadata = dict(
                     index=index,
                     block_id=int(data["block_ids"][index]),
@@ -525,8 +525,9 @@ def write_manifest(output: Path) -> Path:
 
 def _stop_cylinders(motors: Any, config: dict) -> None:
     """Zero cylinders while retaining the two circulation setpoints."""
-    command = [0, 0, 0, *(rpm / 200 for rpm in config["propeller_rpm"])]
-    motors.apply(dict(zip(config["motor_ids"], command, strict=True)))
+    motors.apply(
+        dict(zip(config["motor_ids"], MOTOR_LAYOUT.reset_baseline, strict=True))
+    )
 
 
 def _sample_feedback(motors: Any, command: list, config: dict) -> dict:
@@ -572,7 +573,7 @@ def _capture_record(
             dict(
                 zip(
                     config["motor_ids"],
-                    np.asarray(command) / [150, 150, 150, 200, 200],
+                    np.asarray(command) / MOTOR_LAYOUT.max_actuation_speed,
                     strict=True,
                 )
             )
@@ -642,8 +643,8 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
     from experiments.shared.composition import (  # noqa: PLC0415 - operation only
         load_shared_config,
     )
-    from flowgames.actuation.myactuator.config import (  # noqa: PLC0415 - operation only
-        ActuatorConfigMyActuator,
+    from flowgames.actuation.factory import (  # noqa: PLC0415 - operation only
+        get_actuator_config_from_dict,
     )
     from flowgames.actuation.myactuator.hw.actuator import (  # noqa: PLC0415 - operation only
         ActuatorMyActuator,
@@ -658,6 +659,8 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
     motor_values = load_shared_config("myactuator")
     if motor_values.get("actuation_mode") != "speed":
         raise ValueError("Collection requires speed actuation mode.")
+    if motor_values.get("actuator_model") != "MyActuator":
+        raise ValueError("Collection requires the MyActuator model.")
     camera_values = load_shared_config("camera_optolution")["camera_config"]
     geometry = {
         key: camera_values.get(key)
@@ -691,14 +694,12 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
 
     previous_signal = signal.signal(signal.SIGTERM, interrupted)
     try:
-        motor_values.pop("sampling_hz", None)
-        motor_values.pop("publish_feedback", None)
         motor_values.update(
             motor_ids=config["motor_ids"],
-            max_actuation_speed=[150, 150, 150, 200, 200],
+            max_actuation_speed=MOTOR_LAYOUT.max_actuation_speed,
             feedback_motor_ids=config["motor_ids"],
         )
-        motors = ActuatorMyActuator(ActuatorConfigMyActuator(**motor_values))
+        motors = ActuatorMyActuator(get_actuator_config_from_dict(motor_values))
         camera = OptolutionCamera(TriggeredCameraConfig(**camera_values))
         camera.start()
         for record in records:
