@@ -236,6 +236,9 @@ def test_prepare_uses_builder_and_preprocesses_only_once(
     training = yaml.safe_load((output / "router.yaml").read_text())
     dataset = yaml.safe_load((output / "train.yaml").read_text())
     assert (
+        training["config"]["require_cached_labels"] is True
+    ), "Training requires cached expert labels"
+    assert (
         training["config"]["preprocess"] == []
     ), "Builder already applies deployment preprocessing"
     assert (
@@ -375,7 +378,6 @@ def test_training_uses_upstream_entrypoint_without_custom_optimizer(
 ):
     """The train command only delegates to the pinned supervised trainer."""
     calls = []
-    monkeypatch.setattr(art_of_piv, "audit_dataset", lambda _: {})
     monkeypatch.setattr(
         art_of_piv, "_run_source", lambda *args: calls.append(args)
     )
@@ -384,13 +386,14 @@ def test_training_uses_upstream_entrypoint_without_custom_optimizer(
         tmp_path / "source",
         yaml.safe_load(art_of_piv.CONFIG.read_text()),
     )
-    assert calls[-1][2][:3] == [
+    assert len(calls) == 1, "Training launches only the supervised trainer"
+    assert calls[0][2][:3] == [
         "src/main.py",
         "--mode",
         "train-supervised",
     ], "Optimization stays upstream"
     assert (
-        "--out-dir" not in calls[-1][2]
+        "--out-dir" not in calls[0][2]
     ), "Output is declared in the upstream model configuration"
 
 
@@ -517,22 +520,15 @@ def test_export_preserves_pixels_and_only_pairs_rectified_frames(
     ), "Training consumes rectified PNGs"
 
 
-@pytest.mark.parametrize("failure_at", [1, 2])
-def test_failed_external_training_stops_workflow(
-    tmp_path, monkeypatch, failure_at
-):
-    """Failed audits and trainers propagate instead of reporting success."""
-    calls = []
+def test_failed_external_training_stops_workflow(tmp_path, monkeypatch):
+    """Propagate failures from the supervised trainer."""
 
     def fail(*args):
-        calls.append(args)
-        if len(calls) == failure_at:
-            raise art_of_piv.subprocess.CalledProcessError(1, args[2])
+        raise art_of_piv.subprocess.CalledProcessError(1, args[2])
 
     monkeypatch.setattr(art_of_piv, "_run_source", fail)
     with pytest.raises(art_of_piv.subprocess.CalledProcessError):
         art_of_piv.train(tmp_path, tmp_path, {})
-    assert len(calls) == failure_at, "No command follows the failing command"
 
 
 def test_predictions_resolve_relative_to_export(tmp_path, monkeypatch):

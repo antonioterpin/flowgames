@@ -194,7 +194,6 @@ def _run_source(
         WANDB_MODE="offline",
         XLA_PYTHON_CLIENT_PREALLOCATE="false",
         UV_PROJECT_ENVIRONMENT=str(workspace.resolve() / ".flowgym-env"),
-        PYTHONPATH=str(Path(__file__).resolve().parents[2]),
     )
     subprocess.run(command, cwd=source.resolve(), env=environment, check=True)
 
@@ -314,81 +313,8 @@ def prepare(
     )
 
 
-def audit_dataset(workspace: Path) -> dict:
-    """Check all MAT paths and label caches; sample image values."""
-    import scipy.io  # noqa: PLC0415 - initialize only for this operation
-    from flowgym.flow.art_of_piv.estimator import (  # noqa: PLC0415 - operation only
-        ArtOfPIVEstimator,
-    )
-
-    rows, summary = audit_manifest(workspace / "pairs.csv")
-    router = ArtOfPIVEstimator(
-        router_config={
-            "encoder": {"features_list": [1]},
-            "head": {"hidden_dims": [1]},
-        },
-        estimators_list_path=str(workspace / "library.yaml"),
-        image_shape=(1, 64, 64),
-        require_cached_labels=True,
-    )
-    router.preload_caches(str(workspace / "dataset/cache"))
-    # FlowGym has no public API for inspecting categorical cache contents.
-    entries = router._unified_epe_index
-    if len(entries) != len(rows):
-        raise ValueError("Label cache does not cover exactly the manifest.")
-    for index, row in enumerate(rows):
-        name = f"{index:06d}_{Path(row['frame1']).stem}.mat"
-        path = workspace / "dataset" / row["split"] / name
-        if not path.is_file():
-            raise FileNotFoundError(path)
-        key = int(hashlib.md5(name.encode()).hexdigest()[:16], 16)
-        costs, mask = entries[key]
-        if not np.array_equal(
-            costs, np.arange(2) != row["label"]
-        ) or not np.all(mask):
-            raise ValueError(
-                "Cache values are not the declared categorical labels."
-            )
-        if index % 500 == 0 or index == len(rows) - 1:
-            pair = scipy.io.loadmat(path)
-            for key in ("I0", "I1"):
-                image = pair[key]
-                if (
-                    image.shape != (720, 768)
-                    or image.dtype != np.float32
-                    or not np.isfinite(image).all()
-                    or image.min() < 0
-                    or image.max() > 255.001
-                ):
-                    raise ValueError(
-                        "Dataset image differs from deployment input."
-                    )
-            if pair["V"].shape != (720, 768, 2) or np.any(pair["V"]):
-                raise ValueError(
-                    "Expected placeholder zero flow, not velocity supervision."
-                )
-    for split in summary["counts"]:
-        if len(list((workspace / "dataset" / split).glob("*.mat"))) != sum(
-            summary["counts"][split]
-        ):
-            raise ValueError("Dataset contains unexpected MAT files.")
-    return summary
-
-
 def train(workspace: Path, source: Path, recipe: dict) -> None:
     """Invoke supervised training; FlowGym owns optimization and validation."""
-    _run_source(
-        source,
-        recipe,
-        [
-            "-m",
-            "experiments.flow_tracking.art_of_piv",
-            "audit-dataset",
-            "--workspace",
-            str(workspace.resolve()),
-        ],
-        workspace,
-    )
     _run_source(
         source,
         recipe,
@@ -618,7 +544,6 @@ def main() -> None:
         choices=[
             "audit",
             "prepare",
-            "audit-dataset",
             "train",
             "evaluate",
             "select",
@@ -645,7 +570,6 @@ def main() -> None:
     required = {
         "audit": ["manifest"],
         "prepare": ["manifest", "output", "source"],
-        "audit-dataset": ["workspace"],
         "train": ["workspace", "source"],
         "evaluate": ["manifest", "checkpoint", "output"],
         "select": ["checkpoint"],
@@ -666,22 +590,6 @@ def main() -> None:
             recipe,
             workers=args.workers,
         )
-    elif args.command == "audit-dataset":
-        if args.source is not None:
-            _run_source(
-                args.source,
-                recipe,
-                [
-                    "-m",
-                    "experiments.flow_tracking.art_of_piv",
-                    "audit-dataset",
-                    "--workspace",
-                    str(args.workspace.resolve()),
-                ],
-                args.workspace,
-            )
-        else:
-            print(json.dumps(audit_dataset(args.workspace), indent=2))
     elif args.command == "train":
         train(args.workspace, args.source, recipe)
     elif args.command == "evaluate":

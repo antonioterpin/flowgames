@@ -101,8 +101,6 @@ access. CPU execution is supported when CUDA is unavailable.
 ```bash
 python -m experiments.flow_tracking.art_of_piv prepare \
   --manifest "$MANIFEST" --source "$FLOWGYM_SOURCE" --output "$WORKSPACE"
-python -m experiments.flow_tracking.art_of_piv audit-dataset \
-  --workspace "$WORKSPACE" --source "$FLOWGYM_SOURCE"
 python -m experiments.flow_tracking.art_of_piv train \
   --workspace "$WORKSPACE" --source "$FLOWGYM_SOURCE"
 ```
@@ -116,10 +114,8 @@ pairs remain reserved for evaluation.
 
 Defaults are seed 0, batch size 16, 3000 updates, Adam learning rate 0.001,
 validation and saving every 500 steps, and photometric augmentation from the
-recipe. The train command audits the dataset in the pinned source environment
-first. Use `--source` for dataset audits because the cache format can differ
-from the installed runtime package. Re-prepare after moving a workspace or its
-inputs: upstream recipes contain resolved absolute paths.
+recipe. Training requires cached expert labels. Re-prepare after moving a
+workspace or its inputs because the generated recipes contain absolute paths.
 
 ## Checkpoint selection, evaluation, and deployment
 
