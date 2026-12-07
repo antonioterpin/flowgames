@@ -9,15 +9,19 @@ from typing import Any
 import numpy as np
 
 from experiments.foil_control.setup_v1.configs.network import Topics
+from experiments.shared.force_metrics import lift_to_drag
 from experiments.shared.observations import resolve_observation_names
 
 DEFAULT_OBSERVATIONS = ("joint_angles", "forces")
+# Inputs computed from the load cell's (lift, drag) reading.
+FORCE_DERIVED = frozenset({"lift", "drag", "lift_to_drag"})
 OBSERVATION_KEYS = {
     "joint_angles": Topics.FOIL_JOINT_ANGLES,
     "forces": Topics.LOADCELL_FORCES,
     "force_mean": Topics.FORCE_MEAN,
     "lift": "loadcell.lift",
     "drag": "loadcell.drag",
+    "lift_to_drag": "loadcell.lift_to_drag",
     "flow": Topics.VISION_FLOW,
     "episode_time": "episode.time",
     "previous_action": "agent.previous_action",
@@ -40,7 +44,7 @@ class FoilObservations:
             dict.fromkeys(
                 (
                     Topics.LOADCELL_FORCES
-                    if name in {"lift", "drag"}
+                    if name in FORCE_DERIVED
                     else OBSERVATION_KEYS[name]
                 )
                 for name in self.names
@@ -58,6 +62,7 @@ class FoilObservations:
             "force_mean": (3,),
             "lift": (1,),
             "drag": (1,),
+            "lift_to_drag": (1,),
             "flow": self.flow_shape,
             "episode_time": (1,),
             "previous_action": (7,),
@@ -85,6 +90,12 @@ class FoilObservations:
                 value = np.asarray(sensors[Topics.LOADCELL_FORCES])[
                     index : index + 1
                 ]
+            elif name == "lift_to_drag":
+                # The per-step L/D reward's ratio, drag floored at 1 mN.
+                lift, drag = np.asarray(sensors[Topics.LOADCELL_FORCES])
+                value = np.array(
+                    [lift_to_drag(float(lift), float(drag))], dtype=np.float32
+                )
             else:
                 value = sensors[key]
             result[key] = value
