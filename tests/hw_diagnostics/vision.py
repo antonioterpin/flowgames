@@ -5,6 +5,7 @@ Modes:
               (lightweight, cv2-only -- good for focusing).
   --flow    : live flow + seeding dashboard via ImagePublisher; overwrites a
               labeled composite in results/ for headless/remote viewing.
+  --preview : compare rectified and preprocessed images in a browser.
   --stop    : stop the laser and exit.
 
 Use --detect-port to auto-detect the laser (Silicon Labs CP2104) regardless of
@@ -32,10 +33,14 @@ import os
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
+import threading
 import time
+from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import cv2
 import goggles as gg
 import numpy as np
 from tinyros import TinyNetworkConfig
@@ -53,6 +58,9 @@ from tests.hw_diagnostics._harness import (
     load_local_config,
     save_gray,
 )
+
+if TYPE_CHECKING:
+    from flask import Flask
 
 try:  # matplotlib only needed for --flow / --visualize (the `dev` extra)
     import matplotlib
@@ -124,15 +132,18 @@ def run_stop(config: dict[str, Any]) -> None:
     logger.info("Laser stopped.")
 
 
-def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
-    """Grab image pairs with the laser on; optionally store frames to disk."""
-    # The camera owns its laser: creating it and calling start() resolves the
-    # port, opens it, and enables illumination.
+def _camera_config(config: dict[str, Any]) -> TriggeredCameraConfig:
+    """Resolve the hardware camera settings for direct acquisition."""
     camera_config = get_camera_config_from_dict(config["camera_config"])
     assert isinstance(
         camera_config, TriggeredCameraConfig
     ), "OptolutionCamera requires a TriggeredCameraConfig."
-    camera = OptolutionCamera(config=camera_config)
+    return camera_config
+
+
+def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
+    """Grab image pairs with the laser on; optionally store frames to disk."""
+    camera = OptolutionCamera(config=_camera_config(config))
 
     # close() is what disarms the laser, so it must run on every exit path:
     # grab_image raises on a pylon timeout (and when the camera stops
@@ -313,17 +324,320 @@ def run_flow(config: dict[str, Any]) -> None:
         gg.finish()
 
 
+def load_preprocess(
+    path: Path,
+) -> tuple[Callable[[np.ndarray], np.ndarray], str]:
+    """Build configured image transforms on CPU, without an estimator."""
+    import jax  # noqa: PLC0415 - only the preview path needs JAX here
+
+    config = gg.load_configuration(str(path))
+    inner = config.get("config", {})
+    if not isinstance(inner, dict):
+        raise ValueError("Estimator config must contain a config mapping.")
+    steps = inner.get("preprocess", [])
+    if not isinstance(steps, list) or any(
+        not isinstance(step, dict) or "name" not in step for step in steps
+    ):
+        raise ValueError("config.preprocess must be a list of named stages.")
+    cpu = jax.devices("cpu")[0]
+    with jax.default_device(cpu):
+        # Transform defaults must initialize on CPU, including during import.
+        from flowgym.common.preprocess import (  # noqa: PLC0415
+            build_preprocessing_steps,
+        )
+
+        transforms = build_preprocessing_steps(steps)
+    pipeline = (
+        " -> ".join(
+            step["name"]
+            + "("
+            + ", ".join(
+                f"{key}={value}" for key, value in step.items() if key != "name"
+            )
+            + ")"
+            for step in steps
+        )
+        or "none"
+    )
+
+    def process(rectified: np.ndarray) -> np.ndarray:
+        with jax.default_device(cpu):
+            data = jax.numpy.asarray(rectified, dtype=jax.numpy.float32)[None]
+            for transform in transforms:
+                data = transform(data)
+            output = np.asarray(data[0])
+        if output.ndim != 2 or not output.size or not np.isfinite(output).all():
+            raise ValueError(
+                "Preprocessing must return a finite grayscale image."
+            )
+        return output
+
+    return process, "homography -> " + pipeline
+
+
+def image_for_display(data: np.ndarray, gain: float = 1.0) -> np.ndarray:
+    """Map pixels to display bytes without changing processing values."""
+    img = np.asarray(data, dtype=np.float32)
+    return np.clip(np.rint(img * gain), 0, 255).astype(np.uint8)
+
+
+def encode_png(array: np.ndarray) -> bytes:
+    """Encode one preview image, rejecting failed writes."""
+    success, buffer = cv2.imencode(".png", array)
+    if not success:
+        raise RuntimeError("Could not encode preview PNG.")
+    return buffer.tobytes()
+
+
+def statistics(data: np.ndarray) -> dict[str, Any]:
+    """Summarize unscaled pixel values."""
+    return {
+        "shape": list(data.shape),
+        "mean": round(float(np.mean(data)), 3),
+        "positive_pct": round(float(100 * np.mean(data > 0)), 3),
+        "p99": round(float(np.percentile(data, 99)), 3),
+        "max": round(float(np.max(data)), 3),
+    }
+
+
+def histogram_png(rectified: np.ndarray, processed: np.ndarray) -> bytes:
+    """Draw separate log-count intensity curves on a common pixel scale."""
+    width, height = 850, 270
+    canvas = np.full((height, width, 3), 245, np.uint8)
+    axes_x, axes_y = 48, 225
+    plot_w, plot_h = 780, 183
+    cv2.rectangle(
+        canvas,
+        (axes_x, axes_y - plot_h),
+        (axes_x + plot_w, axes_y),
+        (150, 150, 150),
+        1,
+    )
+    for label, image, color in (
+        ("RECTIFIED", rectified, (220, 120, 30)),
+        ("PREPROCESSED", processed, (30, 100, 205)),
+    ):
+        buckets = np.bincount(
+            np.clip(np.rint(image), 0, 255).astype(np.uint8).ravel(),
+            minlength=256,
+        )
+        values = np.log1p(buckets.astype(float))
+        scale = max(1.0, float(values.max()))
+        # Individual histogram axes on same normalized log-count height.
+        coords = np.stack(
+            (
+                axes_x + np.arange(256) * (plot_w / 255.0),
+                axes_y - np.rint(values / scale * plot_h),
+            ),
+            axis=1,
+        ).astype(np.int32)
+        cv2.polylines(canvas, [coords], False, color, 2, lineType=cv2.LINE_AA)
+        cv2.putText(
+            canvas,
+            label,
+            (430 if label == "RECTIFIED" else 570, 24),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.45,
+            color,
+            1,
+            cv2.LINE_AA,
+        )
+    for text, position, size in [
+        ("0", (axes_x - 5, 245), 0.45),
+        ("255", (axes_x + plot_w - 27, 245), 0.45),
+        ("Intensity (0-255), log counts / image", (48, 18), 0.52),
+    ]:
+        cv2.putText(
+            canvas,
+            text,
+            position,
+            cv2.FONT_HERSHEY_SIMPLEX,
+            size,
+            (40, 40, 40),
+            1,
+        )
+    return encode_png(canvas)
+
+
+class PreviewState:
+    """Share frame results between acquisition and browser requests."""
+
+    def __init__(
+        self,
+        output_dir: Path,
+        reference: Path | None,
+        gain: float,
+        pipeline: str,
+    ) -> None:
+        """Initialize storage, display settings, and the optional reference."""
+        self.lock = threading.Lock()
+        self.images: dict[str, bytes] = {}
+        self.stats: dict[str, Any] = {"frames": 0, "dropped_frames": 0}
+        self.latest: tuple[np.ndarray, np.ndarray] | None = None
+        self.output_dir, self.gain, self.pipeline = output_dir, gain, pipeline
+        if reference is not None:
+            original = cv2.imread(str(reference), cv2.IMREAD_UNCHANGED)
+            if original is None or original.ndim != 2:
+                raise ValueError("Reference must be a grayscale image file.")
+            self.images["reference"] = encode_png(
+                image_for_display(original, gain)
+            )
+
+    def update(self, rectified: np.ndarray, processed: np.ndarray) -> None:
+        """Publish a complete preview without holding locks during encoding."""
+        images = {
+            "rectified": encode_png(image_for_display(rectified, self.gain)),
+            "processed": encode_png(image_for_display(processed, self.gain)),
+            "hist": histogram_png(rectified, processed),
+        }
+        stats = {
+            "rectified": statistics(rectified),
+            "processed": statistics(processed),
+        }
+        with self.lock:
+            self.images.update(images)
+            self.stats.update(stats, frames=self.stats["frames"] + 1)
+            self.latest = (rectified, processed)
+
+    def save(self) -> str:
+        """Save original pixels and a display image; report failed writes."""
+        with self.lock:
+            latest = self.latest
+        if latest is None:
+            return "No frame received yet."
+        rectified, processed = latest
+        prefix = self.output_dir / datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        self.output_dir.mkdir(parents=True, exist_ok=True)
+        for suffix, image in [
+            ("rectified", rectified),
+            ("preprocessed_display", image_for_display(processed)),
+        ]:
+            if not cv2.imwrite(f"{prefix}_{suffix}.png", image):
+                raise OSError("Could not save snapshot image.")
+        np.save(f"{prefix}_preprocessed.npy", processed)
+        return str(prefix)
+
+
+def create_preview_app(state: PreviewState) -> Flask:
+    """Serve the preview, snapshots, and statistics using shared frame state."""
+    from flask import (  # noqa: PLC0415 - only preview serves HTTP
+        Flask,
+        Response,
+        abort,
+        jsonify,
+        render_template,
+    )
+
+    app = Flask(__name__)
+
+    @app.after_request
+    def headers(response: Response) -> Response:
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.get("/")
+    def home() -> str:
+        return render_template(
+            "vision_preview.html",
+            gain=state.gain,
+            pipeline=state.pipeline,
+            reference="reference" in state.images,
+        )
+
+    @app.get("/stats.json")
+    def stats() -> Response:
+        with state.lock:
+            return jsonify(state.stats)
+
+    @app.get("/<name>.png")
+    def image(name: str) -> Response:
+        if name not in {"rectified", "processed", "hist", "reference"}:
+            abort(404)
+        with state.lock:
+            data = state.images.get(name)
+        if data is None:
+            abort(503, "Waiting for frames")
+        return Response(data, mimetype="image/png")
+
+    @app.post("/snapshot")
+    def snapshot() -> str:
+        return state.save()
+
+    return app
+
+
+def run_preview(config: dict[str, Any], args: argparse.Namespace) -> None:
+    """Serve a comparison of rectified and preprocessed camera frames."""
+    from werkzeug.serving import make_server  # noqa: PLC0415 - preview only
+
+    settings = _camera_config(config)
+    if not settings.triggered_mode or settings.pixel_format != "Mono8":
+        raise ValueError("Preview requires triggered Mono8 acquisition.")
+    homography = np.asarray(settings.homography, dtype=np.float64)
+    if homography.shape != (3, 3) or not np.isfinite(homography).all():
+        raise ValueError("Preview requires a finite 3x3 camera homography.")
+    height = settings.rectified_height or settings.image_height
+    width = settings.rectified_width or settings.image_width
+    if height is None or width is None:
+        raise ValueError("Preview requires configured image dimensions.")
+    process, pipeline = load_preprocess(args.estimator_config)
+    process(np.zeros((height, width), dtype=np.uint8))
+    state = PreviewState(
+        args.output_dir, args.reference, args.display_gain, pipeline
+    )
+
+    if args.host not in ("127.0.0.1", "localhost", "::1"):
+        logger.warning("Preview has no authentication. Prefer loopback.")
+    with make_server(
+        args.host, args.port, create_preview_app(state), threaded=True
+    ) as server:
+        threading.Thread(
+            target=server.serve_forever, name="vision-preview-http", daemon=True
+        ).start()
+        try:
+            logger.info(f"Preview: http://{args.host}:{server.server_port}")
+            logger.info(f"Preprocess: {pipeline}")
+            with gg.GracefulShutdown() as shutdown:
+                camera = OptolutionCamera(config=settings)
+                try:
+                    camera.start()
+                    next_preview = 0.0
+                    while not shutdown.stop:
+                        image = camera.grab_image()
+                        if image is None:
+                            with state.lock:
+                                state.stats["dropped_frames"] += 1
+                            logger.warning("Camera did not deliver a frame.")
+                            continue
+                        now = time.perf_counter()
+                        if now >= next_preview:
+                            state.update(image, process(image))
+                            next_preview = now + 0.25
+                finally:
+                    logger.info("Shutting down PIV system.")
+                    camera.close()
+        finally:
+            server.shutdown()
+
+
 def main() -> None:
     """Parse arguments and dispatch to the selected camera mode."""
     parser = argparse.ArgumentParser(
         description="Camera (Basler) + laser PIV diagnostic."
     )
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--preview",
+        action="store_true",
+        help="Preview preprocessing in a browser.",
+    )
+    modes.add_argument(
         "--flow",
         action="store_true",
         help="Run the live flow + seeding dashboard (saves to results/).",
     )
-    parser.add_argument(
+    modes.add_argument(
         "--stop", action="store_true", help="Stop the laser and exit."
     )
     parser.add_argument(
@@ -343,19 +657,43 @@ def main() -> None:
         action="store_true",
         help="Auto-detect the laser serial port (overrides config).",
     )
+    preview_args = parser.add_argument_group("preview options")
+    preview_args.add_argument(
+        "--estimator-config",
+        type=Path,
+        help="Estimator YAML with config.preprocess",
+    )
+    preview_args.add_argument("--host", default="127.0.0.1")
+    preview_args.add_argument("--port", type=int, default=8797)
+    preview_args.add_argument(
+        "--reference", type=Path, help="Grayscale reference PNG"
+    )
+    preview_args.add_argument("--display-gain", type=float, default=1.0)
+    preview_args.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("results/piv_live_filter_preview"),
+    )
     args = parser.parse_args()
+    if args.preview:
+        if args.estimator_config is None:
+            parser.error("--preview requires --estimator-config.")
+        if not 0 < args.display_gain <= 64 or not 0 <= args.port <= 65535:
+            parser.error(
+                "Require display gain in (0, 64] and port in [0, 65535]."
+            )
 
     attach_console()
     # Register for post-crash recovery (`python -m flowgames.pids`);
     # the atexit hook removes the record on every clean exit.
     track_current_process("diag:vision")
     # Each mode only needs the local keys it actually consumes: the laser port
-    # is resolvable at runtime with --detect-port, and only --flow (a PIV
-    # measurement) depends on the calibration homography.
+    # is resolvable at runtime with --detect-port. Flow and preview use the
+    # calibrated output grid.
     require = []
     if not args.detect_port:
         require.append("camera_config.laser_port")
-    if args.flow:
+    if args.flow or args.preview:
         require.append("camera_config.homography")
     config = load_local_config(
         "camera_optolution", path=args.config, require=require
@@ -367,6 +705,8 @@ def main() -> None:
         run_stop(config)
     elif args.flow:
         run_flow(config)
+    elif args.preview:
+        run_preview(config, args)
     else:
         run_grab(config, args)
 
