@@ -1,0 +1,33 @@
+{
+  "repetitions": 5,
+  "updates": 5,
+  "budget_ms": 2,
+  "pool_size": 50,
+  "maximum_library_size": 10,
+  "validation_period_s": 10,
+  "validation_duration_s": 2,
+  "validation_gap_s": 0.2,
+  "training_steps": 1500,
+  "warm_start_selector": true,
+  "require_validation_improvement": true,
+  "training_seed_start": 100,
+  "methods": [
+    "fixed",
+    "art"
+  ],
+  "initial_singleton": true,
+  "library_update": "greedy_reselect",
+  "error_normalization": "target_displacement",
+  "validation_unit": "frames",
+  "training_seeds": [
+    0
+  ],
+  "collection_workers": 1,
+  "gpu_ids": [
+    0
+  ],
+  "rollout_seed_policy": "unique_sequential",
+  "rollout_seed_start": 0,
+  "reuse_identical_fixed_evaluations": false,
+  "evaluation_recording_stride": 200
+}

@@ -2,16 +2,17 @@
 
 # -- Conversion of GitHub alerts ----------------------------------------------
 import re
+from typing import Any
 
 _GITHUB_ALERT_RE = re.compile(
     r"(?m)^> \[!(NOTE|WARNING)\]\n((?:^>.*(?:\n|$))+)"
 )
 
 
-def _convert_github_alerts(app, docname, source):
+def _convert_github_alerts(app: Any, docname: str, source: list[str]) -> None:
     """Convert GitHub-style alerts in Markdown files to Sphinx admonitions."""
 
-    def replace(match):
+    def replace(match: re.Match[str]) -> str:
         """Replace a GitHub alert with a Sphinx admonition."""
         kind = match.group(1).lower()
         body = match.group(2)
@@ -46,7 +47,7 @@ def _convert_github_alerts(app, docname, source):
     source[0] = _GITHUB_ALERT_RE.sub(replace, source[0])
 
 
-def setup(app):
+def setup(app: Any) -> None:
     """Sphinx extension for github alerts.
 
     This extension converts GitHub-style alerts in

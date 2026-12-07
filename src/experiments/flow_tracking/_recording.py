@@ -9,8 +9,10 @@ import threading
 import time
 from array import array
 from bisect import bisect_right
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ruamel.yaml import YAML
 
@@ -71,7 +73,7 @@ def plot_rows(rows: list) -> list:
 class RunIndex:
     """Index appended log data only when a report is requested."""
 
-    def __init__(self, run: Path):
+    def __init__(self, run: Path) -> None:
         self.run = run.resolve()
         self.log = self.run / "log.jsonl"
         self.lock = threading.RLock()
@@ -168,14 +170,16 @@ class RunIndex:
                     if rows[i][3:] != rows[i - 1][3:]
                 ]
 
-                def phase(t):
+                def phase(t: float) -> int:
                     return (
                         int(t // self.phase_period)
                         if self.phase_period
                         else bisect_right(transitions, t)
                     )
 
-                def match(frames, requested):
+                def match(
+                    frames: Iterable[Frame], requested: float
+                ) -> dict[str, Any] | None:
                     candidates = sorted(
                         (
                             f

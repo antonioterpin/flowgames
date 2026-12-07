@@ -82,7 +82,7 @@ class ActuatorMaxon(Actuator):
     def __init__(
         self,
         config: ActuatorConfigMaxon,
-    ):
+    ) -> None:
         """Initializes the Maxon class.
 
         Args:

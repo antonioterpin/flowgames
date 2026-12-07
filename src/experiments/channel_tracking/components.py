@@ -1,4 +1,4 @@
-"""Water-channel and camera nodes for an action-paced quieting simulation."""
+"""Channel and camera nodes for action-paced tracking simulation."""
 
 import time
 from functools import partial
@@ -6,7 +6,6 @@ from queue import Empty, Queue
 from typing import Any
 
 import goggles as gg
-import jax.numpy as jnp
 import numpy as np
 from tinyros import TinyNetworkConfig
 
@@ -15,21 +14,23 @@ from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import create_component_loggers, set_loggers
 from flowgames.sim_water_channel.channel import ChannelConfig
+from flowgames.sim_water_channel.channel_tracking import channel_tracking_law
 from flowgames.sim_water_channel.publisher import ChannelPublisher
-from flowgames.sim_water_channel.quieting import TAU, quieting_law
 from flowgames.vision.camera import CameraConfig
 from flowgames.vision.synthetic import CameraSim
 
-ACTION = "quieting.force"
-SCENE = "quieting.scene"
+ACTION = "channel_tracking.force"
+SCENE = "channel_tracking.scene"
 OBSERVATIONS = {
-    name: f"quieting.{name}"
+    name: f"channel_tracking.{name}"
     for name in ("images", "truth", "velocity", "rms", "numerics", "step")
 }
 
 
-class QuietingChannel(ChannelPublisher):
+class TrackingChannel(ChannelPublisher):
     """Advance the core water-channel law once per accepted force command."""
+
+    law = staticmethod(channel_tracking_law)
 
     def __init__(
         self, config: dict[str, Any], network: TinyNetworkConfig
@@ -50,7 +51,7 @@ class QuietingChannel(ChannelPublisher):
                 first_episode_number=config["first_episode_number"],
             ),
             network_config=network,
-            update_state_fn=quieting_law,
+            update_state_fn=self.law,
         )
 
     def on_actuator_topic(self, topic: str, data: Any) -> None:
@@ -64,7 +65,7 @@ class QuietingChannel(ChannelPublisher):
             return
         self.simulator.reset()
         self.simulator.update_state_fn = partial(
-            quieting_law,
+            self.law,
             {**self.parameters, "seed": self.seeds[self.episode_number]},
         )
         self.ready()
@@ -86,7 +87,7 @@ class QuietingChannel(ChannelPublisher):
             future.result(timeout=120)
 
 
-class QuietingCamera(ComponentNode):
+class TrackingCamera(ComponentNode):
     """Expose material particles and publish images and aligned diagnostics."""
 
     def __init__(
@@ -131,18 +132,9 @@ class QuietingCamera(ComponentNode):
 
     def process(self, scene: dict[str, Any]) -> None:
         """Render and deliver a complete observation to the environment."""
-        frames = []
-        for key in ("particles0", "particles1"):
-            positions = (jnp.asarray(scene[key]) % TAU) * (
-                self.imaging["size"] / TAU
-            )
-            self.camera.set_particles(
-                positions,
-                diameter=self.imaging["diameter"],
-                intensity=self.imaging["intensity"],
-                periodic=True,
-            )
-            frames.append(self.camera.grab_image())
+        frames = [
+            self.render(scene[key]) for key in ("particles0", "particles1")
+        ]
         values = {**scene, "images": np.stack(frames)}
         for name, topic in OBSERVATIONS.items():
             # Setup drops measurements until every component acknowledges
@@ -155,6 +147,21 @@ class QuietingCamera(ComponentNode):
                 if all(accepted):
                     break
                 time.sleep(0.005)
+
+    def render(self, particles: Any) -> np.ndarray:
+        """Expose material particles in the calibrated camera area."""
+        size = self.imaging["size"]
+        positions = np.asarray(particles) * size / self.imaging["length"]
+        positions = np.concatenate(
+            [np.add(positions, [i * size, 0]) for i in (-1, 0, 1)]
+        )
+        self.camera.set_particles(
+            positions,
+            diameter=self.imaging["diameter"],
+            intensity=self.imaging["intensity"],
+            periodic=False,
+        )
+        return self.camera.grab_image()
 
 
 def _launch(
@@ -188,12 +195,12 @@ def _launch(
 def launch_channel(
     config: dict[str, Any], _: AgentsConfig, network: TinyNetworkConfig
 ) -> None:
-    """Launch the environment-managed quieting water channel."""
-    _launch(QuietingChannel, config, network)
+    """Launch the environment-managed channel_tracking water channel."""
+    _launch(TrackingChannel, config, network)
 
 
 def launch_camera(
     config: dict[str, Any], _: AgentsConfig, network: TinyNetworkConfig
 ) -> None:
     """Launch the environment-managed simulated particle camera."""
-    _launch(QuietingCamera, config, network)
+    _launch(TrackingCamera, config, network)
