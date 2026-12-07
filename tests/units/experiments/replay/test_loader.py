@@ -13,6 +13,7 @@ import pytest
 
 from experiments.shared.agents.replay import (
     ReplayTrajectory,
+    load_trajectories,
     load_trajectory,
 )
 
@@ -222,3 +223,37 @@ def test_empty_csv_raises(tmp_path: Path) -> None:
     path.write_text(data="")
     with pytest.raises(ValueError, match=r"[Ee]mpty"):
         load_trajectory(path, rate_hz=10.0)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Folders of per-episode trajectories
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+def test_folder_loads_its_files_in_name_order(tmp_path: Path) -> None:
+    """A folder yields one trajectory per file, ordered by file name."""
+    for name, value in [("ep001.npz", 0.5), ("ep000.npz", 0.25)]:
+        np.savez(file=tmp_path / name, a=np.array([value, value]))
+    (tmp_path / "notes.txt").write_text(data="not a trajectory")
+    trajectories = load_trajectories(tmp_path, rate_hz=1.0)
+    assert [t.command_at(t=0.0)["a"] for t in trajectories] == [
+        pytest.approx(0.25),
+        pytest.approx(0.5),
+    ], "Episode files play in file-name order; other files are ignored"
+
+
+def test_file_loads_as_a_single_trajectory(tmp_path: Path) -> None:
+    """A single file is the same trajectory for every episode."""
+    path = tmp_path / "traj.npz"
+    np.savez(file=path, a=np.array([0.25, 0.5]))
+    trajectories = load_trajectories(path, rate_hz=1.0)
+    assert len(trajectories) == 1, "One file is one trajectory"
+    assert trajectories[0].command_at(t=1.0)["a"] == pytest.approx(
+        0.5
+    ), "The file's own commands are played"
+
+
+def test_folder_without_trajectories_raises(tmp_path: Path) -> None:
+    """A folder with no .csv or .npz files is rejected."""
+    with pytest.raises(ValueError, match="No trajectory files"):
+        load_trajectories(tmp_path, rate_hz=1.0)

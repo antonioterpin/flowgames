@@ -52,6 +52,32 @@ def _pose_stage(values: list[float]) -> list[tuple[str, FlowGamesCmd]]:
     ]
 
 
+def _pose_stages(
+    reset_foil_targets: Sequence[float] | None,
+    reset_agent: str | None,
+    reset_home: bool,
+) -> list:
+    """The reset stages that bring the foil to its episode pose.
+
+    A fixed home pose (all zeros) after the neutral stage needs no stage of
+    its own: the neutral stage has already reached and settled there.
+    """
+    if reset_agent is not None and reset_foil_targets is not None:
+        raise ValueError("Choose a fixed reset pose or an agent-supplied pose")
+    if reset_agent is not None:
+        return [{"from_agent": reset_agent}]
+    if reset_foil_targets is None:
+        return []
+    targets = list(reset_foil_targets)
+    if len(targets) != len(FOIL_JOINT_NODES) or any(
+        not np.isfinite(value) or abs(value) > 1 for value in targets
+    ):
+        raise ValueError("reset_foil_targets needs one action per joint")
+    if reset_home and all(value == 0 for value in targets):
+        return []
+    return [_pose_stage(targets)]
+
+
 def build_env_config(
     *,
     training_run_name: str,
@@ -79,7 +105,9 @@ def build_env_config(
         experiment_name: Name of the experiment.
         propellers: Propeller layout and reset speeds. Every reset waits
             until each propeller reports its speed.
-        reset_foil_targets: Normalized pose to reach before the episode.
+        reset_foil_targets: Normalized pose to reach before the episode. A
+            home pose (all zeros) after the neutral stage adds no second
+            settle.
         reset_agent: Agent supplying command steps at each reset.
         reset_home: Send zero joint commands before the next episode.
         network_camera: Include episode recording in lifecycle commands.
@@ -95,18 +123,7 @@ def build_env_config(
     """
     if not np.isfinite(reset_settle_s) or reset_settle_s < 0:
         raise ValueError("reset_settle_s must be finite and nonnegative")
-    if reset_agent is not None and reset_foil_targets is not None:
-        raise ValueError("Choose a fixed reset pose or an agent-supplied pose")
-    pose_stages: list = []
-    if reset_foil_targets is not None:
-        targets = list(reset_foil_targets)
-        if len(targets) != len(FOIL_JOINT_NODES) or any(
-            not np.isfinite(value) or abs(value) > 1 for value in targets
-        ):
-            raise ValueError("reset_foil_targets needs one action per joint")
-        pose_stages.append(_pose_stage(targets))
-    elif reset_agent is not None:
-        pose_stages.append({"from_agent": reset_agent})
+    pose_stages = _pose_stages(reset_foil_targets, reset_agent, reset_home)
     reference_command = (
         _reference_command(reference) if reference is not None else None
     )

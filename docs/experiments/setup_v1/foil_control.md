@@ -123,6 +123,7 @@ signal. Rewards and action presets are independent of these changes.
 | `forces` | Lift and drag in mN |
 | `force_mean` | Mean lift and drag in mN across warmup and the episode, then the number of readings |
 | `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
+| `lift_to_drag` | Lift divided by drag from the same reading, drag floored at 1 mN (the per-step L/D reward's ratio); `agent.add_observations=[lift_to_drag]` gives `[joint feedback, lift, drag, lift/drag]` |
 | `flow` | Flow grid with two velocity channels |
 | `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |
 | `previous_action` | Seven normalized commands from the previous step, before actuator mapping, offset, clipping or wall correction |
@@ -234,6 +235,14 @@ and settles at the first file action before playback starts from time zero.
 `agent.on_exhausted=hold` holds the last action; `loop` repeats
 the sequence. Keep the source run's mapping and joint limits to reproduce
 its physical motion. See the [replay formats](../../guides/launchers/replay-agent.md#supported-file-formats).
+
+To replay a whole run, point `agent.trajectory_path` at a folder of
+per-episode files: episode N plays its Nth `.csv` or `.npz` file in
+file-name order (`ep000.csv`, `ep001.csv`, ...), and after the last file
+the folder starts again. Set `agent.max_episodes` to the number of files.
+A sequence that starts at home (all zeros) settles once per reset, at home,
+as a learning run does; any other first action is reached and settled at
+after the neutral settle and reference.
 
 ## Reset and measurement
 
@@ -453,6 +462,20 @@ Set `network_camera.mode=image` to save an image at
 `network_camera.mode=video` to save episode clips. See the
 [recording guide](../../guides/launchers/recording.md) for setup,
 output paths and timing limitations.
+
+`++vision.log_full_s.image=<period>` logs the PIV camera's image pairs
+during every episode with any agent, at most one pair per `<period>`
+seconds: 0.033 keeps every pair of the 30 Hz image stream, larger periods
+skip pairs (the camera launcher's
+[full payload logging](../../guides/launchers/camera.md)). With
+`++vision.log_full_wandb=false` they stay out of W&B and the run's storage
+writes each pair as one raw uint8 array,
+`vector_fields/vision/image_pair/episode<N>_<step>.npy`, about 1.5 MB per
+pair, so about 2.7 GB per 60 s episode at the full rate. When the agent
+observes flow the pairs come from the camera that feeds it; otherwise the
+camera runs only to log them, publishing nothing and estimating no flow, so
+the agent's observations do not change. Videos are assembled from the
+logged pairs afterwards.
 
 The node endpoints are configured by `FLOWGAMES_ENVIRONMENT_PORT`,
 `FLOWGAMES_FOIL_PORT`, `FLOWGAMES_LOADCELL_PORT`,
