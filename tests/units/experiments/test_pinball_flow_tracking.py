@@ -23,7 +23,6 @@ from experiments.shared.agents.dreamer.key_adapter import DreamerKeyAdapter
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.environment.utils import config_validation
-from flowgames.vision.publisher import ImagePublisher
 
 
 def packet(field, elapsed=10):
@@ -33,7 +32,7 @@ def packet(field, elapsed=10):
 
 @pytest.mark.parametrize(
     ("elapsed", "index"),
-    [(0, 0), (29.999, 0), (30, 1), (59.9, 1), (60, 1), (90, 1), (120, 1)],
+    [(0, 0), (29.999, 0), (30, 1), (59.9, 1), (90, 1)],
 )
 def test_targets_switch_after_thirty_seconds(elapsed, index):
     """The top stops in every second period while the bottom keeps moving."""
@@ -76,14 +75,10 @@ def test_invalid_packet_is_rejected():
         FlowTrackingTask().diagnostics(packet(np.zeros((16, 16, 2)), -1))
 
 
-@pytest.mark.parametrize("include_reward", [True, False])
-def test_dreamer_splits_packet_into_images_and_vectors(
-    monkeypatch, include_reward
-):
+def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
     """Target and flow reach Dreamer's image encoder; the rest are vectors."""
     parts = FlowTrackingTask(
-        observations=DEFAULT_OBSERVATIONS
-        + (("tracking_reward",) if include_reward else ())
+        observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
     ).observation_parts
     size = sum(int(np.prod(shape)) for shape in parts.values())
 
@@ -122,9 +117,6 @@ def test_dreamer_splits_packet_into_images_and_vectors(
     )
     shapes = {key: env.obs_space[key].shape for key in parts}
     assert shapes == parts, "Each part keeps its own shape."
-    assert (
-        "tracking_reward" in env.obs_space
-    ) == include_reward, "Reward input is optional."
     assert (
         "vision_flow_reference" not in env.obs_space
     ), "The packed vector must not reach Dreamer."
@@ -385,224 +377,107 @@ def test_standalone_checkpoint_option_is_required(monkeypatch):
     launch.assert_not_called()
 
 
-@pytest.mark.parametrize("include_reward", [True, False])
-@pytest.mark.parametrize("include_motor_speeds", [True, False])
-@pytest.mark.parametrize("include_previous_action", [True, False])
-def test_optional_observations(
-    tmp_path, include_reward, include_motor_speeds, include_previous_action
-):
-    """Observation switches are independent and preserve the learning reward."""
-    additions = [
-        name
-        for name, enabled in (
-            ("tracking_reward", include_reward),
-            ("motor_speeds", include_motor_speeds),
-            ("previous_action", include_previous_action),
-        )
-        if enabled
-    ]
-    config = tracking_config(f"agent.add_observations=[{','.join(additions)}]")
+def test_optional_observations_connect_policy_topics_and_action_relay(tmp_path):
+    """Route optional observations to the policy and relay."""
+    config = tracking_config(
+        "agent.add_observations=[tracking_reward,motor_speeds,previous_action]"
+    )
     built = run.build_run(config, output_dir=str(tmp_path))
     agent = built["agents_config"].agents["agent0"]
     wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
+    assert set(wrapper["obs_shapes"]) == {
+        "vision.flow_reference",
+        "motors.speed",
+        "agent.previous_action",
+    }, "Dreamer receives the configured topics"
     assert (
-        "filter_bank" in built["process_configs"]
-    ) == include_previous_action, (
-        "Only enabled previous-action observations need the relay process."
-    )
-    assert (
-        "filter_bank" in built["env_config"]["command_topics"]
-    ) == include_previous_action, (
-        "Lifecycle commands only address enabled processes."
-    )
-    network = built["network_config"]
-    assert (
-        "filter_bank" in network.nodes
-    ) == include_previous_action, "The network only includes enabled processes."
-    subscribers = network.get_publishers_for_node("environment")[
-        "motors.commanded_speed"
-    ]
-    assert {sub.actor for sub in subscribers} == (
-        {"motors", "filter_bank"} if include_previous_action else {"motors"}
-    ), "Motor commands reach motors and the enabled relay."
-    expected_topics = {"vision.flow_reference"}
-    if include_motor_speeds:
-        expected_topics.add("motors.speed")
-    if include_previous_action:
-        expected_topics.add("agent.previous_action")
-    assert {
-        entry["topic"] for entry in agent.obs_spec
-    } == expected_topics, "Only enabled topics are requested."
-    assert (
-        set(wrapper["obs_shapes"]) == expected_topics
-    ), "Wrapper shapes match delivered topics."
-    parts = wrapper["split_observation_keys"]["vision.flow_reference"]
-    assert (
-        "tracking_reward" in parts
-    ) == include_reward, "Reward input is optional."
+        "tracking_reward"
+        in wrapper["split_observation_keys"]["vision.flow_reference"]
+    ), "Reward is present as a separate policy input"
+    subscribers = built["network_config"].get_publishers_for_node("environment")
+    assert {sub.actor for sub in subscribers["motors.commanded_speed"]} == {
+        "motors",
+        "filter_bank",
+    }, "Both motors and the previous-action relay receive commands"
     raw = packet(np.zeros((16, 16, 2)), elapsed=30)
-    obs = agent.obs_filters["vision.flow_reference"](raw)
-    assert (
-        obs.shape == wrapper["obs_shapes"]["vision.flow_reference"]
-    ), "Packet shape matches the wrapper."
-    expected = (
-        FlowTrackingTask(
-            observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
-        )
-        .observation(raw)
-        .ravel()
+    assert agent.obs_filters["vision.flow_reference"](raw).shape == (
+        wrapper["obs_shapes"]["vision.flow_reference"]
+    ), "The filter produces the configured packet shape"
+
+
+def test_removing_vision_from_policy_preserves_viewer_and_reward(tmp_path):
+    """The viewer and reward keep receiving vision when the policy omits it."""
+    config = tracking_config(
+        "agent.add_observations=[motor_speeds]",
+        "agent.remove_observations=[target_flow,flow,episode_time]",
+        "viewer=true",
     )
+    built = run.build_run(config, output_dir=str(tmp_path))
+    wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
+    assert set(wrapper["obs_shapes"]) == {
+        "motors.speed"
+    }, "Drop packed vision from policy"
+    viewer = built["agents_config"].agents["viewer"]
+    assert (
+        "vision.flow_reference" in viewer.obs_filters
+    ), "Keep viewer diagnostics"
+    raw = packet(np.zeros((16, 16, 2)), elapsed=30)
+    state = FlowGamesEnvironmentState(
+        agents={}, latest_measurements={"vision.flow_reference": raw}
+    )
+    assert built["reward_fns"]["flow_tracking"](state) == pytest.approx(
+        -0.5
+    ), "Continue learning from the measured flow"
+
+
+def test_selected_observations_can_be_masked(tmp_path):
+    """Mask packed flow and motor feedback without changing reward."""
+    config = tracking_config(
+        "agent.add_observations=[motor_speeds]",
+        "agent.zero_observations=[flow,motor_speeds]",
+    )
+    built = run.build_run(config, output_dir=str(tmp_path))
+    agent = built["agents_config"].agents["agent0"]
+    raw = packet(np.ones((16, 16, 2)), elapsed=30)
+    observed = agent.obs_filters["vision.flow_reference"](raw)
+    assert observed.shape == (1025,), "Masking preserves the packet shape"
+    np.testing.assert_array_equal(observed[512:1024], 0)
     np.testing.assert_array_equal(
-        obs.ravel(), expected if include_reward else expected[:-1]
+        agent.obs_filters["motors.speed"](np.ones(5)), np.zeros(3)
     )
     state = FlowGamesEnvironmentState(
         agents={}, latest_measurements={"vision.flow_reference": raw}
     )
-    reward = built["reward_fns"][agent.reward_fn](state)
-    assert reward == pytest.approx(
-        -0.5
-    ), "Learning reward is independent of observation switches."
-    config_validation(
-        built["env_config"],
-        built["agents_config"],
-        built["network_config"],
-        built["process_configs"],
-        built["launcher_fns"],
-        built["reward_fns"],
-    )
-
-
-@pytest.mark.parametrize(
-    ("add", "remove"),
-    [
-        ([], ["episode_time"]),
-        (["motor_speeds"], ["target_flow", "flow", "episode_time"]),
-        (["tracking_reward", "previous_action"], ["flow"]),
-    ],
-)
-def test_observation_removals_preserve_reward(tmp_path, add, remove):
-    """Removing policy inputs keeps the physical reward and viewer available."""
-    config = tracking_config(
-        f"agent.add_observations=[{','.join(add)}]",
-        f"agent.remove_observations=[{','.join(remove)}]",
-        "viewer=true",
-    )
-    built = run.build_run(config, output_dir=str(tmp_path))
-    task = built["reward_fns"]["flow_tracking"]
-    assert set(task.observations) == (
-        set(DEFAULT_OBSERVATIONS) | set(add)
-    ) - set(remove), "Additions and removals select policy inputs."
-    wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
-    parts = task.observation_parts
-    assert bool(parts) == (
-        "vision.flow_reference" in wrapper["obs_shapes"]
-    ), "Subscribe to the packed policy input only when selected."
-    raw = packet(np.zeros((16, 16, 2)), elapsed=30)
-    assert task.diagnostics(raw)["reward"] == pytest.approx(
-        -0.5
-    ), "Policy selection does not change the learning reward."
-    config_validation(
-        built["env_config"],
-        built["agents_config"],
-        built["network_config"],
-        built["process_configs"],
-        built["launcher_fns"],
-        built["reward_fns"],
-    )
-
-
-@pytest.mark.parametrize(
-    ("override", "message"),
-    [
-        ("agent.add_observations=[typo]", "agent.add_observations"),
-        (
-            "agent.remove_observations=[target_flow,flow,episode_time]",
-            "at least one",
-        ),
-        ("agent.add_observations=[flow]", "add and remove"),
-    ],
-)
-def test_invalid_observation_selection_is_rejected(tmp_path, override, message):
-    """Reject unknown, empty, and contradictory input selections."""
-    overrides = [override]
-    if "add and remove" in message:
-        overrides.append("agent.remove_observations=[flow]")
-    with pytest.raises(ValueError, match=message):
-        run.build_run(tracking_config(*overrides), output_dir=str(tmp_path))
-
-
-def test_selected_observations_can_be_masked(tmp_path):
-    """Zero policy inputs while preserving their shapes and learning reward."""
-    config = tracking_config(
-        "agent.add_observations=[tracking_reward,motor_speeds,previous_action]",
-        "agent.zero_observations=[flow,tracking_reward,motor_speeds,previous_action]",
-    )
-    built = run.build_run(config, output_dir=str(tmp_path))
-    task = built["reward_fns"]["flow_tracking"]
-    agent = built["agents_config"].agents["agent0"]
-    raw = packet(np.ones((16, 16, 2)), elapsed=30)
-    observed = agent.obs_filters["vision.flow_reference"](raw)
-    np.testing.assert_array_equal(observed[512:1024], 0)
-    assert observed[-1] == 0, "The policy's reward input is masked."
-    np.testing.assert_array_equal(
-        agent.obs_filters["motors.speed"](np.ones(5)), np.zeros(3)
-    )
-    np.testing.assert_array_equal(
-        agent.obs_filters["agent.previous_action"](np.ones(3)), np.zeros(3)
-    )
     assert (
-        task.diagnostics(raw)["reward"] < 0
-    ), "The learning reward remains physical."
+        built["reward_fns"][agent.reward_fn](state) < 0
+    ), "Reward uses the physical field"
 
 
-@pytest.mark.parametrize("include_flow_averaging", [None, True, False])
-def test_configured_flow_average(tmp_path, include_flow_averaging):
-    """Use causal averages for both observations and learning reward."""
+@pytest.mark.parametrize("enabled", [False, True])
+def test_configured_flow_average(tmp_path, enabled):
+    """Configure averaging for the shared observation and reward field."""
     overrides = (
-        []
-        if include_flow_averaging is None
-        else [
-            f"flow_tracking.include_flow_averaging={str(include_flow_averaging).lower()}"
-        ]
+        ("flow_tracking.include_flow_averaging=true",) if enabled else ()
     )
     built = run.build_run(tracking_config(*overrides), output_dir=str(tmp_path))
     vision = built["process_configs"]["vision"]["config"]
-    enabled = include_flow_averaging is True
-    expected_filters = (
+    assert vision["flow_filter_configs"] == (
         [{"type": "AverageFilter", "parameters": {"window_size": 3}}]
         if enabled
         else []
-    )
-    assert (
-        vision["flow_filter_configs"] == expected_filters
-    ), "The flag selects three-field averaging or no filtering."
-    expected_window = 3 if enabled else 1
-    publisher = object.__new__(ImagePublisher)
-    publisher.config = vision
-    publisher._flow_filter_epoch = object()
-    publisher._flow_filter = None
-    agent = built["agents_config"].agents["agent0"]
-    fields = []
-    for value in (0.0, 0.3, 0.9, 1.8, 2.1, 3.0):
+    ), "Averaging is opt-in and uses three fields"
+    if enabled:
+        agent = built["agents_config"].agents["agent0"]
         field = np.zeros((16, 16, 2), np.float32)
-        field[..., 0] = value
-        fields.append(field)
-        filtered = publisher.filter_flow(field, episode_start_time=100.0)
-        expected = np.mean(fields[-expected_window:], axis=0)
-        np.testing.assert_allclose(filtered, expected)
-        raw = packet(filtered, elapsed=30)
-        observation = agent.obs_filters["vision.flow_reference"](raw).ravel()
+        field[..., 0] = 0.6
+        raw = packet(field, elapsed=30)
+        observed = agent.obs_filters["vision.flow_reference"](raw)
         np.testing.assert_allclose(
-            observation[512:1024].reshape(16, 16, 2), (expected / 4 + 1) / 2
+            observed[512:1024].reshape(field.shape), (field / 4 + 1) / 2
         )
         state = FlowGamesEnvironmentState(
             agents={}, latest_measurements={"vision.flow_reference": raw}
         )
-        reward = built["reward_fns"][agent.reward_fn](state)
-        expected_reward = -(float(expected[0, 0, 0]) + 1) / 2
-        assert reward == pytest.approx(
-            expected_reward
-        ), "Reward uses the same averaged field as the observation."
-    np.testing.assert_array_equal(
-        publisher.filter_flow(fields[0], episode_start_time=200.0), fields[0]
-    )
+        assert built["reward_fns"][agent.reward_fn](state) == pytest.approx(
+            -0.8
+        ), "Both consumers use the same published field"

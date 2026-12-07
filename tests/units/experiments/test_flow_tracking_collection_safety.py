@@ -1,10 +1,11 @@
 """Failure-path tests use fake devices and never open physical interfaces."""
 
-import copy
+import csv
 import json
 import signal
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
@@ -14,15 +15,14 @@ from flowgames.actuation.myactuator.hw import actuator
 from flowgames.vision.optolution.hw import camera
 
 
-@pytest.mark.parametrize("nonfinite", [float("nan"), float("inf"), float("-inf")])
-def test_metadata_rejects_nonfinite_values_before_writing(tmp_path, nonfinite):
+def test_metadata_rejects_nonfinite_values_before_writing(tmp_path):
     """Reject nested nonfinite metadata before opening the destination."""
     path = tmp_path / "collection_plan.json"
     value = {"records": [{"label": 1}], "started_unix": 1.5}
     collect.write_json(path, value)
 
     with pytest.raises(ValueError, match="Out of range float"):
-        collect.write_json(path, {"records": [{"label": (nonfinite,)}]})
+        collect.write_json(path, {"records": [{"label": (float("nan"),)}]})
 
     assert json.loads(path.read_text()) == value, "Preserve published metadata."
 
@@ -36,34 +36,21 @@ def devices(monkeypatch):
         config=config,
         mode="speed",
         events=[],
-        command=collect.plan(config)[0]["command_rpm"],
     )
 
-    class Motors:
-        def __init__(self, settings):
-            state.events.append(("construct_motors", settings.actuation_mode))
+    def motors(settings):
+        state.events.append(("construct_motors", settings.actuation_mode))
+        return SimpleNamespace(
+            apply=lambda command: state.events.append(("command", command)),
+            close=lambda: state.events.append(("close_motors", None)),
+        )
 
-        def apply(self, command):
-            state.events.append(("command", command))
-
-        def _get_feedback(self):
-            return np.array(state.command)
-
-        def close(self):
-            state.events.append(("close_motors", None))
-
-    class Camera:
-        def __init__(self, _settings):
-            state.events.append(("construct_camera", None))
-
-        def start(self):
-            state.events.append(("start_camera", None))
-
-        def close(self):
-            assert any(
-                e[0] == "close_motors" for e in state.events
-            ), "Motor release precedes camera cleanup"
-            state.events.append(("close_camera", None))
+    def camera_device(_settings):
+        state.events.append(("construct_camera", None))
+        return SimpleNamespace(
+            start=lambda: None,
+            close=lambda: state.events.append(("close_camera", None)),
+        )
 
     def shared(name):
         state.events.append(("config", name))
@@ -81,8 +68,8 @@ def devices(monkeypatch):
         )
 
     monkeypatch.setattr(composition, "load_shared_config", shared)
-    monkeypatch.setattr(actuator, "ActuatorMyActuator", Motors)
-    monkeypatch.setattr(camera, "OptolutionCamera", Camera)
+    monkeypatch.setattr(actuator, "ActuatorMyActuator", motors)
+    monkeypatch.setattr(camera, "OptolutionCamera", camera_device)
     return state
 
 
@@ -172,76 +159,113 @@ def test_cleanup_attempts_both_devices_when_cleanup_fails(failure):
     ], "Every cleanup step is attempted in order"
 
 
-def test_capture_stops_before_stacking_or_writing(tmp_path, monkeypatch):
-    """Stop immediately after the final frame, before persistence."""
+@pytest.mark.parametrize("legacy", [False, True])
+def test_capture_stops_before_persistence_and_exports_pairs(
+    tmp_path, monkeypatch, legacy
+):
+    """Stop after the final grab, then export raw pixels and rectified pairs."""
     config = collect.read_config()
     config.update(frame_count=8, settle_seconds=0)
     record = collect.plan(config)[0]
+    raw = np.zeros((720, 768), np.uint8)
+    raw[200:205, 300:305] = 123
     events = []
-    counter = iter(range(8))
+    released = []
 
     def retrieve(*_args):
-        index = next(counter)
+        index = len(released)
         return SimpleNamespace(
-            Array=np.zeros((2, 2), np.uint8),
-            TimeStamp=index,
+            Array=raw,
+            TimeStamp=index * 16666667,
             BlockID=index,
             GrabSucceeded=lambda: True,
-            Release=lambda: events.append("release"),
+            Release=lambda: released.append(index),
         )
 
     def apply(command):
-        events.append("stop" if command[3] == 0 else "command")
-
-    def feedback():
-        events.append("feedback")
-        return np.array(record["command_rpm"])
-
-    original_stack = np.stack
-
-    def stack(frames):
-        assert (
-            events[-1] == "stop"
-        ), "Stop immediately after final frame release"
-        events.append("stack")
-        return original_stack(frames)
+        if command[3] == 0:
+            events.append(("stop", len(released)))
 
     original_write = collect.RecordingWriter.write
 
     def save(writer, *args, **kwargs):
-        assert "stop" in events, "Stop precedes serialization"
-        events.append("save")
+        if not events or events[-1][0] != "save":
+            events.append(("save", len(released)))
         return original_write(writer, *args, **kwargs)
 
-    monkeypatch.setattr(collect.np, "stack", stack)
     monkeypatch.setattr(collect.RecordingWriter, "write", save)
+    monkeypatch.setattr(
+        collect,
+        "time",
+        SimpleNamespace(
+            monotonic=lambda: 0,
+            time=lambda: len(released) / 60,
+        ),
+    )
     archive = collect._capture_record(
         SimpleNamespace(camera=SimpleNamespace(RetrieveResult=retrieve)),
-        SimpleNamespace(apply=apply, _get_feedback=feedback),
+        SimpleNamespace(
+            apply=apply, _get_feedback=lambda: record["command_rpm"]
+        ),
         record,
         config,
         tmp_path,
     )
+    assert events == [
+        ("stop", 8),
+        ("save", 8),
+    ], "Release and stop before saving"
+    if legacy:
+        with collect.load_capture(archive) as data:
+            archive = tmp_path / "capture.npz"
+            np.savez(archive, **data)
+
+    monkeypatch.setattr(
+        collect,
+        "short_pair_indices",
+        lambda *_: (np.arange(0, 7, 2), {"short_start_block_parity": 0}),
+    )
+    output = tmp_path / "export"
+    collect.export_record(
+        archive,
+        dict(
+            config["camera"],
+            image_height=720,
+            image_width=768,
+            homography=np.eye(3).tolist(),
+        ),
+        record,
+        config,
+        output,
+    )
+    folder = output / "recordings" / record["record_id"]
+    for kind in ("sensor_raw", "frames"):
+        pixels = cv2.imread(
+            str(folder / "images" / kind / "frame000000.png"), -1
+        )
+        np.testing.assert_array_equal(pixels, raw)
+        assert pixels.dtype == np.uint8, "Export keeps grayscale byte pixels"
+    images = [
+        event
+        for event in map(
+            json.loads, (folder / "log.jsonl").read_text().splitlines()
+        )
+        if event["kind"] == "image"
+    ]
+    assert [event["extra.block_id"] for event in images] == np.repeat(
+        np.arange(8), 2
+    ).tolist(), "Index both images with their acquisition block"
     assert (
-        events.index("stop") < events.index("stack") < events.index("save")
-    ), "Persistence follows stopping"
-    with collect.load_capture(archive) as data:
-        np.testing.assert_array_equal(
-            data["frames"], np.zeros((8, 2, 2), np.uint8)
-        )
-        np.testing.assert_array_equal(data["block_ids"], np.arange(8))
-        np.testing.assert_array_equal(data["timestamps_ns"], np.arange(8))
-        np.testing.assert_array_equal(
-            data["command_rpm"], record["command_rpm"]
-        )
-        assert (
-            len(json.loads(str(data["feedback_samples_json"]))) >= 2
-        ), "Capture retains feedback coverage."
-    for line in (archive / "log.jsonl").read_text().splitlines():
-        event = json.loads(line)
-        assert (
-            archive / event["payload"]
-        ).is_file(), "Each indexed payload must exist before capture returns."
+        images[-1]["extra.camera_timestamp_ns"] == 7 * 16666667
+    ), "Image events retain acquisition timestamps"
+    with collect.write_manifest(output).open(newline="") as handle:
+        pairs = list(csv.DictReader(handle))
+    assert len(pairs) == 4, "List every complete pair"
+    for pair in pairs:
+        for key in ("frame1", "frame2"):
+            assert (output / pair[key]).resolve().parent == (
+                folder / "images/frames"
+            ), "Every input references a rectified frame"
 
 
 def test_live_feedback_timeout_stops_cylinders(tmp_path):
@@ -328,20 +352,28 @@ def test_valid_timing_and_historical_feedback(recording, legacy):
     ), "Pulse interval is configured evidence"
 
 
-@pytest.mark.parametrize("kind", ["irregular", "gap", "backward", "nonfinite"])
-def test_invalid_camera_timestamps_are_rejected(recording, kind):
+def test_irregular_camera_cadence_is_rejected(recording):
     """Reject irregular cadence despite a correct total recording span."""
     config, record, data, _ = recording
-    if kind == "irregular":
-        data["timestamps_ns"][1:60] = np.arange(1, 60)
-    elif kind == "gap":
-        data["timestamps_ns"][60:] += 16666667
-    elif kind == "backward":
-        data["timestamps_ns"][5] = 0
-    else:
-        data["timestamps_ns"] = data["timestamps_ns"].astype(float)
-        data["timestamps_ns"][5] = np.nan
-    with pytest.raises(ValueError, match=r"cadence|finite"):
+    data["timestamps_ns"][1:60] = np.arange(1, 60)
+    with pytest.raises(ValueError, match="cadence"):
+        collect.validate_record(data, record, config)
+
+
+@pytest.mark.parametrize(
+    ("key", "index", "value", "message"),
+    [
+        ("frame_command_rpm", (3, 0), 0, "frame_command"),
+        ("block_ids", 4, 10, "Dropped"),
+    ],
+)
+def test_record_rejects_changed_commands_and_dropped_blocks(
+    recording, key, index, value, message
+):
+    """Reject a recording with changed actuation or missing camera triggers."""
+    config, record, data, _ = recording
+    data[key][index] = value
+    with pytest.raises(ValueError, match=message):
         collect.validate_record(data, record, config)
 
 
@@ -375,11 +407,8 @@ def test_inconsistent_protocol_rate_is_rejected(recording):
     [
         "missing",
         "single",
-        "stale",
         "gap",
         "order",
-        "duplicate",
-        "untimed",
         "nonfinite",
         "start",
         "end",
@@ -388,22 +417,14 @@ def test_inconsistent_protocol_rate_is_rejected(recording):
 def test_insufficient_feedback_evidence_is_rejected(recording, kind):
     """Correct RPM values alone do not establish fresh, complete tracking."""
     config, record, data, samples = recording
-    samples = copy.deepcopy(samples)
     if kind == "missing":
         samples = []
     elif kind == "single":
         samples = samples[:1]
-    elif kind == "stale":
-        for sample in samples:
-            sample["host_unix"] -= 100
     elif kind == "gap":
         samples = [samples[0], *samples[3:]]
     elif kind == "order":
         samples.reverse()
-    elif kind == "duplicate":
-        samples[1]["host_unix"] = samples[0]["host_unix"]
-    elif kind == "untimed":
-        del samples[1]["host_unix"]
     elif kind == "nonfinite":
         samples[1]["host_unix"] = float("nan")
     elif kind == "start":

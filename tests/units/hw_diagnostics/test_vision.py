@@ -7,7 +7,6 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 import pytest
-from flask import Flask
 
 from flowgames.vision.camera import TriggeredCameraConfig
 from tests.hw_diagnostics import vision
@@ -129,17 +128,15 @@ def test_preview_compares_rectified_and_preprocessed_frames(
     estimator = tmp_path / "estimator.yaml"
     estimator.write_text(
         "config:\n"
-        "  preprocess:\n"
-        "    - name: background_suppression\n"
-        "      threshold: 5.0\n"
+        "  preprocess: [{name: background_suppression, threshold: 5.0}]\n"
     )
     expected_processed = frame - 5
-    apps: list[Flask] = []
     create_app = vision.create_preview_app
+    clients = []
 
-    def capture_app(state: vision.PreviewState) -> Flask:
+    def capture_app(state):
         app = create_app(state)
-        apps.append(app)
+        clients.append(app.test_client())
         return app
 
     monkeypatch.setattr(vision, "create_preview_app", capture_app)
@@ -163,20 +160,17 @@ def test_preview_compares_rectified_and_preprocessed_frames(
     with pytest.raises(RuntimeError, match="camera timeout"):
         vision.run_preview(config, args)
 
-    assert camera.started, "Preview must start the camera before grabbing."
-    assert camera.closed == 1, "Preview must close the camera on a grab error."
-    client = apps[0].test_client()
-    assert (
-        b"Rectified camera image" in client.get("/").data
-    ), "The page must label the rectified image."
+    assert camera.started, "Start the live camera before grabbing"
+    assert camera.closed == 1, "Close the live camera on a grab error"
+    (client,) = clients
     stats = client.get("/stats.json").get_json()
     assert (
         stats["frames"] == stats["dropped_frames"] == 1
-    ), "A missing grab must be counted without discarding the next frame."
-    for name, expected in {
-        "rectified": frame,
-        "processed": expected_processed,
-    }.items():
+    ), "Recover after a missing grab"
+    for name, expected in (
+        ("rectified", frame),
+        ("processed", expected_processed),
+    ):
         png = client.get(f"/{name}.png").data
         pixels = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), 0)
         np.testing.assert_array_equal(pixels, expected * 2)

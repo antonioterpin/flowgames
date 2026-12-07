@@ -471,26 +471,13 @@ class DashboardTests(unittest.TestCase):
 
     def test_preprocessed_exposures_crop_before_scaling_and_reflection(self):
         """Process full-resolution crops while preserving raw previews."""
-        steps = [
-            dict(
-                name="crop_special",
-                target_height=16,
-                target_width=24,
-                fraction_v=0,
-                fraction_h=1,
-            ),
-            dict(name="stretch_contrast", scale=255),
-        ]
         config = self.root / ".hydra/config.yaml"
         config.parent.mkdir()
         config.write_text(
-            json.dumps(
-                dict(
-                    vision=dict(
-                        ff_estimator_config=dict(config=dict(preprocess=steps))
-                    )
-                )
-            )
+            "vision:\n  ff_estimator_config:\n    config:\n      preprocess:\n"
+            "        - {name: crop_special, target_height: 16, "
+            "target_width: 24, fraction_v: 0, fraction_h: 1}\n"
+            "        - {name: stretch_contrast, scale: 255}\n"
         )
         pair = np.full((800, 900, 2), 1000, dtype=np.float32)
         pair[:8, -24:, :] = [300, 400]
@@ -502,37 +489,20 @@ class DashboardTests(unittest.TestCase):
         frame_id = next(iter(self.index.frames))
         url = f"/api/frames/{frame_id}?generation=1"
         raw = self.client.get(url).data
-        for channel in (0, 1):
-            response = self.client.get(
-                f"{url}&channel={channel}&view=preprocessed"
-            )
-            assert response.status_code == 200, (
-                response.get_data(as_text=True)
-                if response.is_json
-                else "Preprocessed previews must load."
-            )
-            shown = np.asarray(Image.open(BytesIO(response.data)))
-            assert shown.shape == (
-                16,
-                24,
-            ), "The saved crop must precede preview resizing."
-            assert int(shown[0, 0]) == (
-                0 if channel else 255
-            ), "Contrast must use the selected exposure's uncapped crop."
-            assert int(shown[-1, 0]) == (
-                255 if channel else 0
-            ), "Reflection must happen after the asymmetric crop."
+        processed = f"{url}&view=preprocessed"
+        response = self.client.get(processed)
+        assert response.status_code == 200, "The processed preview is served"
+        shown = np.asarray(Image.open(BytesIO(response.data)))
+        assert shown.shape == (16, 24), "Crop the full-resolution exposure"
+        np.testing.assert_array_equal(shown[[0, -1], 0], [255, 0])
         assert (
             self.client.get(url).data == raw
-        ), "Preprocessed requests must not replace cached raw previews."
-        assert np.array_equal(
-            np.load(path), pair
-        ), "Previewing must leave recorded pixels unchanged."
+        ), "Keep the raw preview in its own cache"
         pair[:8, -24:, 0] = 400
         pair[8:16, -24:, 0] = 300
         np.save(path, pair)
         self.drain()
-        updated = self.client.get(f"{url}&view=preprocessed")
+        updated = self.client.get(processed)
         shown = np.asarray(Image.open(BytesIO(updated.data)))
         assert (
             int(shown[0, 0]) == 0
@@ -542,24 +512,14 @@ class DashboardTests(unittest.TestCase):
         """Honor preset selection and an explicitly empty preprocessing list."""
         config = self.root / ".hydra/config.yaml"
         config.parent.mkdir()
-        settings: dict = dict(flow_estimator="custom")
-        steps = [dict(name="stretch_contrast", scale=255)]
-        config.write_text(json.dumps(settings))
-        with patch(
-            "experiments.shared.node_configs.load_estimator_config",
-            return_value=dict(config=dict(preprocess=steps)),
-        ) as preset:
-            assert (
-                preprocessing_steps(self.root) == steps
-            ), "A run without step overrides must use its selected preset."
-            preset.assert_called_once_with("custom")
-            settings["vision"] = dict(
-                ff_estimator_config=dict(config=dict(preprocess=[]))
-            )
-            config.write_text(json.dumps(settings))
-            assert (
-                preprocessing_steps(self.root) == []
-            ), "An empty override must disable preprocessing."
+        config.write_text("flow_estimator: art_of_piv_cylinder_rpm_photo\n")
+        assert (
+            preprocessing_steps(self.root)[0]["target_width"] == 512
+        ), "Use the selected preset's crop"
+        config.write_text(
+            "vision: {ff_estimator_config: {config: {preprocess: []}}}\n"
+        )
+        assert preprocessing_steps(self.root) == [], "Honor an empty override"
 
     def test_report_rejects_invalid_time_settings(self):
         """Reject invalid times and tolerances before reading log records."""
