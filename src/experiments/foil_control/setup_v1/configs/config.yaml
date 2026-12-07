@@ -25,10 +25,6 @@ load_cell: {}
 vision:
   publish:
     image: false
-  # vision.video.enabled=true saves each episode's camera frames as
-  # videos/vision/<episode>.mp4 (decimation and scale: shared vision.yaml).
-  video:
-    enabled: false
 # Driver settings for this propeller component, including its CAN channel.
 # Every reset sends the propeller speeds up to 20 times, waiting 2 s each,
 # until both propellers report them; a motor can miss several in a row.

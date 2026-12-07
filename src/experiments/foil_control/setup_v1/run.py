@@ -78,14 +78,13 @@ _LOG_TAG: str = "foil_control"
 
 
 NETWORK_CAMERA_VIDEOS: str = os.path.join("videos", Nodes.NETWORK_CAMERA)
-VISION_VIDEOS: str = os.path.join("videos", Nodes.VISION)
-# A camera kept for the PIV video alone publishes nothing and never
-# estimates flow; a 1 Hz image summary keeps the one active stream the node
-# requires, and shows in the log that the camera is alive.
-VIDEO_ONLY_STREAMS: dict[str, Any] = {
+# A camera kept only to log its images (vision.log_full_s.image) publishes
+# nothing, logs no stream statistics and never estimates flow; the logged
+# images alone keep its image stream active.
+IMAGE_LOGGING_STREAMS: dict[str, Any] = {
     "publish": {"image": False, "flow": False, "seeding_density": False},
-    "log": {"image": True, "flow": False, "seeding_density": False},
-    "sampling_hz": {"image": 1.0},
+    "log": {"image": False, "flow": False, "seeding_density": False},
+    "log_full_s": {"flow": None},
 }
 
 # Run configuration keys excluded from the BEACON solver settings.
@@ -262,17 +261,17 @@ def _vision_config(
     )
 
 
-def _video_only_vision_config(
+def _image_logging_vision_config(
     config: Mapping[str, Any],
 ) -> dict[str, Any] | None:
-    """The camera for the PIV video alone, when the video is on."""
-    if not config["vision"]["video"]["enabled"]:
+    """The camera for its logged images alone, when they are logged."""
+    if (config["vision"].get("log_full_s") or {}).get("image") is None:
         return None
     return load_vision_config(
         estimator=str(config["agent"].get("estimator", "dis_jax")),
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,
-        overrides=deep_merge(dict(config["vision"]), VIDEO_ONLY_STREAMS),
+        overrides=deep_merge(dict(config["vision"]), IMAGE_LOGGING_STREAMS),
     )
 
 
@@ -350,14 +349,9 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         )
     if "flow" in observations.zero:
         vision_config = None
-    # Without observed flow the camera still runs when the video is on.
+    # Without observed flow the camera still runs to log its images.
     if vision_config is None:
-        vision_config = _video_only_vision_config(config)
-    if vision_config is not None and vision_config["video"]["enabled"]:
-        vision_config["video"] = {
-            **vision_config["video"],
-            "dir": os.path.join(output_dir, VISION_VIDEOS),
-        }
+        vision_config = _image_logging_vision_config(config)
 
     agent_config = _agent_config(
         agent,
