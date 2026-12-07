@@ -39,6 +39,7 @@ src/
     loadcell/                     # Lift/drag load cell (CAN, simulated)
     aux_nodes/                    # Auxiliary processing nodes
     viewer/                       # Live streaming
+    run_viewer/                   # Charts of saved runs (log.jsonl, media)
     dashboard/                    # Hardware dashboard web app
     sim_water_channel/            # Physics simulation node
 

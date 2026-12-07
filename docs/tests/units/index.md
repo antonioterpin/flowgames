@@ -17,6 +17,7 @@ recording
 experiments
 sim-water-channel
 viewer
+run-viewer
 dashboard
 aux-nodes
 hw-diagnostics
@@ -41,6 +42,7 @@ derivable from the module path it exercises -- see
 | [Experiments](experiments.md) | Data collection, open-loop solvers end-to-end, sine spec, team presets, viewer-demo cleanup, trajectory replay |
 | [Simulated Water Channel](sim-water-channel.md) | Channel laws (resonant, factored, wake-coupled), RPC coupling, multi-process pipeline |
 | [Viewer](viewer.md) | Numeric-series stream helpers |
+| [Run viewer](run-viewer.md) | Reading run logs, chart binning, media, trials and the HTTP server |
 | [Dashboard](dashboard.md) | Dashboard web app (motor auto-detection, lifecycle, hide-what-is-not-detected) |
 | [Auxiliary Nodes](aux-nodes.md) | Filter-bank launcher and publisher |
 | [Hardware Diagnostics Tooling](hw-diagnostics.md) | Diagnostics harness, machine-local config overlay, detect-port helpers, vision diagnostic imports |

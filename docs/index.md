@@ -12,6 +12,7 @@ guides/architecture/subsystems
 guides/simulation
 experiments/index
 guides/observability
+guides/run-viewer
 guides/manual-testing
 guides/testing-protocol
 guides/realtime
