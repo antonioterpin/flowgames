@@ -42,7 +42,9 @@ from typing import TYPE_CHECKING, Any
 
 import cv2
 import goggles as gg
+import jax
 import numpy as np
+from flowgym.common.preprocess import build_preprocessing_steps
 from tinyros import TinyNetworkConfig
 
 from flowgames.logging import attach_console
@@ -328,8 +330,6 @@ def load_preprocess(
     path: Path,
 ) -> tuple[Callable[[np.ndarray], np.ndarray], str]:
     """Build configured image transforms on CPU, without an estimator."""
-    import jax  # noqa: PLC0415 - only the preview path needs JAX here
-
     config = gg.load_configuration(str(path))
     inner = config.get("config", {})
     if not isinstance(inner, dict):
@@ -341,11 +341,6 @@ def load_preprocess(
         raise ValueError("config.preprocess must be a list of named stages.")
     cpu = jax.devices("cpu")[0]
     with jax.default_device(cpu):
-        # Transform defaults must initialize on CPU, including during import.
-        from flowgym.common.preprocess import (  # noqa: PLC0415
-            build_preprocessing_steps,
-        )
-
         transforms = build_preprocessing_steps(steps)
     pipeline = (
         " -> ".join(
@@ -520,7 +515,8 @@ class PreviewState:
 
 def create_preview_app(state: PreviewState) -> Flask:
     """Serve the preview, snapshots, and statistics using shared frame state."""
-    from flask import (  # noqa: PLC0415 - only preview serves HTTP
+    # Keep Flask and its template engine out of camera and laser checks.
+    from flask import (  # noqa: PLC0415
         Flask,
         Response,
         abort,
@@ -569,7 +565,8 @@ def create_preview_app(state: PreviewState) -> Flask:
 
 def run_preview(config: dict[str, Any], args: argparse.Namespace) -> None:
     """Serve a comparison of rectified and preprocessed camera frames."""
-    from werkzeug.serving import make_server  # noqa: PLC0415 - preview only
+    # Non-preview commands leave the HTTP server stack unloaded.
+    from werkzeug.serving import make_server  # noqa: PLC0415
 
     settings = _camera_config(config)
     if not settings.triggered_mode or settings.pixel_format != "Mono8":

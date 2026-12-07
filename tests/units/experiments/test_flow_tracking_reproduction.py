@@ -4,13 +4,20 @@ import csv
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 
+import cv2
+import flowgym.make
+import jax.numpy as jnp
 import numpy as np
 import pytest
 import yaml
 from PIL import Image
 
 from experiments.flow_tracking import art_of_piv, collect
+from experiments.shared import composition
+from flowgames.actuation.myactuator.hw import actuator
+from flowgames.vision.optolution.hw import camera
 
 
 def manifest(tmp_path, rows):
@@ -286,14 +293,6 @@ def test_export_bundle_uses_relative_artifact_paths(tmp_path):
 
 def test_acquisition_failure_releases_both_devices(tmp_path, monkeypatch):
     """Failed recording closes both devices without hardware access."""
-    from experiments.shared import composition  # noqa: PLC0415 - mock only
-    from flowgames.actuation.myactuator.hw import (  # noqa: PLC0415 - mock only
-        actuator,
-    )
-    from flowgames.vision.optolution.hw import (  # noqa: PLC0415 - mock only
-        camera,
-    )
-
     config = collect.read_config()
     camera_values = dict(
         config["camera"],
@@ -399,8 +398,6 @@ def test_training_uses_upstream_entrypoint_without_custom_optimizer(
 
 def test_failed_camera_result_is_released(tmp_path):
     """A failed SDK grab cannot leak its acquisition buffer."""
-    from types import SimpleNamespace  # noqa: PLC0415 - test fixture
-
     released = []
     result = SimpleNamespace(
         GrabSucceeded=lambda: False,
@@ -430,8 +427,6 @@ def test_export_preserves_pixels_and_only_pairs_rectified_frames(
     tmp_path, monkeypatch, capture_format
 ):
     """Raw pixels survive export and pairing never references sensor images."""
-    import cv2  # noqa: PLC0415 - image fixture
-
     config = collect.read_config()
     config["frame_count"] = 8
     record = collect.plan(config)[0]
@@ -533,12 +528,6 @@ def test_failed_external_training_stops_workflow(tmp_path, monkeypatch):
 
 def test_predictions_resolve_relative_to_export(tmp_path, monkeypatch):
     """Evaluation references survive a different invocation directory."""
-    from types import SimpleNamespace  # noqa: PLC0415 - test fixture
-
-    import flowgym.make  # noqa: PLC0415 - estimator fixture
-    import jax.numpy as jnp  # noqa: PLC0415 - inference fixture
-    from PIL import Image  # noqa: PLC0415 - image fixture
-
     inputs = tmp_path / "inputs"
     inputs.mkdir()
     path = manifest(inputs, [row("record", "val")])

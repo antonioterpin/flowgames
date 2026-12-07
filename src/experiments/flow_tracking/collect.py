@@ -13,10 +13,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import cv2
 import goggles as gg
+import jax.numpy as jnp
 import numpy as np
+from flowgym.common.preprocess import build_preprocessing_steps
 
+from experiments.shared import composition
 from experiments.shared.motor_layout import build_motor_layout
+from flowgames.vision.camera import TriggeredCameraConfig
+from flowgames.vision.estimators import make_pair_estimator
 from flowgames.vision.utils import rectify_image
 
 from ._storage import RecordingWriter
@@ -132,12 +138,8 @@ def rectified_shape(camera: dict) -> tuple[int, int]:
 
 def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
     """Use the deployed router's preprocessing on an already rectified image."""
-    import jax.numpy as jnp  # noqa: PLC0415 - initialize only for this operation
-    from flowgym.common.preprocess import (  # noqa: PLC0415 - operation only
-        build_preprocessing_steps,
-    )
-
-    from experiments.flow_tracking.art_of_piv import (  # noqa: PLC0415 - operation only
+    # art_of_piv imports the recording schema and validation from this module.
+    from experiments.flow_tracking.art_of_piv import (  # noqa: PLC0415
         router_config,
     )
 
@@ -152,10 +154,6 @@ def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
 
 @lru_cache(maxsize=2)
 def _phase_estimator(shape: tuple[int, int]):
-    from flowgames.vision.estimators import (  # noqa: PLC0415 - image analysis only
-        make_pair_estimator,
-    )
-
     return make_pair_estimator(
         {
             "estimator": "dis_jax",
@@ -173,9 +171,6 @@ def _phase_estimator(shape: tuple[int, int]):
 
 
 def _phase_sample(a: np.ndarray, b: np.ndarray) -> tuple[float, float]:
-    import cv2  # noqa: PLC0415 - image operations only
-    import jax.numpy as jnp  # noqa: PLC0415 - image operations only
-
     flow = np.asarray(_phase_estimator(a.shape)(jnp.asarray(a), jnp.asarray(b)))
     mask = cv2.GaussianBlur((a + b) / 2, (0, 0), 5) > 12
     mask[:24] = mask[-24:] = False
@@ -565,7 +560,8 @@ def _capture_record(
     camera, motors, record: dict, config: dict, output: Path
 ) -> Path:
     """Read raw SDK results because grab_image omits acquisition metadata."""
-    from pypylon import pylon  # noqa: PLC0415 - hardware acquisition only
+    # Planning and archive export do not load the native Basler SDK.
+    from pypylon import pylon  # noqa: PLC0415
 
     try:
         command = record["command_rpm"]
@@ -640,28 +636,29 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
     if output.exists():
         raise FileExistsError("Acquisition requires a new session directory.")
     _validate_camera_timing(config)
-    from experiments.shared.composition import (  # noqa: PLC0415 - operation only
-        load_shared_config,
-    )
-    from flowgames.actuation.factory import (  # noqa: PLC0415 - operation only
+    # Importing the actuator factory also probes for Kvaser CAN bindings.
+    from flowgames.actuation.factory import (  # noqa: PLC0415
         get_actuator_config_from_dict,
     )
-    from flowgames.actuation.myactuator.hw.actuator import (  # noqa: PLC0415 - operation only
+
+    # The motor driver imports the CAN bindings used to open its channel.
+    from flowgames.actuation.myactuator.hw.actuator import (  # noqa: PLC0415
         ActuatorMyActuator,
     )
-    from flowgames.vision.camera import (  # noqa: PLC0415 - operation only
-        TriggeredCameraConfig,
-    )
-    from flowgames.vision.optolution.hw.camera import (  # noqa: PLC0415 - operation only
+
+    # The camera driver loads the native Basler SDK on import.
+    from flowgames.vision.optolution.hw.camera import (  # noqa: PLC0415
         OptolutionCamera,
     )
 
-    motor_values = load_shared_config("myactuator")
+    motor_values = composition.load_shared_config("myactuator")
     if motor_values.get("actuation_mode") != "speed":
         raise ValueError("Collection requires speed actuation mode.")
     if motor_values.get("actuator_model") != "MyActuator":
         raise ValueError("Collection requires the MyActuator model.")
-    camera_values = load_shared_config("camera_optolution")["camera_config"]
+    camera_values = composition.load_shared_config("camera_optolution")[
+        "camera_config"
+    ]
     geometry = {
         key: camera_values.get(key)
         for key in (

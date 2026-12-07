@@ -8,12 +8,21 @@ import csv
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
+import flowgym.make
 import goggles as gg
+import jax
+import jax.numpy as jnp
 import numpy as np
+from flowgym.common.base import NNEstimatorTrainableState
+from flowgym.common.preprocess import build_preprocessing_steps
+from flowgym.flow.art_of_piv.estimator import ArtOfPIVEstimator
+from PIL import Image
 
 from experiments.flow_tracking.collect import (
     FIELDS,
@@ -207,8 +216,6 @@ def prepare(
     workers: int = 1,
 ) -> None:
     """Audit inputs, materialize a recipe and invoke FlowGym's label builder."""
-    from PIL import Image  # noqa: PLC0415 - inspect input geometry only
-
     verify_library()
     rows, audit = audit_manifest(manifest)
     for row in rows:
@@ -349,7 +356,34 @@ def select_checkpoint(root: Path) -> Path:
     return Path(min(candidates)[2])
 
 
-def evaluate(  # noqa: PLR0912, PLR0915 - one bounded scoring pass
+def _prepare_evaluation_batch(
+    batch: list[dict],
+    transforms: list[Callable[[jax.Array], jax.Array]],
+    batch_size: int,
+) -> list[jax.Array]:
+    """Prepare both frame batches and pad to the compiled batch size."""
+    frames = []
+    for key in ("frame1", "frame2"):
+        arrays = [np.asarray(Image.open(row[key])) for row in batch]
+        processed = []
+        for array in arrays:
+            validate_image_shape(array.shape)
+            if array.dtype != np.uint8:
+                raise ValueError("Evaluation expects rectified uint8 frames.")
+            image = jnp.asarray(array, dtype=jnp.float32)[None]
+            for transform in transforms:
+                image = transform(image)
+            processed.append(image[0])
+        image = jnp.stack(processed)
+        if len(batch) < batch_size:
+            image = jnp.pad(
+                image, ((0, batch_size - len(batch)), (0, 0), (0, 0))
+            )
+        frames.append(image)
+    return frames
+
+
+def evaluate(
     manifest: Path,
     checkpoint: Path,
     output: Path,
@@ -359,16 +393,6 @@ def evaluate(  # noqa: PLR0912, PLR0915 - one bounded scoring pass
     limit: int | None = None,
 ) -> dict:
     """Score each selected pair once with deployed processing and weights."""
-    import jax  # noqa: PLC0415 - initialize only for this operation
-    import jax.numpy as jnp  # noqa: PLC0415 - initialize only for this operation
-    from flowgym.common.preprocess import (  # noqa: PLC0415 - operation only
-        build_preprocessing_steps,
-    )
-    from flowgym.make import (  # noqa: PLC0415 - operation only
-        make_estimator,
-    )
-    from PIL import Image  # noqa: PLC0415 - initialize only for this operation
-
     verify_library()
     rows, audit = audit_manifest(manifest)
     selected = [r for r in rows if r["split"] == split]
@@ -386,19 +410,12 @@ def evaluate(  # noqa: PLR0912, PLR0915 - one bounded scoring pass
         raise FileExistsError(output)
     config = router_config()
     transforms = build_preprocessing_steps(config["config"].pop("preprocess"))
-    state, _, _, model = make_estimator(
+    state, _, _, model = flowgym.make.make_estimator(
         estimator_config=config,
         image_shape=(1, 720, 768),
         load_from=str(checkpoint.resolve()),
         rng=jax.random.PRNGKey(0),
     )
-    from flowgym.common.base import (  # noqa: PLC0415 - typed router state
-        NNEstimatorTrainableState,
-    )
-    from flowgym.flow.art_of_piv.estimator import (  # noqa: PLC0415 - model check
-        ArtOfPIVEstimator,
-    )
-
     model = cast(ArtOfPIVEstimator, model)
     state = cast(NNEstimatorTrainableState, state)
     score = jax.jit(lambda a, b: model.q_estimate(a, b, state))
@@ -418,27 +435,8 @@ def evaluate(  # noqa: PLR0912, PLR0915 - one bounded scoring pass
         writer.writeheader()
         for start in range(0, len(selected), batch_size):
             batch = selected[start : start + batch_size]
-            images = []
-            for key in ("frame1", "frame2"):
-                arrays = [np.asarray(Image.open(row[key])) for row in batch]
-                processed = []
-                for array in arrays:
-                    validate_image_shape(array.shape)
-                    if array.dtype != np.uint8:
-                        raise ValueError(
-                            "Evaluation expects rectified uint8 frames."
-                        )
-                    image = jnp.asarray(array, dtype=jnp.float32)[None]
-                    for transform in transforms:
-                        image = transform(image)
-                    processed.append(image[0])
-                image = jnp.stack(processed)
-                if len(batch) < batch_size:
-                    image = jnp.pad(
-                        image, ((0, batch_size - len(batch)), (0, 0), (0, 0))
-                    )
-                images.append(image)
-            logits = np.asarray(score(*images))[: len(batch)]
+            frames = _prepare_evaluation_batch(batch, transforms, batch_size)
+            logits = np.asarray(score(*frames))[: len(batch)]
             if logits.shape != (len(batch), 2) or not np.isfinite(logits).all():
                 raise ValueError(
                     "Nonfinite or incorrectly shaped router logits."
@@ -489,8 +487,6 @@ def evaluate(  # noqa: PLR0912, PLR0915 - one bounded scoring pass
 
 def export_deployment(checkpoint: Path, output: Path) -> None:
     """Export a movable estimator bundle with a local checkpoint copy."""
-    import shutil  # noqa: PLC0415 - initialize only for this operation
-
     verify_library()
     if not checkpoint.is_dir():
         raise FileNotFoundError(checkpoint)

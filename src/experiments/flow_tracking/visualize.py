@@ -37,7 +37,9 @@ def preprocessing_steps(run: Path) -> list[dict]:
         raise ValueError("Preview requires an inline estimator configuration.")
     steps = (estimator.get("config") or {}).get("preprocess")
     if steps is None:
-        from experiments.shared.node_configs import (  # noqa: PLC0415 - on demand
+        # Preset fallback loads shared config machinery that imports JAX.
+        # Runs with saved steps can resolve their recipe without it.
+        from experiments.shared.node_configs import (  # noqa: PLC0415
             load_estimator_config,
         )
 
@@ -50,12 +52,14 @@ def preprocessing_steps(run: Path) -> list[dict]:
 
 def preprocess_image(pixels: np.ndarray, steps: list[dict]) -> np.ndarray:
     """Apply the estimator transforms to one full-resolution exposure on CPU."""
-    import jax  # noqa: PLC0415 - raw previews do not initialize JAX
+    # Raw frame previews can run without importing JAX.
+    import jax  # noqa: PLC0415
 
     if pixels.ndim != 2:
         raise ValueError("Preprocessing requires a grayscale exposure.")
     with jax.default_device(jax.devices("cpu")[0]):
-        from flowgym.common.preprocess import (  # noqa: PLC0415 - CPU context
+        # Importing the transform builder also loads the estimator registry.
+        from flowgym.common.preprocess import (  # noqa: PLC0415
             build_preprocessing_steps,
         )
 
