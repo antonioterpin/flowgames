@@ -13,6 +13,7 @@ import yaml
 from PIL import Image
 
 from experiments.flow_tracking import art_of_piv, collect
+from experiments.flow_tracking.manifest import FIELDS, read_manifest
 
 
 def manifest(tmp_path, rows, *, image_splits=()):
@@ -28,7 +29,7 @@ def manifest(tmp_path, rows, *, image_splits=()):
                     frame
                 )
     with path.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=collect.FIELDS)
+        writer = csv.DictWriter(handle, fieldnames=FIELDS)
         writer.writeheader()
         writer.writerows(rows)
     return path
@@ -85,7 +86,7 @@ def test_manifest_resolves_relocated_frames(tmp_path, labeled_rows):
     original = tmp_path / "original"
     manifest(original, labeled_rows)
     moved = original.rename(tmp_path / "moved")
-    rows = art_of_piv.read_manifest(moved / "pairs.csv")
+    rows = read_manifest(moved / "pairs.csv")
     assert rows[0]["frame1"] == str(
         moved / labeled_rows[0]["frame1"]
     ), "Frame references follow the manifest"
@@ -111,7 +112,7 @@ def test_manifest_rejects_frame_reuse_and_split_leakage(
     """Pairs cannot reuse a frame or split a recording."""
     path = manifest(tmp_path, [row("a"), second])
     with pytest.raises(ValueError, match=message):
-        art_of_piv.read_manifest(path)
+        read_manifest(path)
 
 
 def test_paper_library_order_and_central_crop():
@@ -237,7 +238,7 @@ def test_manifest_requires_both_labels_in_each_split(
         if (pair["split"], pair["label"]) != (missing_split, 1)
     ]
     with pytest.raises(ValueError, match="each contain both labels"):
-        art_of_piv.read_manifest(manifest(tmp_path, rows))
+        read_manifest(manifest(tmp_path, rows))
 
 
 def test_source_requires_clean_pinned_revision(tmp_path, monkeypatch):

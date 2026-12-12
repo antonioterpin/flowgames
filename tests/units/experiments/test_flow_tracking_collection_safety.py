@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from experiments.flow_tracking import collect
+from experiments.flow_tracking.manifest import write_manifest
 from experiments.shared import composition
 from flowgames.actuation.myactuator.hw import actuator
 from flowgames.vision.optolution.hw import camera
@@ -243,6 +244,7 @@ def test_capture_stops_before_persistence_and_exports_pairs(
         pixels = cv2.imread(
             str(folder / "images" / kind / "frame000000.png"), -1
         )
+        assert pixels is not None, "Exported frame can be read"
         np.testing.assert_array_equal(pixels, raw)
         assert pixels.dtype == np.uint8, "Export keeps grayscale byte pixels"
     images = [
@@ -258,7 +260,7 @@ def test_capture_stops_before_persistence_and_exports_pairs(
     assert (
         images[-1]["extra.camera_timestamp_ns"] == 7 * 16666667
     ), "Image events retain acquisition timestamps"
-    with collect.write_manifest(output).open(newline="") as handle:
+    with write_manifest(output).open(newline="") as handle:
         pairs = list(csv.DictReader(handle))
     assert len(pairs) == 4, "List every complete pair"
     for pair in pairs:

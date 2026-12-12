@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
 import hashlib
 import json
 import signal
@@ -21,13 +20,13 @@ import numpy as np
 from experiments.shared import composition
 from experiments.shared.motor_layout import build_motor_layout
 
+from . import manifest
 from ._storage import RecordingWriter
 
 if TYPE_CHECKING:
     from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 
 CONFIG = Path(__file__).with_name("configs") / "collection.yaml"
-FIELDS = ["frame1", "frame2", "label", "split"]
 MOTOR_LAYOUT = build_motor_layout(
     cylinder_ids=[3, 4, 5],
     cylinder_max_rpm=150,
@@ -503,34 +502,6 @@ def export_record(
     return result
 
 
-def write_manifest(output: Path) -> Path:
-    """Write relative pairs from completed recording exports."""
-    paths = [
-        *output.glob("recordings/*/recording.json"),
-        *output.glob("recordings/*/artifacts/recording.json"),
-    ]
-    records = [json.loads(path.read_text()) for path in sorted(paths)]
-    temporary = output / "pairs.csv.tmp"
-    with temporary.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=FIELDS)
-        writer.writeheader()
-        for record in records:
-            for index in record["pair_indices"]:
-                frames = record.get("frame_directory", "frames")
-                prefix = f"recordings/{record['record_id']}/{frames}"
-                writer.writerow(
-                    dict(
-                        frame1=f"{prefix}/frame{index:06d}.png",
-                        frame2=f"{prefix}/frame{index + 1:06d}.png",
-                        label=record["label"],
-                        split=record["split"],
-                    )
-                )
-    path = output / "pairs.csv"
-    temporary.replace(path)
-    return path
-
-
 def _stop_cylinders(motors: Any, config: dict) -> None:
     """Zero cylinders while retaining the two circulation setpoints."""
     motors.apply(
@@ -722,7 +693,7 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
         for record in records:
             archive = _capture_record(camera, motors, record, config, output)
             export_record(archive, camera_values, record, config, output)
-            write_manifest(output)
+            manifest.write_manifest(output)
     finally:
         try:
             _close_devices(motors, camera, config)
@@ -764,7 +735,7 @@ def main() -> None:
             config,
             args.output,
         )
-        write_manifest(args.output)
+        manifest.write_manifest(args.output)
 
 
 if __name__ == "__main__":
