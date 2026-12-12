@@ -171,27 +171,27 @@ def test_capture_stops_before_persistence_and_exports_pairs(
     raw = np.zeros((720, 768), np.uint8)
     raw[200:205, 300:305] = 123
     events = []
-    released = []
+    grabs = []
 
-    def retrieve(*_args):
-        index = len(released)
-        return SimpleNamespace(
-            Array=raw,
-            TimeStamp=index * 16666667,
-            BlockID=index,
-            GrabSucceeded=lambda: True,
-            Release=lambda: released.append(index),
-        )
+    def grab_raw_frame(*, timeout):
+        assert timeout == 3000
+        index = len(grabs)
+        grabs.append(index)
+        return raw.copy(), index * 16666667, index
+
+    def feedback(*, require_fresh):
+        assert require_fresh
+        return np.asarray(record["command_rpm"])
 
     def apply(command):
         if command[3] == 0:
-            events.append(("stop", len(released)))
+            events.append(("stop", len(grabs)))
 
     original_write = collect.RecordingWriter.write
 
     def save(writer, *args, **kwargs):
         if not events or events[-1][0] != "save":
-            events.append(("save", len(released)))
+            events.append(("save", len(grabs)))
         return original_write(writer, *args, **kwargs)
 
     monkeypatch.setattr(collect.RecordingWriter, "write", save)
@@ -200,14 +200,12 @@ def test_capture_stops_before_persistence_and_exports_pairs(
         "time",
         SimpleNamespace(
             monotonic=lambda: 0,
-            time=lambda: len(released) / 60,
+            time=lambda: len(grabs) / 60,
         ),
     )
     archive = collect._capture_record(
-        SimpleNamespace(camera=SimpleNamespace(RetrieveResult=retrieve)),
-        SimpleNamespace(
-            apply=apply, _get_feedback=lambda: record["command_rpm"]
-        ),
+        SimpleNamespace(grab_raw_frame=grab_raw_frame),
+        SimpleNamespace(apply=apply, get_feedback=feedback),
         record,
         config,
         tmp_path,
@@ -215,7 +213,7 @@ def test_capture_stops_before_persistence_and_exports_pairs(
     assert events == [
         ("stop", 8),
         ("save", 8),
-    ], "Release and stop before saving"
+    ], "Finish capture and stop before saving"
     if legacy:
         with collect.load_capture(archive) as data:
             archive = tmp_path / "capture.npz"
@@ -276,13 +274,14 @@ def test_live_feedback_timeout_stops_cylinders(tmp_path):
     config.update(frame_count=8, settle_seconds=0)
     commands = []
 
-    def feedback():
+    def feedback(*, require_fresh):
+        assert require_fresh
         raise TimeoutError("stale feedback")
 
     with pytest.raises(TimeoutError, match="stale feedback"):
         collect._capture_record(
             None,
-            SimpleNamespace(apply=commands.append, _get_feedback=feedback),
+            SimpleNamespace(apply=commands.append, get_feedback=feedback),
             collect.plan(config)[0],
             config,
             tmp_path,
@@ -295,6 +294,39 @@ def test_live_feedback_timeout_stops_cylinders(tmp_path):
         20: 1,
     }, "Feedback failure retains circulation only"
     assert not list(tmp_path.iterdir()), "Failed acquisition is not persisted"
+
+
+@pytest.mark.parametrize("timed_out", [False, True])
+def test_live_grab_failure_stops_cylinders(tmp_path, timed_out):
+    """Propagate acquisition failures and leave the failed recording unsaved."""
+    config = collect.read_config()
+    config.update(frame_count=8, settle_seconds=0)
+    record = collect.plan(config)[0]
+    commands = []
+
+    def grab_raw_frame(*, timeout: int):
+        assert timeout == 3000
+        if timed_out:
+            raise TimeoutError("Camera timed out")
+        return None
+
+    error = TimeoutError if timed_out else RuntimeError
+    message = "Camera timed out" if timed_out else "Failed to grab a raw"
+    with pytest.raises(error, match=message):
+        collect._capture_record(
+            SimpleNamespace(grab_raw_frame=grab_raw_frame),
+            SimpleNamespace(
+                apply=commands.append,
+                get_feedback=lambda *, require_fresh: np.asarray(
+                    record["command_rpm"]
+                ),
+            ),
+            record,
+            config,
+            tmp_path,
+        )
+    assert commands[-1] == {3: 0, 4: 0, 5: 0, 8: -1, 20: 1}
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.fixture

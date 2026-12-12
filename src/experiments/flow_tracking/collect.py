@@ -511,7 +511,7 @@ def _stop_cylinders(motors: Any, config: dict) -> None:
 
 def _sample_feedback(motors: Any, command: list, config: dict) -> dict:
     """Require fresh RPM feedback within the command tolerance."""
-    measured = np.asarray(motors._get_feedback())
+    measured = motors.get_feedback(require_fresh=True)
     if (
         measured.shape != (5,)
         or not np.isfinite(measured).all()
@@ -543,9 +543,7 @@ def _close_devices(motors: Any, camera: Any, config: dict) -> None:
 def _capture_record(
     camera, motors, record: dict, config: dict, output: Path
 ) -> Path:
-    """Read raw SDK results because grab_image omits acquisition metadata."""
-    # Planning and archive export do not load the native Basler SDK.
-    from pypylon import pylon  # noqa: PLC0415
+    """Save raw frames with acquisition timing and fresh motor feedback."""
 
     try:
         command = record["command_rpm"]
@@ -560,10 +558,7 @@ def _capture_record(
         )
         deadline = time.monotonic() + config["settle_seconds"]
         while time.monotonic() < deadline:
-            result = camera.camera.RetrieveResult(
-                3000, pylon.TimeoutHandling_ThrowException
-            )
-            result.Release()
+            camera.grab_raw_frame(timeout=3000)
         frames, stamps, blocks, hosts, feedback = [], [], [], [], []
         next_feedback = 0.0
         for index in range(config["frame_count"]):
@@ -575,18 +570,14 @@ def _capture_record(
                 next_feedback = (
                     time.monotonic() + config["feedback_period_seconds"]
                 )
-            result = camera.camera.RetrieveResult(
-                3000, pylon.TimeoutHandling_ThrowException
-            )
-            try:
-                if not result.GrabSucceeded():
-                    raise RuntimeError(result.ErrorDescription)
-                frames.append(np.array(result.Array, copy=True))
-                stamps.append(int(result.TimeStamp))
-                blocks.append(int(result.BlockID))
-                hosts.append(time.time())
-            finally:
-                result.Release()
+            frame = camera.grab_raw_frame(timeout=3000)
+            if frame is None:
+                raise RuntimeError("Failed to grab a raw recording frame.")
+            image, timestamp, block_id = frame
+            frames.append(image)
+            stamps.append(timestamp)
+            blocks.append(block_id)
+            hosts.append(time.time())
     finally:
         _stop_cylinders(motors, config)
     archive = output / "captures" / record["record_id"]
