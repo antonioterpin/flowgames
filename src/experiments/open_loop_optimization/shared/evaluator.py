@@ -14,13 +14,9 @@ Trial params use Hydra / OmegaConf dotted paths (e.g.
 directly. Per-team scores come back via a single marker line on
 ``run_one``'s stdout; everything else streams to W&B.
 
-A trial is finished when its process exits. The goggles logging host it
-spawned deliberately outlives it to finish syncing the trial's W&B runs;
-that sync continues in the background while the solver moves on to the
-next trial, and console lines the host emits after the trial's exit are
-not relayed to the solver's stdout. Every trial hosts goggles on its own
-socket path (derived from ``GOGGLES_SOCKET``), so a next trial never
-attaches to the prior trial's still-winding-down host.
+After shutting down the environment and cleaning up its producers, the
+trial waits for its logging host to finish syncing its W&B runs before
+reporting scores. The subprocess timeout includes this wait.
 
 Setup-specific call sites pass their ``run_one`` module path and any
 extra env vars (e.g. ``solver_name`` for v1); the core behavior is
@@ -52,12 +48,8 @@ TEAM_SCORES_MARKER: str = "__FLOWGAMES_TEAM_SCORES__"
 
 # Port env vars consumed by the per-setup ``configs/network.py``. Each trial
 # subprocess gets a fresh free port for each so concurrent / back-to-back
-# trials never collide on a shared port. The goggles unix socket
-# (``GOGGLES_SOCKET``) is freshened separately with a per-trial path suffix:
-# the prior trial's logging host keeps its socket alive for a while after
-# that trial exits (it still has W&B syncing and an event backlog to work
-# through), and a next trial reusing the path would attach to that dying
-# host and leak its console/W&B events into the prior trial's runs.
+# trials never collide on a shared port. The logging socket
+# (``GOGGLES_SOCKET``) also gets a per-trial path suffix to isolate events.
 _PORT_ENV_VARS: tuple[str, ...] = (
     "FLOWGAMES_ENVIRONMENT_PORT",
     "FLOWGAMES_MOTORS_PORT",
