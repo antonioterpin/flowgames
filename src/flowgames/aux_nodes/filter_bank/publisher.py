@@ -18,7 +18,7 @@ from tinyros import TinyNetworkConfig
 from flowgames.component import VALID_CMDS as BASE_VALID_CMDS
 from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
-from flowgames.logging import get_loggers, log_value
+from flowgames.logging import LogValue, get_loggers, log_value, log_values
 from flowgames.transport import wait_for_delivery
 from flowgames.utils import POLLING_TIME_S
 
@@ -216,18 +216,12 @@ class FilterBankPublisher(ComponentNode):
                 warmup_complete = self._warmup_remaining == 0
 
         if self.should_log:
+            metrics: dict[str, LogValue] = {}
             if value is not None:
-                log_value(
-                    value=value,
-                    prefix=f"{self.name}/input",
-                    logger_type="episodic",
-                )
+                metrics[f"{self.name}/input"] = value
             if not self.timer_mode and filtered is not None:
-                log_value(
-                    value=filtered,
-                    prefix=f"{self.name}/output",
-                    logger_type="episodic",
-                )
+                metrics[f"{self.name}/output"] = filtered
+            log_values(metrics, "episodic", sampled_at=time.perf_counter())
 
         if self._publish_on_input:
             self.publish_output()

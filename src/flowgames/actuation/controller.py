@@ -15,6 +15,7 @@ from flowgames.environment.types import FlowGamesCmd
 from flowgames.logging import (
     get_loggers,
     log_value,
+    log_values,
 )
 
 VALID_CMDS = [
@@ -211,20 +212,20 @@ class ActuationController(ComponentNode):
         self._episodic_logger.debug(
             f"Set actuation {command} with feedback {feedback}"
         )
-        time_elapsed = time.perf_counter() - start_command
-        log_value(
-            value=time_elapsed,
-            prefix=f"timing/{self.config.name}/on_actuation_command_s",
-            logger_type="episodic",
-        )
-        log_value(
-            value=(
-                np.array(list(command.values()))
-                if isinstance(command, dict)
-                else command
-            ),
-            prefix=f"{self.config.name}/command_{self.actuator.mode}",
-            logger_type="episodic",
+        completed_at = time.perf_counter()
+        log_values(
+            {
+                f"timing/{self.config.name}/on_actuation_command_s": (
+                    completed_at - start_command
+                ),
+                f"{self.config.name}/command_{self.actuator.mode}": (
+                    np.array(list(command.values()))
+                    if isinstance(command, dict)
+                    else command
+                ),
+            },
+            "episodic",
+            sampled_at=completed_at,
         )
         return feedback
 
