@@ -83,9 +83,12 @@ CUDA_VISIBLE_DEVICES=0 uv run python -m experiments.channel_tracking.benchmark \
 ```
 
 This measures three blocks of 100 synchronized calls after 20 warmup calls.
-Every block's 95th percentile must meet the budget. If a shipped candidate fails
-on the selected device, the coordinator rejects the changed eligible pool rather
-than silently changing the comparison.
+Every block's 95th percentile must meet the budget. Each newly measured
+candidate has a result in `timing/<candidate-id>.json` and a structured artifact
+indexed by `timing/log.jsonl`. The benchmark reuses existing candidate JSON files
+when resumed and updates `eligible.json` from those results. If a shipped
+candidate fails on the selected device, the coordinator rejects the changed
+eligible pool rather than silently changing the comparison.
 
 Each of five repetitions starts each procedure with one uncontrolled recording.
 A fixed DIS is selected using relative AEPE. Each of five updates then collects
