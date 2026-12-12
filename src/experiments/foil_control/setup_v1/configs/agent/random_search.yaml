@@ -1,0 +1,10 @@
+# Random search: the novelty search's trials without its model. Every pose
+# is a uniform draw from the command grid, inside the soft wall and never
+# repeated; init_size follows the budget, so nothing is fitted or chosen by
+# novelty.
+defaults:
+  - beacon
+  - _self_
+
+init_sampler: grid_uniform
+init_size: ${.budget}

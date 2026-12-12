@@ -10,7 +10,7 @@ These three selectors compose independently:
 
 | Selector | Presets |
 |---|---|
-| `agent` | `beacon`, `ldmax_analysis`, `repeatability`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
+| `agent` | `beacon`, `random_search`, `ldmax_analysis`, `repeatability`, `replay`, `ppo`, `dreamer` (`dreamer_cpu` for CPU runs) |
 | `objective` | `mean_lift_to_drag`, `lift_to_drag`, `lift_max`, `drag_min`, `lift_to_drag_std_min`, `lift_std_min`, `drag_std_min`, `drag_min_lift_1pct` |
 | `action` | `scale`, `project`, `clip` |
 
@@ -123,6 +123,7 @@ signal. Rewards and action presets are independent of these changes.
 | `forces` | Lift and drag in mN |
 | `force_mean` | Mean lift and drag in mN across warmup and the episode, then the number of readings |
 | `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
+| `lift_to_drag` | Lift divided by drag from the same reading, drag floored at 1 mN (the per-step L/D reward's ratio); `agent.add_observations=[lift_to_drag]` gives `[joint feedback, lift, drag, lift/drag]` |
 | `flow` | Flow grid with two velocity channels |
 | `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |
 | `previous_action` | Seven normalized commands from the previous step, before actuator mapping, offset, clipping or wall correction |
@@ -235,6 +236,14 @@ and settles at the first file action before playback starts from time zero.
 the sequence. Keep the source run's mapping and joint limits to reproduce
 its physical motion. See the [replay formats](../../guides/launchers/replay-agent.md#supported-file-formats).
 
+To replay a whole run, point `agent.trajectory_path` at a folder of
+per-episode files: episode N plays its Nth `.csv` or `.npz` file in
+file-name order (`ep000.csv`, `ep001.csv`, ...), and after the last file
+the folder starts again. Set `agent.max_episodes` to the number of files.
+A sequence that starts at home (all zeros) settles once per reset, at home,
+as a learning run does; any other first action is reached and settled at
+after the neutral settle and reference.
+
 ## Reset and measurement
 
 Devices remain running between evaluations. The load cell tares once at
@@ -247,6 +256,12 @@ propellers report their speeds: a propeller that misses its command is
 commanded again, every 2 s up to `propellers.actuator.max_attempts` times
 (20), and one that never reaches its speed ends the run. It then moves to the candidate and waits
 `reset_settle_s` again. Episode timing and recording start after this sequence.
+
+Set `home_settle_s` to wait a different time at home than at the candidate.
+For example, `home_settle_s=20.0 reset_settle_s=50.0 max_steps_per_episode=300`
+waits 20 s at home and 50 s at the candidate, then measures for 10 s.
+A run whose episodes start at home, such as a learning run, waits
+`reset_settle_s` there. The reference is collected after the home wait.
 `max_steps_per_episode` sets the measurement length. Scores use every episode
 observation, including the initial observation returned by reset.
 
@@ -261,9 +276,14 @@ report requires two-dimensional outcomes; other output dimensions still
 produce trial records, predictions and metrics.
 
 The parameters `action_1` through `action_7` range from -1 to 1, with
-`grid_step` expressed in normalized units. The whole normalized action box is
-available to the solver. Configure joint travel with `max_angle_deg` and
-final-tip clearance with `wall_limit_mm` in the shared
+`grid_step` expressed in normalized units. BEACON measures only the controls
+the foil holds as commanded: candidates whose pose the soft wall would
+correct are removed before the posterior is sampled, and so are initial
+points. The foil would hold such a pose elsewhere, on the wall, and its
+forces would belong to that other pose. The filter uses the foil node's own
+settings, so the two cannot disagree; with `wall_limit_mm=null` (as with
+`action=clip`) every control is available. Configure joint travel with
+`max_angle_deg` and final-tip clearance with `wall_limit_mm` in the shared
 [`kstx06plus` configuration](../../../src/experiments/shared/configs/kstx06plus.yaml)
 or through `+foil.<name>=<value>` overrides. See
 [Sequential joint controls](#sequential-joint-controls) to choose the mapping.
@@ -288,6 +308,27 @@ Override settings with `agent.<name>=<value>`, including
 Device overrides such as `+foil.wall_limit_mm=<distance>` and
 `+load_cell.sampling_hz=<rate>` configure the receiving nodes.
 The run's `obs_polling_freq` sets the observation polling rate.
+
+### Random search
+
+`agent=random_search` measures poses as the novelty search does, but picks
+them without a model: every pose is a uniform draw from the same command
+grid, inside the soft wall and never repeated. It sets
+`agent.init_sampler=grid_uniform`, which draws every grid value of every
+control with equal probability, and makes `agent.init_size` follow
+`agent.budget`, so the Gaussian process is never fitted. Reset, devices,
+trial records and the boundary report are the novelty search's, so the two
+compare directly at the same budget:
+
+```bash
+uv run python -m experiments.foil_control.setup_v1.run \
+  agent=random_search agent.budget=500 +foil.wall_limit_mm=35
+```
+
+`agent.seed` selects the draws. The default `agent.init_sampler=lhs` keeps
+the novelty search's Latin-hypercube start. Snapped to the grid, a Latin
+hypercube draws the two end values of each control half as often as the
+others; `grid_uniform` draws them alike.
 
 With `storage.enabled=true`, `log.jsonl` records forces, observations and
 rewards. Boundary trials are under `artifacts/`; `boundary/*` scalar metrics in
@@ -421,7 +462,9 @@ affect its proposals: run it with `mode=<reward mode>` only, since an
 `objective=` preset would replace novelty with that reward.
 
 The source folder must contain recorded trials with enough complete force
-measurements to fit the model. Each trial must contain `action_1` through
+measurements to fit the model. Trials whose pose the current foil settings'
+soft wall would correct are left out of the model, with a warning: their
+forces were measured at the pose the wall moved them to. Each trial must contain `action_1` through
 `action_7` in [-1, 1]. Replay and warm starts reject degree-based `joint_*`
 records, even when their values fall inside that range. BEACON excludes
 source controls from new proposals; `agent.budget` counts only new episodes.
@@ -454,6 +497,20 @@ Set `network_camera.mode=image` to save an image at
 [recording guide](../../guides/launchers/recording.md) for setup,
 output paths and timing limitations.
 
+`++vision.log_full_s.image=<period>` logs the PIV camera's image pairs
+during every episode with any agent, at most one pair per `<period>`
+seconds: 0.033 keeps every pair of the 30 Hz image stream, larger periods
+skip pairs (the camera launcher's
+[full payload logging](../../guides/launchers/camera.md)). With
+`++vision.log_full_wandb=false` they stay out of W&B and the run's storage
+writes each pair as one raw uint8 array,
+`vector_fields/vision/image_pair/episode<N>_<step>.npy`, about 1.5 MB per
+pair, so about 2.7 GB per 60 s episode at the full rate. When the agent
+observes flow the pairs come from the camera that feeds it; otherwise the
+camera runs only to log them, publishing nothing and estimating no flow, so
+the agent's observations do not change. Videos are assembled from the
+logged pairs afterwards.
+
 The node endpoints are configured by `FLOWGAMES_ENVIRONMENT_PORT`,
 `FLOWGAMES_FOIL_PORT`, `FLOWGAMES_LOADCELL_PORT`,
 `FLOWGAMES_PROPELLERS_PORT`, `FLOWGAMES_VISION_PORT` and
@@ -474,7 +531,8 @@ For example, `reference.topic=foil.joint_angles reference.duration=2.0`
 measures a baseline for the joint-angle topic. Set `reference=null` to
 disable collection.
 
-Every reset pose uses the same `reset_settle_s` wait, including the offset pose.
+Every reset pose uses the same `reset_settle_s` wait, including the offset
+pose, unless `home_settle_s` sets the wait at home.
 Reference collection follows the first pose's settling wait and finishes
 before movement to a fixed or agent-supplied pose. That pose then settles
 for `reset_settle_s` before the episode starts. Searches that move directly

@@ -19,7 +19,7 @@ from pupil_apriltags import Detector
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from flowgames.local_config import local_config_path
+from flowgames.local_config import local_config_path, overlay_section
 from flowgames.logging import attach_console
 from flowgames.pids import track_current_process
 from flowgames.vision.camera import (
@@ -473,8 +473,13 @@ def main() -> None:  # noqa: PLR0912, PLR0915
         "src/flowgames/vision/optolution/calibration/vision.yaml"
     )
 
-    # Start receiving images
-    camera_config = get_camera_config_from_dict(config["camera_config"])
+    # Start receiving images, from this machine's PIV camera when local.yaml
+    # names one among several attached.
+    camera_settings = dict(config["camera_config"])
+    local_camera = overlay_section("camera_optolution").get("camera_config")
+    if isinstance(local_camera, dict) and "camera_id" in local_camera:
+        camera_settings["camera_id"] = local_camera["camera_id"]
+    camera_config = get_camera_config_from_dict(camera_settings)
     expected_config = "OptolutionCamera requires a TriggeredCameraConfig."
     assert isinstance(camera_config, TriggeredCameraConfig), expected_config
     if (

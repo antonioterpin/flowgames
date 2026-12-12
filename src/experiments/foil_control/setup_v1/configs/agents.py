@@ -28,7 +28,7 @@ from experiments.open_loop_optimization.foil_v1.config import (
     read_trials,
     trial_action,
 )
-from experiments.shared.agents.replay import load_trajectory
+from experiments.shared.agents.replay import load_trajectories
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesCmd
 
@@ -223,6 +223,7 @@ def build_beacon_agent_config(
     obs_polling_freq: float,
     artifacts_dir: str,
     beacon: Mapping[str, Any],
+    foil: Mapping[str, Any],
     objective: str | None = None,
 ) -> dict[str, Any]:
     """Build the BEACON agent configuration for foil_control.
@@ -231,6 +232,8 @@ def build_beacon_agent_config(
         obs_polling_freq: Observation polling rate from the run configuration.
         artifacts_dir: Output directory for trial records and reports.
         beacon: Solver settings, such as ``budget`` and ``seed``.
+        foil: The foil node's actuator settings. BEACON measures only the
+            poses its soft wall leaves alone.
         objective: Named force objective, ``mean_reward`` to maximize the
             configured reward, or None to explore outcomes.
 
@@ -246,6 +249,7 @@ def build_beacon_agent_config(
         "forces_topic": Topics.LOADCELL_FORCES,
         "artifacts_dir": artifacts_dir,
         "beacon": dict(beacon),
+        "foil": dict(foil),
         "objective": objective,
     }
 
@@ -299,11 +303,15 @@ def build_action_replay_config(
     rate_hz: float | None = None,
     on_exhausted: str = "hold",
 ) -> dict[str, Any]:
-    """Replay a file or hold controls, settling at its first action on reset."""
+    """Replay a file or hold controls, settling at its first action on reset.
+
+    A folder of per-episode files (see ``load_trajectories``) replays a
+    recorded run; resets settle at the first file's first action.
+    """
     if trajectory_path is not None:
-        trajectory = load_trajectory(
+        trajectory = load_trajectories(
             trajectory_path, rate_hz=rate_hz, motor_names=ACTIONS
-        )
+        )[0]
         initial = trajectory.command_at(0.0)
         action = [initial[joint] for joint in ACTIONS]
     controls = _action_config(action, obs_polling_freq)
@@ -368,6 +376,7 @@ def build_ldmax_analysis_agent_config(
     obs_polling_freq: float,
     artifacts_dir: str,
     beacon: Mapping[str, Any],
+    foil: Mapping[str, Any],
     objective: str | None = "lift_to_drag",
 ) -> dict[str, Any]:
     """Validate earlier measurements and configure an episode-based search.
@@ -377,6 +386,8 @@ def build_ldmax_analysis_agent_config(
         obs_polling_freq: Observation polling rate.
         artifacts_dir: Destination for new trials and reports.
         beacon: Shared solver settings; budget counts new measurements.
+        foil: The foil node's actuator settings. The search measures, and
+            starts from, only the poses its soft wall leaves alone.
         objective: Foil search objective. ``lift_to_drag`` maximizes the
             ratio of episode-mean forces; ``mean_reward``, set by any
             ``objective=`` preset, maximizes the episode mean of that
@@ -420,4 +431,5 @@ def build_ldmax_analysis_agent_config(
         "warm_start": warm_start,
         "objective": objective,
         "beacon": {"init_size": 2, **beacon},
+        "foil": dict(foil),
     }

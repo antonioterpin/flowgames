@@ -1,4 +1,7 @@
-"""Episode measurements, warm-start search and report lifecycle tests."""
+"""Episode measurements, warm-start search and report lifecycle tests.
+
+A warm-start trial whose pose the foil would correct stays out of the model.
+"""
 
 from __future__ import annotations
 
@@ -161,6 +164,15 @@ def test_a_run_that_is_over_ends_the_measurement() -> None:
 
 
 _RANGE_DEG = 5.0
+# The foil node's settings: a 10 deg range projected into a 35 mm wall.
+_FOIL: dict[str, Any] = {
+    "joint_nodes": [101, 102, 103, 104, 105, 106, 107],
+    "max_angle_deg": 10.0,
+    "wall_limit_mm": 35.0,
+    "wall_violation": "project",
+}
+# Every joint at +10 deg: link 7's tip 58.9 mm across, past the wall.
+_PAST_WALL_ID = "lift_to_drag_past_wall"
 
 
 class _PoseEnv:
@@ -219,17 +231,26 @@ class _PoseEnv:
         self.closed = True
 
 
-def _warm_start(tmp_path: Path) -> Path:
-    """An earlier search's folder: 6 small poses, scored as _PoseEnv does."""
+def _warm_start(tmp_path: Path, *, past_wall: bool = False) -> Path:
+    """An earlier search's folder: 6 small poses, scored as _PoseEnv does.
+
+    With ``past_wall``, a seventh trial records every joint at +1, a pose
+    the foil would have moved onto the wall.
+    """
     folder = tmp_path / "earlier_search"
     folder.mkdir()
     rng = np.random.default_rng(0)
+    poses = [
+        (f"lift_to_drag_{i:04d}", np.round(rng.uniform(-0.2, 0.2, 7), 1))
+        for i in range(6)
+    ]
+    if past_wall:
+        poses.append((_PAST_WALL_ID, np.ones(7)))
     lines = []
-    for i in range(6):
-        pose = np.round(rng.uniform(-0.2, 0.2, 7), 1)
+    for trial_id, pose in poses:
         lines.append(
             {
-                "trial_id": f"lift_to_drag_{i:04d}",
+                "trial_id": trial_id,
                 "params": {
                     f"action_{j + 1}": float(a) for j, a in enumerate(pose)
                 },
@@ -254,11 +275,13 @@ def _launch(
     env: _PoseEnv,
     budget: int = 3,
     objective: str | None = "lift_to_drag",
+    *,
+    past_wall: bool = False,
 ) -> Path:
     """Run the analysis on the fake environment; its run folder."""
     run = tmp_path / "run"
     config = build_ldmax_analysis_agent_config(
-        warm_start=str(_warm_start(tmp_path)),
+        warm_start=str(_warm_start(tmp_path, past_wall=past_wall)),
         obs_polling_freq=30.0,
         artifacts_dir=str(run),
         beacon={
@@ -267,6 +290,7 @@ def _launch(
             "candidate_pool_size": 100,
             "gp_n_iter": 5,
         },
+        foil=_FOIL,
         objective=objective,
     )
     monkeypatch.setattr(ldmax_analysis, "make_env", lambda *args: env)
@@ -324,6 +348,28 @@ def test_the_search_starts_warm_and_measures_each_pick_in_an_episode(
         ), f"The episode's mean reward, got {trial.scores}"
     assert len(report.call_args.args[0]) == 3, "Log all completed trials"
     assert env.closed, "The agent closes its environment once the run is over"
+
+
+def test_a_warm_start_pose_the_foil_would_move_stays_out_of_the_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Its forces belong to the pose the wall moved it to, not its own."""
+    starts: list[list[str]] = []
+    solver = ldmax_analysis.SOLVERS["beacon"]
+
+    def recording(*args: Any, **kwargs: Any) -> Any:
+        starts.append([trial.trial_id for trial in kwargs["start"]])
+        return solver(*args, **kwargs)
+
+    monkeypatch.setitem(ldmax_analysis.SOLVERS, "beacon", recording)
+    env = _PoseEnv(episode_steps=4, episodes=3)
+
+    _launch(monkeypatch, tmp_path, env, budget=3, past_wall=True)
+
+    assert starts == [
+        [f"lift_to_drag_{i:04d}" for i in range(6)]
+    ], f"Only the 6 poses the foil held may start the model, got {starts}"
+    assert env.closed, "The search runs to the end without the dropped trial"
 
 
 def test_the_search_can_maximize_the_mean_episode_reward(

@@ -675,18 +675,23 @@ def main() -> None:
     # Register for post-crash recovery (`python -m flowgames.pids`);
     # the atexit hook removes the record on every clean exit.
     track_current_process("diag:vision")
-    # Each mode only needs the local keys it actually consumes: the laser port
-    # is resolvable at runtime with --detect-port. Flow and preview use the
-    # calibrated output grid.
+    # Flow and preview both require a calibrated homography.
+    # A camera-fired LED has no laser port to require or detect.
+    led = (
+        load_local_config("camera_optolution", path=args.config)[
+            "camera_config"
+        ].get("illumination")
+        == "led"
+    )
     require = []
-    if not args.detect_port:
+    if not args.detect_port and not led:
         require.append("camera_config.laser_port")
     if args.flow or args.preview:
         require.append("camera_config.homography")
     config = load_local_config(
         "camera_optolution", path=args.config, require=require
     )
-    if args.detect_port:
+    if args.detect_port and not led:
         detect_laser_port(config)
 
     if args.stop:

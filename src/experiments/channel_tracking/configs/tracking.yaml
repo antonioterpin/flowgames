@@ -1,0 +1,50 @@
+camera:
+  density: 0.04
+  diameter: 2.5
+  intensity: 65.0
+  pad: 16
+  size: 2048
+controller:
+  kp: 5.0
+  ki: 10.0
+  max_acceleration: 0.04784688995215311
+estimator:
+  config:
+    grad_desc_iters: 3
+    levels: 1
+    output_full_res: true
+    patch_size: 9
+    patch_stride: 8
+    start_level: 0
+    use_temporal_propagation: false
+    var_refine_iters: 0
+  estimator: dis_jax
+  name: reference
+feedback_source: estimate
+output: results/channel_tracking/episode
+record_flow_fields: false
+recording_stride: 4
+task:
+  actuator_tau: 0.05
+  base_pressure: 0.04400710471069507
+  cadence: 0.05
+  depth: 0.002
+  depth_modes: 8
+  dt: 0.0025
+  horizon: 60
+  length: 0.2
+  local_count: 20
+  local_width: 0.4
+  modes: 512
+  nu: 1.1e-06
+  observation_depth_fraction: 0.5
+  target_center_speed: 0.015
+  target_period: 10.0
+  target_speeds:
+  - 0.015
+  - 0.001
+  target_switch_range:
+  - 25
+  - 35
+seeds:
+- 0

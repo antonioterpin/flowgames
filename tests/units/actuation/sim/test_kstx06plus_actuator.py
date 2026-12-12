@@ -3,6 +3,7 @@
 Check joint limits, waits and shutdown, plus geometry updates through an
 in-process water channel. Clearance checks share the hardware constraint.
 The joints move together, and no streamed pose takes the tip past the wall.
+The twin holds exactly the commands predicted to be held unchanged.
 """
 
 import time
@@ -15,7 +16,11 @@ import pytest
 
 from flowgames import settings
 from flowgames.actuation.kstx06plus import wall as wall_module
-from flowgames.actuation.kstx06plus.actions import JointActionMap
+from flowgames.actuation.kstx06plus.actions import (
+    JointActionMap,
+    held_unchanged,
+    target_poses_deg,
+)
 from flowgames.actuation.kstx06plus.config import (
     JOINT_ACCELERATION_LIMIT_DEG_S2,
     JOINT_VELOCITY_LIMIT_DEG_S,
@@ -693,6 +698,45 @@ def test_sequential_controls_use_geometric_order_and_preserve_targets(
         0,
         atol=1e-12,
     )
+
+
+# The 10 deg range's grid in normalized steps, as BEACON samples it.
+_GRID = np.round(np.arange(-1.0, 1.01, 0.2), 1)
+
+
+@pytest.mark.parametrize("wall_violation", ["scale", "project"])
+@pytest.mark.parametrize("action_mapping", ["independent", "sequential"])
+def test_the_twin_holds_exactly_the_commands_predicted_unchanged(
+    make_twin: Callable[..., ActuatorSimKstx06Plus],
+    wall_violation: str,
+    action_mapping: str,
+) -> None:
+    """held_unchanged names the commands whose target the wall leaves alone.
+
+    A search that measures only those records the pose the foil held. Grid
+    commands at a 10 deg range reach both sides of a 35 mm wall.
+    """
+    twin = make_twin(
+        max_angle_deg=10.0,
+        wall_limit_mm=35.0,
+        wall_violation=wall_violation,
+        action_mapping=action_mapping,
+    )
+    actions = np.random.default_rng(0).choice(_GRID, size=(300, 7))
+
+    held = held_unchanged(twin.config, actions)
+    poses = target_poses_deg(twin.config, actions)
+
+    for action, pose, kept in zip(actions, poses, held, strict=True):
+        twin.apply(dict(enumerate(action)))
+        assert np.allclose(twin._targets, pose, atol=1e-9) == kept, (
+            f"The twin must hold {action} as commanded if and only if it is "
+            f"predicted unchanged ({kept}); it targets {twin._targets}"
+        )
+    if action_mapping == "independent":
+        assert (
+            0 < held.sum() < len(held)
+        ), "The grid must reach both inside and past the wall"
 
 
 def test_projection_at_default_range_matches_hardware_geometry(

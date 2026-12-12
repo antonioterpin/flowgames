@@ -133,7 +133,8 @@ Check the following sequence:
 3. Each candidate runs in its own episode. Reset brings the joints to
    neutral, sets the propeller speeds, waits for `reset_settle_s` and
    collects the configured reference. It then moves to the candidate and
-   waits for the same `reset_settle_s`.
+   waits for the same `reset_settle_s`. If `home_settle_s` is set, the
+   wait at neutral uses it instead.
 4. The candidate is measured for `max_steps_per_episode` environment steps.
 5. After the last evaluation, shutdown stops the propellers, returns the
    joints to neutral and brakes them.

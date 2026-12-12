@@ -58,13 +58,17 @@ from experiments.foil_control.setup_v1.reward_fns import build_reward_fns
 from experiments.shared.composition import load_shared_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import build_motor_layout
-from experiments.shared.node_configs import load_network_recording_config
+from experiments.shared.node_configs import (
+    load_network_recording_config,
+    load_vision_config,
+)
 from experiments.shared.observations import observation_vision_config
 from experiments.shared.run_storage import attach_run_storage
 from experiments.shared.sim_channel import maybe_start_channel
 from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.state import FlowGamesEnvironmentState
+from flowgames.local_config import deep_merge
 from flowgames.utils import main_process_timestamp
 
 progress = gg.get_logger(__name__, scope="flowgames.experiments")
@@ -74,6 +78,14 @@ _LOG_TAG: str = "foil_control"
 
 
 NETWORK_CAMERA_VIDEOS: str = os.path.join("videos", Nodes.NETWORK_CAMERA)
+# A camera kept only to log its images (vision.log_full_s.image) publishes
+# nothing, logs no stream statistics and never estimates flow; the logged
+# images alone keep its image stream active.
+IMAGE_LOGGING_STREAMS: dict[str, Any] = {
+    "publish": {"image": False, "flow": False, "seeding_density": False},
+    "log": {"image": False, "flow": False, "seeding_density": False},
+    "log_full_s": {"flow": None},
+}
 
 # Run configuration keys excluded from the BEACON solver settings.
 _BEACON_RUN_KEYS: frozenset[str] = frozenset(
@@ -119,6 +131,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
     max_steps_per_episode: int,
     output_dir: str,
     obs_polling_freq: float,
+    foil: Mapping[str, Any],
     observations: FoilObservations | None = None,
 ) -> dict[str, Any]:
     """The agent's process config, from its preset.
@@ -128,6 +141,8 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
         max_steps_per_episode: Steps per episode.
         output_dir: The run's output folder.
         obs_polling_freq: Configured observation polling rate.
+        foil: The foil node's resolved config, by which BEACON judges which
+            poses the foil holds as commanded.
         observations: Optional changes to the default policy inputs.
 
     Returns:
@@ -175,6 +190,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
             beacon={
                 k: v for k, v in agent.items() if k not in _BEACON_RUN_KEYS
             },
+            foil=foil,
         )
     if agent_type == "replay":
         if "beacon_run" in agent:
@@ -194,7 +210,7 @@ def _agent_config(  # noqa: PLR0911 - One return per supported agent.
             on_exhausted=agent.get("on_exhausted", "hold"),
         )
     if agent_type == "ldmax_analysis":
-        return _ldmax_analysis_config(agent, output_dir, obs_polling_freq)
+        return _ldmax_analysis_config(agent, output_dir, obs_polling_freq, foil)
     raise ValueError(
         f"Unknown agent type {agent_type!r}; foil_control builds 'ppo', "
         "'dreamer', 'beacon', 'static', 'replay' and 'ldmax_analysis'."
@@ -205,6 +221,7 @@ def _ldmax_analysis_config(
     agent: Mapping[str, Any],
     output_dir: str,
     obs_polling_freq: float,
+    foil: Mapping[str, Any],
 ) -> dict[str, Any]:
     """The L/D analysis's config, its files in the run's own folder.
 
@@ -212,6 +229,7 @@ def _ldmax_analysis_config(
         agent: The run config's ``agent`` section.
         output_dir: The run's output folder.
         obs_polling_freq: Configured polling rate.
+        foil: The foil node's resolved config.
 
     Returns:
         The analysis's process config.
@@ -232,6 +250,7 @@ def _ldmax_analysis_config(
         beacon={
             k: v for k, v in agent.items() if k not in _LDMAX_ANALYSIS_RUN_KEYS
         },
+        foil=foil,
         objective=agent.get("objective", "lift_to_drag"),
     )
 
@@ -246,6 +265,20 @@ def _vision_config(
         zero=observations.zero,
         image_topic=Topics.VISION_IMAGES,
         flow_topic=Topics.VISION_FLOW,
+    )
+
+
+def _image_logging_vision_config(
+    config: Mapping[str, Any],
+) -> dict[str, Any] | None:
+    """The camera for its logged images alone, when they are logged."""
+    if (config["vision"].get("log_full_s") or {}).get("image") is None:
+        return None
+    return load_vision_config(
+        estimator=str(config["agent"].get("estimator", "dis_jax")),
+        image_topic=Topics.VISION_IMAGES,
+        flow_topic=Topics.VISION_FLOW,
+        overrides=deep_merge(dict(config["vision"]), IMAGE_LOGGING_STREAMS),
     )
 
 
@@ -323,12 +356,16 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
         )
     if "flow" in observations.zero:
         vision_config = None
+    # Without observed flow the camera still runs to log its images.
+    if vision_config is None:
+        vision_config = _image_logging_vision_config(config)
 
     agent_config = _agent_config(
         agent,
         max_steps_per_episode=max_steps_per_episode,
         output_dir=output_dir,
         obs_polling_freq=obs_polling_freq,
+        foil=foil_config,
         observations=observations,
     )
     if mode == "mean_lift_to_drag":
@@ -336,6 +373,7 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
     if agent_type == "beacon":
         max_episodes = int(agent["budget"])
     reset_settle_s = float(config["reset_settle_s"])
+    home_settle_s = config.get("home_settle_s")
     if agent_type == "ldmax_analysis":
         max_episodes = int(agent["budget"])
     network_camera = _network_camera_config(
@@ -374,6 +412,9 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> FoilRun:
             max_episodes=max_episodes,
             max_steps_per_episode=max_steps_per_episode,
             reset_settle_s=reset_settle_s,
+            home_settle_s=(
+                None if home_settle_s is None else float(home_settle_s)
+            ),
             reference=reference,
             reset_home=reset_home,
             network_camera=network_camera is not None,

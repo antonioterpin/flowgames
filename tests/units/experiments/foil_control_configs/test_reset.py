@@ -167,7 +167,6 @@ def test_reference_rejects_invalid_topics(topic: object) -> None:
 @pytest.mark.parametrize(
     "pose",
     [
-        {"reset_foil_targets": [0.0] * len(FOIL_JOINT_NODES)},
         {"reset_foil_targets": [0.1] * len(FOIL_JOINT_NODES)},
         {"reset_agent": "agent0"},
     ],
@@ -176,7 +175,7 @@ def test_reference_rejects_invalid_topics(topic: object) -> None:
 def test_every_pose_settles_with_reference_between_poses(
     pose: dict, settle_s: float
 ) -> None:
-    """Neutral and selected poses share the same settling duration."""
+    """Without home_settle_s, neutral and selected poses settle alike."""
     reset = _env_config(
         **pose,
         reference=_REFERENCE,
@@ -197,6 +196,111 @@ def test_every_pose_settles_with_reference_between_poses(
         assert stage[0][1].data == {
             "duration": settle_s
         }, "Use the same settling duration for every pose"
+
+
+@pytest.mark.parametrize(
+    "pose",
+    [
+        {"reset_foil_targets": [0.1] * len(FOIL_JOINT_NODES)},
+        {"reset_agent": "agent0"},
+    ],
+)
+def test_home_may_settle_for_less_than_the_episode_pose(pose: dict) -> None:
+    """home_settle_s shortens the stop at home, not the episode pose's settle.
+
+    The flow at the episode's pose settles from the move whatever the wait
+    at home before it, so a search can spend less time at home and keep the
+    whole settle where it measures.
+    """
+    reset = _env_config(
+        **pose,
+        reference=_REFERENCE,
+        home_settle_s=0.2,
+        reset_settle_s=0.5,
+    )["reset_spec"]
+    stages = [
+        stage if isinstance(stage, dict) else stage[0][1].command
+        for stage in reset[1:]
+    ]
+    assert stages == [
+        "sleep",
+        "data_collection",
+        {"from_agent": "agent0"} if "reset_agent" in pose else "set_actuators",
+        "sleep",
+    ], f"Settle at home, collect the reference, move and settle, got {stages}"
+    assert reset[1][0][1].data == {
+        "duration": 0.2
+    }, f"Wait home_settle_s at home, got {reset[1][0][1].data}"
+    assert reset[-1][0][1].data == {
+        "duration": 0.5
+    }, f"Wait reset_settle_s at the episode's pose, got {reset[-1][0][1].data}"
+
+
+@pytest.mark.parametrize(
+    "start",
+    [{}, {"reset_foil_targets": [0.0] * len(FOIL_JOINT_NODES)}],
+    ids=["learning", "home replay"],
+)
+def test_an_episode_that_starts_at_home_settles_there_in_full(
+    start: dict,
+) -> None:
+    """Home is then the episode's pose, so it waits reset_settle_s."""
+    reset = _env_config(
+        **start, reference=_REFERENCE, home_settle_s=0.2, reset_settle_s=0.5
+    )["reset_spec"]
+    waits = [
+        stage[0][1].data
+        for stage in reset
+        if not isinstance(stage, dict) and stage[0][1].command == "sleep"
+    ]
+    assert waits == [
+        {"duration": 0.5}
+    ], f"One settle at home of reset_settle_s, got {waits}"
+
+
+@pytest.mark.parametrize(
+    "pose",
+    [
+        {"reset_foil_targets": [0.1] * len(FOIL_JOINT_NODES)},
+        {"reset_agent": "agent0"},
+    ],
+)
+def test_a_search_that_skips_home_ignores_home_settle_s(pose: dict) -> None:
+    """Without the stop at home, the candidate's settle is reset_settle_s."""
+    reset = _env_config(
+        reset_home=False, **pose, home_settle_s=0.2, reset_settle_s=0.5
+    )["reset_spec"]
+    assert reset[-1][0][1].data == {
+        "duration": 0.5
+    }, f"Settle reset_settle_s at the candidate, got {reset[-1][0][1].data}"
+
+
+@pytest.mark.parametrize("home_settle_s", [-1.0, float("nan"), float("inf")])
+def test_an_invalid_home_settle_fails_before_launch(
+    home_settle_s: float,
+) -> None:
+    """A home wait must be a finite, nonnegative number of seconds."""
+    with pytest.raises(ValueError, match="home_settle_s"):
+        _env_config(reset_agent="agent0", home_settle_s=home_settle_s)
+
+
+def test_a_home_replay_pose_resets_like_a_learning_run() -> None:
+    """A replay starting at home adds no second settle at the same pose.
+
+    The neutral stage already brought the joints home and settled there, so
+    the reset matches a learning run's: one settle, then the reference.
+    """
+    home = _env_config(
+        reset_foil_targets=[0.0] * len(FOIL_JOINT_NODES),
+        reference=_REFERENCE,
+        reset_settle_s=0.4,
+    )["reset_spec"]
+    learning = _env_config(reference=_REFERENCE, reset_settle_s=0.4)[
+        "reset_spec"
+    ]
+    assert [stage[0][1].command for stage in home] == [
+        stage[0][1].command for stage in learning
+    ], "Settle once at home, then collect the reference"
 
 
 @pytest.mark.parametrize(

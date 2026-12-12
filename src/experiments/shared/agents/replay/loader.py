@@ -11,6 +11,41 @@ import numpy as np
 from .trajectory import ReplayTrajectory
 
 _EVENT_HEADER: tuple[str, ...] = ("t", "motor", "value")
+_SUFFIXES: tuple[str, ...] = (".csv", ".npz")
+
+
+def load_trajectories(
+    path: str | Path,
+    *,
+    rate_hz: float | None = None,
+    motor_names: tuple[str, ...] | None = None,
+) -> list[ReplayTrajectory]:
+    """Load the trajectories a replay plays, one per episode.
+
+    A file is one trajectory, played in every episode. A folder holds one
+    trajectory per episode: its ``.csv`` and ``.npz`` files in file-name
+    order (other files are ignored), so a recorded run saved as
+    ``ep000.csv``, ``ep001.csv``, ... replays episode by episode.
+
+    Args:
+        path: Trajectory file, or folder of per-episode trajectory files.
+        rate_hz: As for :func:`load_trajectory`, applied to every file.
+        motor_names: As for :func:`load_trajectory`, applied to every file.
+
+    Raises:
+        ValueError: When a folder has no trajectory files, or as
+            :func:`load_trajectory` for any file.
+    """
+    path = Path(path)
+    if not path.is_dir():
+        return [load_trajectory(path, rate_hz=rate_hz, motor_names=motor_names)]
+    files = sorted(p for p in path.iterdir() if p.suffix.lower() in _SUFFIXES)
+    if not files:
+        raise ValueError(f"No trajectory files (.csv, .npz) in {path}")
+    return [
+        load_trajectory(file, rate_hz=rate_hz, motor_names=motor_names)
+        for file in files
+    ]
 
 
 def load_trajectory(

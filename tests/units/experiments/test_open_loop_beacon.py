@@ -204,6 +204,66 @@ def test_the_campaign_starts_with_a_latin_hypercube(tmp_path: Path) -> None:
         )
 
 
+def test_a_random_start_draws_the_end_values_as_often_as_the_others(
+    tmp_path: Path,
+) -> None:
+    """``grid_uniform`` draws every grid value of every parameter alike.
+
+    Seven parameters on an 11-value grid, as for the foil, and 500 points:
+    each value should appear about 500 / 11 = 45 times per parameter. A
+    Latin hypercube snapped to the grid gives the two end values half as
+    many, since only half a grid step of the box rounds to each.
+    """
+    params = {f"x{i}": {"low": -1.0, "high": 1.0} for i in range(7)}
+    cfg = _config(
+        tmp_path,
+        params=params,
+        init_sampler="grid_uniform",
+        budget=500,
+        init_size=500,
+        grid_step=0.2,
+    )
+
+    points = BeaconSolver(cfg)._start()
+
+    assert points.shape == (500, 7), f"Expected 500 poses, got {points.shape}"
+    keys = {tuple(np.round(p / 0.2).astype(int)) for p in points}
+    assert len(keys) == 500, "No pose is drawn twice"
+    ends = np.isclose(np.abs(points), 1.0).sum(axis=0) / 2
+    interior = (~np.isclose(np.abs(points), 1.0)).sum(axis=0) / 9
+    assert np.all(ends > 0.75 * interior), (
+        "End values must be drawn about as often as interior ones, got "
+        f"{ends.round(1).tolist()} against {interior.round(1).tolist()}"
+    )
+
+
+def test_a_random_search_measures_draws_and_never_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With ``init_size`` equal to ``budget``, no pose is chosen by the model.
+
+    Every evaluation is a uniform grid draw, recorded as an initial point,
+    on the grid, in the box and measured once.
+    """
+
+    def no_fit(*_: Any, **__: Any) -> None:
+        raise AssertionError("A random search must not fit the model")
+
+    monkeypatch.setattr(beacon, "_fit", no_fit)
+    cfg = _config(tmp_path, init_sampler="grid_uniform", init_size=24)
+
+    trials = BeaconSolver(cfg).run(_square).trials
+
+    modes = [t.extra["acquisition_mode"] for t in trials]
+    assert modes == ["init"] * 24, f"Expected 24 random draws, got {modes}"
+    poses = np.array([[t.params["a"], t.params["b"]] for t in trials])
+    on_grid = np.abs(poses / _STEP - np.round(poses / _STEP))
+    assert np.all(on_grid < 1e-9), f"Every pose is on the grid, got {poses}"
+    assert np.all(np.abs(poses) <= 1.0 + 1e-9), "Every pose is in the box"
+    keys = {tuple(np.round(p / _STEP).astype(int)) for p in poses}
+    assert len(keys) == 24, "No pose is measured twice"
+
+
 def test_every_point_is_on_the_grid_in_the_box_and_measured_once(
     tmp_path: Path,
 ) -> None:
@@ -273,13 +333,18 @@ def test_a_seed_repeats_its_campaign_and_another_seed_does_not(
     ), "Different seeds must produce different evaluation sequences"
 
 
-def test_inadmissible_points_are_never_measured(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sampler", ["lhs", "grid_uniform"])
+def test_inadmissible_points_are_never_measured(
+    tmp_path: Path, sampler: str
+) -> None:
     """Initial and subsequent evaluations satisfy the admissibility filter."""
 
     def below_the_diagonal(poses: np.ndarray) -> np.ndarray:
         return poses[:, 0] + poses[:, 1] <= 0.5
 
-    solver = BeaconSolver(_config(tmp_path), admissible=below_the_diagonal)
+    solver = BeaconSolver(
+        _config(tmp_path, init_sampler=sampler), admissible=below_the_diagonal
+    )
     trials = solver.run(_square).trials
 
     assert all(
@@ -523,6 +588,7 @@ def test_novelty_is_the_mean_distance_to_the_k_nearest_outcomes() -> None:
         ({"novelty_k": 1.5}, "novelty_k"),
         ({"gp_n_iter": 1.5}, "gp_n_iter"),
         ({"seed": -1}, "seed"),
+        ({"init_sampler": "sobol"}, "init_sampler"),
     ],
     ids=[
         "init-small",
@@ -544,6 +610,7 @@ def test_novelty_is_the_mean_distance_to_the_k_nearest_outcomes() -> None:
         "fractional-neighbors",
         "fractional-iterations",
         "negative-seed",
+        "unknown-sampler",
     ],
 )
 def test_a_config_beacon_cannot_run_is_refused(
@@ -1129,4 +1196,19 @@ def test_warm_start_rejects_incompatible_parameters(
         BeaconSolver(
             _config(tmp_path),
             start=[Trial("source", params, {"u": 0.0, "v": 0.0}, {})],
+        )
+
+
+def test_warm_start_rejects_inadmissible_trials(tmp_path: Path) -> None:
+    """A source point the filter refuses cannot enter the model."""
+
+    def below_the_diagonal(poses: np.ndarray) -> np.ndarray:
+        return poses[:, 0] + poses[:, 1] <= 0.5
+
+    source = Trial(
+        "source", {"a": 0.5, "b": 0.5}, {"lift_mn": 1.0, "drag_mn": 0.0}, {}
+    )
+    with pytest.raises(ValueError, match="outside the search constraints"):
+        BeaconSolver(
+            _config(tmp_path), admissible=below_the_diagonal, start=[source]
         )

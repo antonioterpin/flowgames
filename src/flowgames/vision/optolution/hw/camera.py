@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import ClassVar
 
 import numpy as np
@@ -10,6 +11,80 @@ from pypylon import genicam, pylon
 from flowgames.vision.camera import Camera, TriggeredCameraConfig
 from flowgames.vision.optolution.hw.laser import Laser, LaserStatus
 from flowgames.vision.utils import rectify_image
+
+
+def select_camera(
+    cameras: Sequence[tuple[str, str]], selector: str | int | None
+) -> int:
+    """Index of the camera to open among the attached ones.
+
+    Ported from the PIV toolchain's ``cwc.hardware.camera.select_camera``:
+    a wrong camera streams fine at the wrong resolution and scale, so a
+    selector that matches nothing raises instead of falling back.
+
+    Args:
+        cameras: (model name, serial number) of each attached camera.
+        selector: A model name or a serial (YAML reads a bare serial as an
+            int); None opens the first camera listed.
+
+    Returns:
+        The index into ``cameras``.
+
+    Raises:
+        LookupError: If no camera is attached or none matches.
+    """
+    if not cameras:
+        raise LookupError("No camera found.")
+    if selector is None:
+        return 0
+    wanted = str(selector).strip()
+    for index, (model, serial) in enumerate(cameras):
+        if wanted in (str(model), str(serial)):
+            return index
+    attached = ", ".join(
+        f"{model} (serial {serial})" for model, serial in cameras
+    )
+    raise LookupError(
+        f"No attached camera matches camera_id {wanted!r}. "
+        f"Attached: {attached}."
+    )
+
+
+def led_timer_delays_us(
+    exposure_us: float, period_us: float, interf_us: int, pulse_us: int
+) -> tuple[float, float]:
+    """Timer1 and Timer2 delays that fire the LED where the laser fired.
+
+    Both timers start on frame A's exposure start. Flash A ends as frame A's
+    exposure closes, as in the PIV toolchain's ``timer1_delay_us``; flash B
+    follows ``interf_us`` later, the laser's pulse separation.
+
+    Args:
+        exposure_us: Exposure time of every frame.
+        period_us: Frame period the camera actually runs at.
+        interf_us: Start-to-start separation of the two pulses.
+        pulse_us: Length of each pulse.
+
+    Returns:
+        Timer1 and Timer2 delays in microseconds.
+
+    Raises:
+        ValueError: If flash A or flash B would fall outside its frame.
+    """
+    timer1 = exposure_us - pulse_us
+    timer2 = timer1 + interf_us
+    if (
+        timer1 < 0
+        or timer2 < period_us
+        or timer2 + pulse_us > (period_us + exposure_us)
+    ):
+        low = pulse_us + period_us - exposure_us
+        raise ValueError(
+            f"laser_interf {interf_us} us puts an LED pulse outside its "
+            f"frame; with {pulse_us} us pulses it must be at least "
+            f"{low:.0f} us and keep flash B inside frame B."
+        )
+    return timer1, timer2
 
 
 class OptolutionCamera(Camera):
@@ -161,9 +236,13 @@ class OptolutionCamera(Camera):
         super().__init__(config)
         homography = self._validated_homography(config)
 
-        self.camera = pylon.InstantCamera(
-            pylon.TlFactory.GetInstance().CreateFirstDevice()
+        factory = pylon.TlFactory.GetInstance()
+        devices = factory.EnumerateDevices()
+        index = select_camera(
+            [(d.GetModelName(), d.GetSerialNumber()) for d in devices],
+            config.camera_id,
         )
+        self.camera = pylon.InstantCamera(factory.CreateDevice(devices[index]))
         self.camera.Open()
         self._summary_logger.info(
             f"Using device {self.camera.GetDeviceInfo().GetModelName()}"
@@ -173,6 +252,8 @@ class OptolutionCamera(Camera):
             config.frame_rate, config.pixel_format
         )
         self.camera.ExposureTime.SetValue(exposure_time)
+        if config.gain is not None:
+            self._set_gain(config.gain)
         self._configure_acquisition(config.frame_rate, config.triggered_mode)
 
         self.camera.MaxNumBuffer.Value = config.buffer_size
@@ -196,6 +277,12 @@ class OptolutionCamera(Camera):
 
         self.rectify = _rectify
 
+        self._led = config.illumination == "led"
+        if self._led:
+            self._configure_led(
+                exposure_time, config.laser_interf, config.led_pulse_us
+            )
+
         self._summary_logger.info(
             f"""Camera initialized with parameters:
             Real frame rate: {self.camera.ResultingFrameRate.Value} Hz,
@@ -206,7 +293,9 @@ class OptolutionCamera(Camera):
             Offset Y: {self.camera.OffsetY.Value},
             Buffer size: {config.buffer_size}"""
         )
-        self.camera.StartGrabbing()
+        # The LED stream starts in start(), as the laser's triggers do.
+        if not self._led:
+            self.camera.StartGrabbing()
 
         self.laser = self._build_laser(config)
         self._laser_freq = config.laser_freq
@@ -233,8 +322,92 @@ class OptolutionCamera(Camera):
             laser_port = detected[0]
         return Laser(laser_port, config.laser_name, config.laser_baud_rate)
 
+    def _set_gain(self, gain_db: float) -> None:
+        """Fix the camera's gain, with auto gain off.
+
+        Args:
+            gain_db: Gain in dB, within the camera's own range.
+
+        Raises:
+            ValueError: If the camera cannot take this gain.
+        """
+        auto = self.camera.GetNodeMap().GetNode("GainAuto")
+        if auto is not None and genicam.IsWritable(auto):
+            auto.SetValue("Off")
+        node = self.camera.Gain
+        if not node.Min <= gain_db <= node.Max:
+            raise ValueError(
+                f"gain {gain_db} dB is outside the camera's range "
+                f"{node.Min} to {node.Max} dB."
+            )
+        node.SetValue(float(gain_db))
+        self._summary_logger.info(f"Gain set to {gain_db} dB.")
+
+    def _configure_led(
+        self, exposure_us: int, interf_us: int, pulse_us: int
+    ) -> None:
+        """Fire the LED from the camera's own timers, every other frame.
+
+        The PIV toolchain's flash sync (``02_acquisition._setup_flash_sync``),
+        verified on the daA1440-220um: Counter1 divides exposure starts by
+        two, so it turns active on frame A; Timer1 (Line1, flash A) and
+        Timer2 (Line2, flash B) both start on that edge, so the pulse
+        separation is the difference of their delays and immune to jitter.
+
+        Args:
+            exposure_us: Exposure time of every frame.
+            interf_us: Start-to-start separation of the two pulses.
+            pulse_us: Length of each pulse.
+        """
+        period_us = 1e6 / self.camera.ResultingFrameRate.Value
+        timer1, timer2 = led_timer_delays_us(
+            exposure_us, period_us, interf_us, pulse_us
+        )
+        cam = self.camera
+        cam.CounterSelector.SetValue("Counter1")
+        cam.CounterEventSource.SetValue("ExposureStart")
+        cam.CounterTriggerSource.SetValue("Off")
+        cam.CounterDuration.SetValue(2)
+        cam.CounterResetSource.SetValue("Counter1End")
+        for timer, delay in (("Timer1", timer1), ("Timer2", timer2)):
+            cam.TimerSelector.SetValue(timer)
+            cam.TimerTriggerSource.SetValue("Counter1Active")
+            cam.TimerDuration.SetValue(pulse_us)
+            cam.TimerDelay.SetValue(delay)
+        for line, timer in (("Line1", "Timer1"), ("Line2", "Timer2")):
+            cam.LineSelector.SetValue(line)
+            cam.LineMode.SetValue("Output")
+            cam.LineSource.SetValue(f"{timer}Active")
+        self._summary_logger.info(
+            f"LED pulses: {pulse_us} us, {interf_us} us apart (Timer1 delay "
+            f"{timer1:.0f} us, Timer2 delay {timer2:.0f} us, frame period "
+            f"{period_us:.0f} us)."
+        )
+
     def start(self) -> None:
-        """Enable the laser illumination (no-op when there is no laser)."""
+        """Start the illumination: the laser, or the LED's frame stream.
+
+        The LED stream starts here, on a freshly reset Counter1, so the
+        first frame grabbed is flash A and consecutive grabs pair as the
+        laser's did.
+        """
+        if self._led:
+            cam = self.camera
+            # The camera keeps Counter1's count between sessions (the PIV
+            # toolchain leaves it at 1, so the first frame would be B). This
+            # camera has no Software reset source: reset through a pulse.
+            cam.CounterSelector.SetValue("Counter1")
+            cam.CounterResetSource.SetValue("SoftwareSignal1")
+            cam.SoftwareSignalSelector.SetValue("SoftwareSignal1")
+            cam.SoftwareSignalPulse.Execute()
+            cam.CounterResetSource.SetValue("Counter1End")
+            cam.StartGrabbing()
+            # The first frame after the reset is never flashed (measured on
+            # the daA1440-220um): drop it, or every pair would be B then A.
+            cam.RetrieveResult(
+                5000, pylon.TimeoutHandling_ThrowException
+            ).Release()
+            return
         if self.laser is None:
             return
         self._summary_logger.info("Starting the laser...")

@@ -1,4 +1,8 @@
-"""Independent and conditional normalized controls for the foil joints."""
+"""Independent and conditional normalized controls for the foil joints.
+
+Complete commands also map to the target poses both actuators take before
+wall correction, and to whether the wall would leave those poses alone.
+"""
 
 from __future__ import annotations
 
@@ -6,11 +10,16 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from flowgames.actuation.kstx06plus.config import JOINT_ANGLE_LIMIT_DEG
+from flowgames.actuation.kstx06plus.config import (
+    FOIL_JOINT_NODES,
+    JOINT_ANGLE_LIMIT_DEG,
+    ActuatorConfigKstx06Plus,
+)
 from flowgames.actuation.kstx06plus.kinematics import (
     CHAIN_LENGTH_MM,
     JOINT_FRACTIONS,
     N_JOINTS,
+    tip_within_limit,
 )
 
 _LENGTHS_MM = np.diff(JOINT_FRACTIONS) * CHAIN_LENGTH_MM
@@ -143,3 +152,90 @@ class JointActionMap:
             heading += angle
             lateral += _LENGTHS_MM[joint] * np.sin(heading)
         return np.rad2deg(angles)
+
+
+def target_poses_deg(
+    config: ActuatorConfigKstx06Plus,
+    actions: Sequence[Sequence[float]] | np.ndarray,
+) -> np.ndarray:
+    """Target poses of complete commands, before any wall correction.
+
+    Follows both actuators: each control is mapped by ``action_mapping``,
+    then its displacement is clipped and the fixed offset added.
+
+    Args:
+        config: The foil's actuator settings, listing every foil joint.
+        actions: Complete commands, ``(n, N_JOINTS)``, each control in
+            [-1, 1] and in ``joint_nodes`` order.
+
+    Returns:
+        Geometric joint degrees, ``(n, N_JOINTS)``, joint 1 first.
+
+    Raises:
+        ValueError: If the config does not list every foil joint, or a
+            command is not one finite control in [-1, 1] per joint.
+    """
+    nodes = tuple(config.joint_nodes or ())
+    if sorted(nodes) != sorted(FOIL_JOINT_NODES):
+        raise ValueError("Target poses need every foil joint in joint_nodes")
+    values = np.asarray(actions, dtype=float)
+    if (
+        values.ndim != 2
+        or values.shape[1] != N_JOINTS
+        or not np.all(np.isfinite(values))
+        or np.any(np.abs(values) > 1)
+    ):
+        raise ValueError("Expected one finite action in [-1, 1] per foil joint")
+    # Commands follow joint_nodes; the mapping, offsets and wall work in
+    # geometric order, joint 1 first.
+    order = [nodes.index(node) for node in FOIL_JOINT_NODES]
+    limits = np.asarray(config.max_angle_deg, dtype=float)[order]
+    offsets = np.asarray(config.offset_deg, dtype=float)[order]
+    displacements = np.asarray(config.max_displacement_deg, dtype=float)[order]
+    mapper = JointActionMap(
+        limits,
+        action_mapping=config.action_mapping,
+        wall_limit_mm=config.wall_limit_mm,
+    )
+    angles = np.array(
+        [mapper.decode(action) for action in values[:, order]]
+    ).reshape(len(values), N_JOINTS)
+    return np.vectorize(offset_target, otypes=[float])(
+        angles, offsets, displacements
+    )
+
+
+def held_unchanged(
+    config: ActuatorConfigKstx06Plus,
+    actions: Sequence[Sequence[float]] | np.ndarray,
+) -> np.ndarray:
+    """Whether the foil holds each complete command's pose uncorrected.
+
+    The soft wall corrects a target pose whose link 7 tip passes
+    ``wall_limit_mm``; projection also brings every joint within its
+    ``max_angle_deg``. A corrected command is held at a pose other than the
+    one it names, so its measured forces belong to that other pose.
+
+    Args:
+        config: The foil's actuator settings.
+        actions: Complete commands, ``(n, N_JOINTS)``, each control in
+            [-1, 1] and in ``joint_nodes`` order.
+
+    Returns:
+        One boolean per command: True when the wall leaves it alone.
+
+    Raises:
+        ValueError: As :func:`target_poses_deg`, when the wall is enabled.
+    """
+    if config.wall_limit_mm is None:
+        return np.ones(len(actions), dtype=bool)
+    poses = target_poses_deg(config, actions)
+    held = np.asarray(tip_within_limit(poses, config.wall_limit_mm))
+    if config.wall_violation == "project":
+        # Projection returns a pose unchanged only within both constraints.
+        nodes = tuple(config.joint_nodes or ())
+        limits = np.asarray(config.max_angle_deg, dtype=float)[
+            [nodes.index(node) for node in FOIL_JOINT_NODES]
+        ]
+        held &= np.all(np.abs(poses) <= limits, axis=1)
+    return held

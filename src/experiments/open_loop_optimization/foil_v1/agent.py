@@ -2,6 +2,7 @@
 
 The standard environment runs on simulation or hardware. BEACON proposes
 normalized controls; reset reaches and settles at each pose before measurement.
+It proposes only controls the foil's soft wall leaves alone.
 Completed trials are logged before selecting the next proposal.
 """
 
@@ -32,6 +33,7 @@ from experiments.open_loop_optimization.shared.solvers.base import (
     Trial,
 )
 from experiments.shared.force_metrics import DRAG_FLOOR_MN
+from flowgames.actuation.kstx06plus.config import ActuatorConfigKstx06Plus
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 from flowgames.environment.wrappers.gymnasium_env import make_env
@@ -97,9 +99,14 @@ def launch_beacon_agent(
 ) -> None:
     """Run a BEACON search as the foil experiment agent.
 
+    BEACON measures only the poses the foil holds as commanded, judged by
+    the foil node's own settings: its soft wall would move any other pose,
+    and the forces measured there would belong to that other pose.
+
     Args:
         config: BEACON's agent config: ``env_wrapper_config``,
-            ``forces_topic``, ``artifacts_dir`` and ``beacon`` solver settings.
+            ``forces_topic``, ``artifacts_dir``, ``beacon`` solver settings
+            and ``foil``, the foil node's actuator settings.
         agents_config: FlowGames agents configuration.
         network_config: FlowGames network configuration.
     """
@@ -122,10 +129,12 @@ def launch_beacon_agent(
         ),
         **config["beacon"],
     )
+    foil = ActuatorConfigKstx06Plus.from_config(config["foil"])
     solver = cast(
         "BeaconSolver",
         SOLVERS["beacon"](
             settings,
+            admissible=foil_config.admissible(foil),
             objective=(
                 None if objective is None else foil_config.OBJECTIVES[objective]
             ),
