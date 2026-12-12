@@ -264,15 +264,21 @@ def test_feedback_reported_in_rpm_via_rx_thread(
     ), "The RX thread must convert the reply from deg/s to RPM."
 
 
+@pytest.mark.parametrize("write_fails", [False, True])
 @pytest.mark.parametrize("mode", ["speed", "current", "position"])
 def test_feedback_timeout_preserves_last_complete_public_sample(
-    make_actuator, fake_ch, monkeypatch, mode
+    make_actuator: Callable[..., Any],
+    fake_ch: FakeChannel,
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    write_fails: bool,
 ) -> None:
-    """A missed poll raises privately and preserves the public sample."""
+    """A failed poll raises in fresh mode and preserves the cached sample."""
     act = make_actuator(motor_ids=(1, 2), actuation_mode=mode)
     original_write = fake_ch.write
 
-    def reply(frame):
+    def reply(frame: FakeFrame) -> None:
+        """Reply with position or status data for the addressed motor."""
         original_write(frame)
         if mode == "position":
             payload = bytes([0x92, 0, 0, 0]) + struct.pack("<i", 81000)
@@ -284,10 +290,17 @@ def test_feedback_timeout_preserves_last_complete_public_sample(
 
     expected = {"speed": 10, "current": 120, "position": 0.25}[mode]
     monkeypatch.setattr(fake_ch, "write", reply)
-    np.testing.assert_allclose(act.get_feedback(), [expected, expected])
-    monkeypatch.setattr(fake_ch, "write", original_write)
+    np.testing.assert_allclose(
+        act.get_feedback(require_fresh=True), [expected, expected]
+    )
+    failed_write = (
+        MagicMock(side_effect=OSError("CAN write failed"))
+        if write_fails
+        else original_write
+    )
+    monkeypatch.setattr(fake_ch, "write", failed_write)
     with pytest.raises(FeedbackTimeoutError, match="motors "):
-        act._get_feedback()
+        act.get_feedback(require_fresh=True)
     np.testing.assert_allclose(act.get_feedback(), [expected, expected])
 
 
@@ -1409,3 +1422,13 @@ def test_unmonitored_motor_cannot_claim_verified_motion(
     assert (
         not fake_ch.writes
     ), "Invalid feedback-dependent motion sends nothing."
+
+
+def test_fresh_feedback_propagates_closed_channel_error(
+    make_actuator: Callable[..., Any],
+) -> None:
+    """Fresh feedback exposes a closed channel even before the first sample."""
+    act = make_actuator(motor_ids=(1,))
+    act.close()
+    with pytest.raises(RuntimeError, match="CAN channel is closed"):
+        act.get_feedback(require_fresh=True)
