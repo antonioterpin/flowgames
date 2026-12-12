@@ -19,6 +19,7 @@ from flowgames.logging import (
     create_component_loggers,
     get_loggers,
     log_value,
+    log_values,
     set_loggers,
 )
 from flowgames.settings import RUN_ON_HARDWARE
@@ -258,19 +259,17 @@ def _process_feedback_sample(
     loop_work_start = time.perf_counter()
     feedback_started = time.perf_counter()
     feedback = np.asarray(controller.actuator.get_feedback())
-    if settings.log:
-        log_value(
-            value=time.perf_counter() - feedback_started,
-            prefix=f"timing/{settings.name}/get_feedback_s",
-            logger_type="episodic",
-        )
-
+    feedback_at = time.perf_counter() if settings.log else None
     current_mode = controller.actuator.mode
-    if settings.log:
-        log_value(
-            value=feedback,
-            prefix=f"{settings.name}/measured_{current_mode}",
-            logger_type="episodic",
+    if feedback_at is not None:
+        log_values(
+            {
+                f"timing/{settings.name}/get_feedback_s": feedback_at
+                - feedback_started,
+                f"{settings.name}/measured_{current_mode}": feedback,
+            },
+            "episodic",
+            sampled_at=feedback_at,
         )
     if not settings.publish:
         return current_mode
@@ -278,15 +277,15 @@ def _process_feedback_sample(
     controller.publish(settings.topic, feedback)
     published_at = time.perf_counter()
     if settings.log:
-        log_value(
-            value=published_at - loop_work_start,
-            prefix=f"timing/{settings.name}/loop_work_s",
-            logger_type="episodic",
-        )
-        log_value(
-            value=published_at - runtime.last_publish_time,
-            prefix=f"timing/{settings.name}/dt_pub_feedback_s",
-            logger_type="episodic",
+        log_values(
+            {
+                f"timing/{settings.name}/loop_work_s": published_at
+                - loop_work_start,
+                f"timing/{settings.name}/dt_pub_feedback_s": published_at
+                - runtime.last_publish_time,
+            },
+            "episodic",
+            sampled_at=published_at,
         )
     runtime.last_publish_time = published_at
     runtime.publish_counter[current_mode] = (

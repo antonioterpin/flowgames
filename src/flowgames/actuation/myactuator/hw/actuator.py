@@ -749,19 +749,21 @@ class ActuatorMyActuator(Actuator):
     # Feedback
     # ------------------------------------------------------------------ #
     @synchronized
-    def get_feedback(self) -> np.ndarray:
-        """Return feedback only after all selected motors have replied.
+    def get_feedback(self, *, require_fresh: bool = False) -> np.ndarray:
+        """Return feedback in the configured mode for all selected motors.
 
-        After the first successful read, return the last complete sample
-        on communication failures.
+        Args:
+            require_fresh: Propagate read errors. By default, a failed
+                read returns the last complete sample if one exists.
 
         Returns:
             Feedback in feedback_motor_ids order and public mode units.
 
         Raises:
-            FeedbackTimeoutError: If no complete sample has been acquired.
+            FeedbackTimeoutError: If no complete sample is available.
+            RuntimeError: If fresh feedback is required and CAN is closed.
         """
-        feedback = super().get_feedback()
+        feedback = super().get_feedback(require_fresh=require_fresh)
         if feedback.shape != (len(self.feedback_motor_ids),):
             raise FeedbackTimeoutError(
                 "MyActuator has no complete feedback sample; "
@@ -804,8 +806,9 @@ class ActuatorMyActuator(Actuator):
                 )
                 frame = _Frame(id_=tx_id(mid), data=request.to_bytes(), dlc=8)
                 # Same channel clock and timer scale as Frame.timestamp.
-                requested_at[mid] = self._ch.readTimer()
+                timestamp = self._ch.readTimer()
                 self._ch.write(frame)
+                requested_at[mid] = timestamp
             except Exception as exc:
                 self._episodic_logger.warning(
                     f"Status request failed for motor {mid}: {exc}"

@@ -114,3 +114,4 @@ sim coupling and never touch hardware.
   `direction` handling) are genuinely untested.
 
 | `test_channel_tracking_study.py` | PI anti-windup, temporal split isolation, greedy library selection, validation-based retention, unique rollout seeds, and portable released-model resolution. |
+| `test_channel_tracking_benchmark.py` | Structured timing artifacts match the result cache, and resumed benchmarks reuse cached candidates without duplicating artifacts. |

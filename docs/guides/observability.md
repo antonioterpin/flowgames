@@ -125,7 +125,7 @@ discoveries this fine-grained monitoring enables.
 
 ## What a value looks like
 
-The single entry point is
+Log a single metric with
 [`log_value`](../../src/flowgames/logging.py):
 
 ```python
@@ -136,7 +136,7 @@ log_value(value, prefix="motors/measured_speed", logger_type="episodic")
   `<node>/<topic>`; the value is logged under that key. So everything a node
   emits is namespaced under the node, e.g. `motors/measured_speed`,
   `env/score`, `vision/flow`.
-- **Time axis** -- if no explicit step is given, `log_value` attaches
+- **Time axis** -- by default, `log_value` attaches
   `custom_step={"time": now - start_time}` (seconds since run or episode
   start). A wall-time axis (not a raw step counter) is what lets series from
   *different nodes and different episodes* be aligned and overlaid.
@@ -147,6 +147,16 @@ log_value(value, prefix="motors/measured_speed", logger_type="episodic")
   sending them to Goggles. Short vectors keep indexed metrics. Agent
   observations retain their original values and shapes; `log_value` itself
   performs no reduction.
+
+Use `log_values(metrics, logger_type, sampled_at=sample_time)` for metrics
+from the same sample. Pass full metric prefixes and a sample time from
+`time.perf_counter()`. Camera array statistics use processing start time.
+Acquisition and publication timings use their respective completion times
+where those events have distinct time coordinates.
+
+Grouped metrics share a W&B history row and `_step`. Plot and export series
+using `custom_step.time` as the time coordinate. Use each metric's populated
+rows when replaying a series.
 
 ### Collection recordings
 

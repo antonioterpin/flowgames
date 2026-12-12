@@ -1,13 +1,17 @@
-"""Tests for camera launcher pacing helpers."""
+"""Tests for camera launcher pacing and sample logging."""
 
 from __future__ import annotations
 
+from itertools import count
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import MagicMock, PropertyMock
 
 import numpy as np
 import pytest
 
-from flowgames.vision import camera_launcher
+import flowgames.logging as component_logging
+from flowgames.vision import camera_launcher, publisher, utils
 
 
 @pytest.mark.parametrize(
@@ -194,3 +198,88 @@ def test_full_payload_logging_forwards_the_wandb_choice(
     )
 
     assert forwarded == [wandb] * 2, f"Expected {[wandb] * 2}, got {forwarded}"
+
+
+def test_camera_publish_metrics_share_only_their_stream_step(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One camera cycle keeps three publications and router scores distinct."""
+    image = np.ones((2, 2), dtype=np.uint8)
+    flow = np.stack([image, image * 2], axis=-1)
+    camera = MagicMock()
+    camera.camera = SimpleNamespace(height=2, width=2)
+    type(camera).stopping = PropertyMock(side_effect=[False, True, True])
+    camera.get_image_snapshot.return_value = (1, image, image)
+    camera.filter_flow.return_value = flow
+    camera.compute_flow.return_value = flow
+    camera.compute_seeding_density.return_value = image
+    camera.flow_choice.return_value = 1
+    camera.flow_logits.return_value = [0.25, 0.75]
+    summary, episodic = MagicMock(), MagicMock()
+    state = component_logging.LoggingState(
+        summary_start_time=0.0, episode_start_time=0.0
+    )
+    ticks = count(1)
+    clock = SimpleNamespace(perf_counter=lambda: next(ticks) / 100.0)
+    for module in (camera_launcher, component_logging, utils):
+        monkeypatch.setattr(module, "time", clock)
+    monkeypatch.setattr(component_logging, "logging_state", state)
+    monkeypatch.setattr(camera_launcher, "logging_state", state)
+    monkeypatch.setattr(camera_launcher, "gc", MagicMock())
+    transport = MagicMock()
+    transport.GracefulShutdown.return_value.__enter__.return_value.stop = False
+    monkeypatch.setattr(camera_launcher, "gg", transport)
+    monkeypatch.setattr(camera_launcher, "os", SimpleNamespace(environ={}))
+    monkeypatch.setattr(camera_launcher, "input_checks", MagicMock())
+    monkeypatch.setattr(camera_launcher, "_publish_lifecycle_info", MagicMock())
+    monkeypatch.setattr(
+        camera_launcher, "_wait_for_initial_image_pair", MagicMock()
+    )
+    monkeypatch.setattr(
+        camera_launcher, "align_to_period_grid", MagicMock(return_value=0.0)
+    )
+    monkeypatch.setattr(
+        camera_launcher,
+        "create_component_loggers",
+        MagicMock(return_value=(summary, episodic)),
+    )
+    monkeypatch.setattr(
+        publisher, "ImagePublisher", MagicMock(return_value=camera)
+    )
+
+    camera_launcher.launch_camera(
+        {
+            "name": "vision",
+            "info_topic": "info",
+            "first_episode_number": 0,
+            "image_topic": "image",
+            "flow_topic": "flow",
+            "seeding_density_topic": "seed",
+            "sampling_hz": {"image": 30, "flow": 30, "seeding_density": 30},
+        },
+        MagicMock(),
+        MagicMock(),
+    )
+
+    summary.error.assert_not_called()
+    calls = [call.kwargs for call in episodic.dictionary.call_args_list]
+    publications = [
+        call for call in calls if any("dt_pub_" in key for key in call["data"])
+    ]
+    assert [list(call["data"]) for call in publications] == [
+        ["vision/publish_images_fn_time_s", "vision/dt_pub_img_s"],
+        ["vision/publish_flow_fn_time_s", "vision/dt_pub_flow_s"],
+        ["vision/publish_seeding_density_fn_time_s", "vision/dt_pub_seed_s"],
+    ], "Each publication must retain its own pair of timing metrics."
+    assert (
+        len({call["step"] for call in publications}) == 3
+    ), "Independent camera publications need separate steps."
+    times = [call["custom_step"]["time"] for call in publications]
+    assert (
+        times[0] < times[1] < times[2]
+    ), "The publication rows must keep their individual completion timestamps."
+    assert [
+        call["data"] for call in calls if "flow/choice" in call["data"]
+    ] == [
+        {"flow/choice": 1.0, "flow/logit_0": 0.25, "flow/logit_1": 0.75}
+    ], "All scores from one routing decision must appear together once."

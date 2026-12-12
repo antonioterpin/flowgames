@@ -1,4 +1,4 @@
-"""Check laser construction and port discovery with a fake laser.
+"""Check camera acquisition, illumination, and port discovery.
 
 Importing the camera driver requires the optional vendor acquisition SDK.
 """
@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from flowgames.vision.camera import TriggeredCameraConfig
@@ -370,3 +371,94 @@ def test_gain_outside_the_camera_range_is_refused(
     """A gain the camera cannot take stops the start, naming its range."""
     with pytest.raises(ValueError, match="gain 5000"):
         _open(monkeypatch, triggered_mode=False, gain=5000)
+
+
+@pytest.fixture
+def grabbing_camera() -> tuple[OptolutionCamera, MagicMock, MagicMock]:
+    """Provide a camera with a fake device and a successful 16-bit frame."""
+    camera = optolution.OptolutionCamera.__new__(optolution.OptolutionCamera)
+    camera.camera = device = MagicMock()
+    camera.rectify = MagicMock(return_value=np.array([[42]], dtype=np.uint8))
+    camera._episodic_logger = MagicMock()
+    device.IsGrabbing.return_value = True
+    result = device.RetrieveResult.return_value
+    result.GrabSucceeded.return_value = True
+    result.Array = np.array([[1025]], dtype=np.uint16)
+    result.TimeStamp = 123456
+    result.BlockID = 17
+    return camera, device, result
+
+
+def test_grab_raw_frame_returns_owned_sensor_data_and_metadata(
+    grabbing_camera: tuple[OptolutionCamera, MagicMock, MagicMock],
+) -> None:
+    """Raw grabs retain native pixels and metadata after buffer release."""
+    camera, device, result = grabbing_camera
+    frame = camera.grab_raw_frame(timeout=3000)
+    assert frame is not None, "A successful SDK grab must return a frame."
+    image, timestamp, block_id = frame
+    result.Array.fill(0)
+    assert (
+        image.dtype == np.uint16
+    ), "Raw pixels must retain their native dtype."
+    assert image.tolist() == [[1025]], "Raw pixels must outlive the SDK buffer."
+    assert (timestamp, block_id) == (
+        123456,
+        17,
+    ), "Metadata must match the grab."
+    device.RetrieveResult.assert_called_once_with(
+        3000, optolution.pylon.TimeoutHandling_ThrowException
+    )
+    result.Release.assert_called_once_with()
+
+
+def test_grab_image_still_rectifies_uint8_pixels(
+    grabbing_camera: tuple[OptolutionCamera, MagicMock, MagicMock],
+) -> None:
+    """The existing image API keeps its conversion and rectification."""
+    camera, device, result = grabbing_camera
+    image = camera.grab_image()
+    assert image is not None, "A successful grab must return a rectified image."
+    np.testing.assert_array_equal(image, [[42]])
+    rectify = camera.rectify
+    assert isinstance(
+        rectify, MagicMock
+    ), "The fixture must spy on rectification."
+    pixels = rectify.call_args.args[0]
+    assert pixels.dtype == np.uint8, "Rectification must receive 8-bit pixels."
+    np.testing.assert_array_equal(pixels, [[1]])
+    device.RetrieveResult.assert_called_once_with(
+        10000, optolution.pylon.TimeoutHandling_ThrowException
+    )
+    result.Release.assert_called_once_with()
+
+
+def test_grab_image_releases_failed_result(
+    grabbing_camera: tuple[OptolutionCamera, MagicMock, MagicMock],
+) -> None:
+    """An unsuccessful grab releases the result and returns None."""
+    camera, _, result = grabbing_camera
+    result.GrabSucceeded.return_value = False
+    assert camera.grab_image() is None, "A failed grab must return no image."
+    result.Release.assert_called_once_with()
+
+
+def test_grab_raw_frame_propagates_retrieval_timeout(
+    grabbing_camera: tuple[OptolutionCamera, MagicMock, MagicMock],
+) -> None:
+    """A retrieval timeout reaches the caller."""
+    camera, device, _ = grabbing_camera
+    device.RetrieveResult.side_effect = TimeoutError("frame timed out")
+    with pytest.raises(TimeoutError, match="frame timed out"):
+        camera.grab_raw_frame()
+
+
+def test_grab_raw_frame_requires_active_acquisition(
+    grabbing_camera: tuple[OptolutionCamera, MagicMock, MagicMock],
+) -> None:
+    """An inactive device fails before attempting to retrieve a result."""
+    camera, device, _ = grabbing_camera
+    device.IsGrabbing.return_value = False
+    with pytest.raises(RuntimeError, match="Camera is not grabbing"):
+        camera.grab_raw_frame()
+    device.RetrieveResult.assert_not_called()

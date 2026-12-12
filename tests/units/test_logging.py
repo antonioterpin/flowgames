@@ -17,6 +17,7 @@ import pytest
 from PIL import Image
 
 import flowgames.logging as flowgames_logging
+from flowgames.vision.utils import log_array_stats
 from tests.support.goggles_spy import spy_goggles
 
 
@@ -246,6 +247,82 @@ def test_log_value_episodic_gated_when_episode_not_started() -> None:
     flowgames_logging.log_value(0.5, "motors/speed", "episodic")
 
     mock_episodic.dictionary.assert_not_called()
+
+
+def test_log_values_keeps_sample_steps_and_scalar_times(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Group metrics across bases and keep independent scalar steps."""
+    state = flowgames_logging.logging_state
+    logger = MagicMock()
+    state.episodic_logger = logger
+    state.episode_start_time = 10.0
+    monkeypatch.setattr(flowgames_logging.time, "perf_counter", lambda: 12.0)
+
+    flowgames_logging.log_values(
+        {"vision/flow_x": 1.0, "vision/flow_y": 2.0, "timing/vision/s": 0.25},
+        "episodic",
+        sampled_at=11.0,
+    )
+    flowgames_logging.log_value(3.0, "vision/flow_x", "episodic")
+
+    assert [
+        (
+            call.kwargs["name"],
+            call.kwargs["data"],
+            call.kwargs["step"],
+            call.kwargs["custom_step"],
+        )
+        for call in logger.dictionary.call_args_list
+    ] == [
+        ("vision", {"flow_x": 1.0, "flow_y": 2.0}, 0, {"time": 1.0}),
+        ("timing", {"vision/s": 0.25}, 0, {"time": 1.0}),
+        ("vision", {"flow_x": 3.0}, 1, {"time": 2.0}),
+    ], "Grouping must preserve names, values, sample times and repeat samples."
+
+
+@pytest.mark.parametrize("channels", [("x", "y"), ("x", "x")])
+def test_log_array_stats_keeps_every_channel_value(
+    monkeypatch: pytest.MonkeyPatch, channels: tuple[str, str]
+) -> None:
+    """Array stats retain every channel, even when channel labels repeat."""
+    state = flowgames_logging.logging_state
+    logger = MagicMock()
+    state.episodic_logger = logger
+    state.episode_start_time = 10.0
+    clock = iter([12.0, 12.5])
+    monkeypatch.setattr(
+        flowgames_logging.time, "perf_counter", lambda: next(clock)
+    )
+
+    log_array_stats(
+        array=np.array([[[1, 2], [3, 6]]]),
+        prefix="vision/flow",
+        timing_prefix="timing/vision/stats_s",
+        channel_names=channels,
+    )
+
+    calls = [call.kwargs for call in logger.dictionary.call_args_list]
+    assert [
+        (call["name"], key, value)
+        for call in calls
+        for key, value in call["data"].items()
+    ] == [
+        ("vision", f"flow_{channels[0]}_mean", 2.0),
+        ("vision", f"flow_{channels[0]}_min", 1.0),
+        ("vision", f"flow_{channels[0]}_max", 3.0),
+        ("vision", f"flow_{channels[1]}_mean", 4.0),
+        ("vision", f"flow_{channels[1]}_min", 2.0),
+        ("vision", f"flow_{channels[1]}_max", 6.0),
+        ("timing", "vision/stats_s", 0.5),
+    ], "The emitted metric names, values and counts must match the array."
+    expected_steps = [0, 1, 1] if channels[0] == channels[1] else [0, 0]
+    assert [
+        call["step"] for call in calls
+    ] == expected_steps, "Only distinct keys may share a step."
+    assert all(
+        call["custom_step"] == {"time": 2.0} for call in calls
+    ), "All channel statistics must use the same processing timestamp."
 
 
 def test_log_payload_episodic_image_event() -> None:

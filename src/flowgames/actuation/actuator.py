@@ -130,15 +130,18 @@ class Actuator(Component):
             )
         return self._apply_command(command, wait=wait)
 
-    def get_feedback(self) -> np.ndarray:
-        """Get the feedback of the actuators.
+    def get_feedback(self, *, require_fresh: bool = False) -> np.ndarray:
+        """Return a copy of the actuator feedback.
 
-        Returns:
-            np.ndarray: The feedback of the actuators.
+        Args:
+            require_fresh: Propagate read errors instead of returning the
+                last cached sample.
         """
         try:
             self._feedback = self._get_feedback()
         except Exception as e:
+            if require_fresh:
+                raise
             self._episodic_logger.warning(
                 f"Failed to get actuation values: {e}, node"
                 f" '{self.config.name}'"

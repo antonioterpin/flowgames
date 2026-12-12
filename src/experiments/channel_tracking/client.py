@@ -9,7 +9,7 @@ from flowgames.utils import flag_to_bool
 from .components import OBSERVATIONS
 
 
-class EnvironmentActor:
+class ChannelTrackingClient:
     """Exchange indexed image observations and actions with the environment."""
 
     def __init__(self, client: Any, agent_id: str) -> None:
