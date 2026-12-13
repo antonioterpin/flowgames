@@ -1060,7 +1060,7 @@ requires-dist = [
     { name = "pytest-randomly", marker = "extra == 'dev'", specifier = ">=4.1.0" },
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.8.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
-    { name = "robo-goggles", extras = ["wandb", "jax"], specifier = ">=0.3.7" },
+    { name = "robo-goggles", extras = ["wandb", "jax"], git = "https://github.com/antonioterpin/goggles.git?rev=15e76feaabc48e4d1fe17d5af51868e0794b4653" },
     { name = "ruamel-yaml", specifier = ">=0.18.16" },
     { name = "sphinx", marker = "extra == 'dev'", specifier = ">=8.1.3" },
     { name = "sphinx-rtd-theme", marker = "extra == 'dev'", specifier = ">=3.1.0" },
@@ -3614,7 +3614,7 @@ wheels = [
 [[package]]
 name = "robo-goggles"
 version = "0.3.7"
-source = { registry = "https://pypi.org/simple" }
+source = { git = "https://github.com/antonioterpin/goggles.git?rev=15e76feaabc48e4d1fe17d5af51868e0794b4653#15e76feaabc48e4d1fe17d5af51868e0794b4653" }
 dependencies = [
     { name = "imageio" },
     { name = "matplotlib" },
@@ -3623,10 +3623,6 @@ dependencies = [
     { name = "rich" },
     { name = "ruamel-yaml" },
     { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/18/a3/3293418ddacb9952dbdf6197f1646ef7a615adc0a0d7585d295c4256ac1b/robo_goggles-0.3.7.tar.gz", hash = "sha256:641e1c2124d096f57f8db481a2681edfb324a656385156172267d604a7426749", size = 114502, upload-time = "2026-10-28T11:31:52.196Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/cc/b7/3a2112f006674a720766f5f78d8ece36ea17c3dc436c107f5aa684f569cd/robo_goggles-0.3.7-py3-none-any.whl", hash = "sha256:4bdb79b986a66f05caf2597f11a5da65c5be827d6ab0b7cb52c7547ee5c78982", size = 103460, upload-time = "2026-10-28T11:31:50.675Z" },
 ]
 
 [package.optional-dependencies]
