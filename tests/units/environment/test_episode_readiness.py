@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock
@@ -13,6 +14,7 @@ import flowgames.environment.env as env_module
 from flowgames.dashboard import app as app_mod
 from flowgames.environment.env import FlowGamesEnvironment, Loggers
 from flowgames.environment.state import (
+    AgentState,
     ComponentStatus,
     FlowGamesEnvironmentState,
 )
@@ -943,3 +945,70 @@ def test_completed_collection_disables_callback_before_clearing_ready(
     assert (
         not env._data_collection_callbacks
     ), "Unregister the finished collection"
+
+
+@pytest.mark.parametrize("final", [False, True])
+def test_episode_scopes_finish_after_measurements_and_scores(
+    monkeypatch: pytest.MonkeyPatch, final: bool
+) -> None:
+    """Both boundaries drain admitted callbacks before closing episodic runs."""
+    env = _stub_env("A")
+    _configure_setup(env, monkeypatch)
+    env._episode_transition.clear()
+    env._t0_episode = env._init_time = 0.0
+    env.first_episode_number = 0
+    env.max_episodes = 1 if final else None
+    env._log_final_score = False
+    env.state = FlowGamesEnvironmentState(
+        agents={"A": AgentState(n_steps=2, cumulative_reward=6.0)}
+    )
+    env.agents_config.agents["A"] = SimpleNamespace(video_log={})
+    env._wait_for_done_flag_delivery = lambda **_: None
+    env._wait_for_episode_readiness = lambda: None
+    env._update_episodic_loggers = lambda: None
+    env.shutdown = lambda: None
+    env.topic_filters = {}
+    env._last_on_topic_time = {"sensor": None}
+    env._last_on_topic_time_locks = {"sensor": threading.Lock()}
+    env.fsm = MagicMock()
+    env.fsm.on_observation_received.return_value = []
+
+    entered, release = threading.Event(), threading.Event()
+    calls = []
+
+    def log(**entry: Any) -> None:
+        if entry["prefix"] == "measurements":
+            entered.set()
+            assert release.wait(3), "Release the measurement callback."
+            calls.append(("measurement", entry["values"]))
+        if entry["prefix"] == "A":
+            calls.append((entry["level"], entry["values"]))
+
+    env._log = log
+    monkeypatch.setattr(
+        env_module.gg, "finish_scope", lambda scope: calls.append(scope)
+    )
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        measurement = executor.submit(env.on_topic, "sensor", 4.0)
+        try:
+            assert entered.wait(2), "Reach the in-flight measurement."
+            if final:
+                env.new_episode()
+                assert env._shutdown_requested.is_set()
+            boundary = executor.submit(env.close if final else env.new_episode)
+            barrier = env._closing if final else env._episode_transition
+            assert barrier.wait(2), "Reach the episode boundary."
+            with pytest.raises(TimeoutError):
+                boundary.result(timeout=0.05)
+            assert not calls, "Keep scopes open while the callback is blocked."
+        finally:
+            release.set()
+        assert measurement.result(timeout=2)
+        boundary.result(timeout=2)
+
+    assert calls == [
+        ("measurement", {"sensor": 4.0}),
+        ("summary", {"n_steps": 2, "cumulative_reward": 6.0, "score": 3.0}),
+        f"flowgames.episode0.{env.name}",
+        "flowgames.episode0.A",
+    ]

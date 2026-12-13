@@ -389,7 +389,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             threading.Event()
         )  # do NOT accept new RPC work while shutting down
         self._rpc_calls_active = (
-            0  # number of active RPC calls and reset executions
+            0  # active RPCs, measurement callbacks, and reset work
         )
         self._rpc_calls_lock: _thread.LockType = (
             threading.Lock()
@@ -1531,7 +1531,7 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         This method:
         - Sets the episode transition flag to reject new RPC calls
-        - Waits for all active RPC calls to complete
+        - Waits for active RPCs and measurement callbacks to complete
         - Blocks new RPC calls until explicitly resumed
 
         After calling this, you must call _resume_episode_transition() to
@@ -1799,7 +1799,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             border_char="-",
         )
 
-        # 1. Drain RPC calls to prevent agent interference during reset
+        # 1. Drain RPCs and measurement callbacks before reset
         self._prepare_episode_transition(wait_for_done_delivery=True)
 
         with self._episode_startup() as active:
@@ -1807,13 +1807,10 @@ class FlowGamesEnvironment(FlowGamesNode):
                 return
             # 2. Stop episodic logging for components so reset
             # work is not logged.
-            # Any accidental episodic logging for agents during transition will
-            # raise.
             logger.info(
                 "Stopping episodic logging for components during episode "
                 "transition."
             )
-            self._t0_episode = None
             stop_episode_transition_start = time.perf_counter()
             stop_episode_cmd = FlowGamesCmd(
                 command="stop_episode",
@@ -1829,6 +1826,7 @@ class FlowGamesEnvironment(FlowGamesNode):
 
             # 3. Log and reset agent state
             self._reset_and_log_agents()
+            self._finish_episode_scopes()
 
             # 4. Clear latest measurements to start fresh collection
             with self.state_lock:
@@ -1966,8 +1964,8 @@ class FlowGamesEnvironment(FlowGamesNode):
         logger.info("Shutting down the FlowGames environment.")
         start_time_close = time.perf_counter()
 
-        # Stop accepting new RPCs and wait until current ones finish.
-        logger.info("Waiting for active RPC calls to finish before shutdown.")
+        # Stop admitting RPCs and measurements, then drain admitted work.
+        logger.info("Draining RPC and measurement callbacks before shutdown.")
         with self._done_flags_condition:
             self._shutdown_done_seen_agents.clear()
         start_time_rpc_drain = time.perf_counter()
@@ -1977,7 +1975,7 @@ class FlowGamesEnvironment(FlowGamesNode):
             while self._rpc_calls_active > 0:
                 self._rpc_calls_drained.wait(timeout=0.5)
         rpc_drain_time = time.perf_counter() - start_time_rpc_drain
-        logger.info("All active RPC calls have finished.")
+        logger.info("Active RPC and measurement callbacks have finished.")
 
         if self.gc_off_during_episodes:
             with self._gc_lock:
@@ -2079,6 +2077,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 self._log_episode_scores()
             except Exception as e:
                 logger.warning(f"Failed to log final episode scores: {e}")
+        self._finish_episode_scopes()
 
         # Wait for all processes to stop running.
         logger.info("Waiting for all components to stop running.")
@@ -2356,23 +2355,21 @@ class FlowGamesEnvironment(FlowGamesNode):
             bool: Whether the action was accepted.
         """
         agent_id = action_dict["agent_id"]
-        loggers[self.name].episode.debug(
-            f"Received action from {agent_id}: {action_dict}"
-        )
-
-        # Track active RPC calls for shutdown coordination
         with self._rpc_calls_drained:
             if self._closing.is_set():
-                loggers[self.name].episode.warning(
+                loggers[self.name].summary.warning(
                     f"Rejecting action from {agent_id} during shutdown."
                 )
                 return False
             if self._episode_transition.is_set():
-                loggers[self.name].episode.debug(
+                loggers[self.name].summary.debug(
                     f"Rejecting action from {agent_id} during episode "
                     f"transition."
                 )
                 return False
+            loggers[self.name].episode.debug(
+                f"Received action from {agent_id}: {action_dict}"
+            )
             gate = self._action_gates[agent_id]
             self._rpc_calls_active += 1
 
@@ -2697,7 +2694,7 @@ class FlowGamesEnvironment(FlowGamesNode):
                 ready=False, observation=None, reward=None, run_done=True
             ).to_dict()
         if self._episode_transition.is_set():
-            loggers[self.name].episode.debug(
+            loggers[self.name].summary.debug(
                 f"Returning not ready for {agent_id} during episode "
                 f"transition."
             )
@@ -2754,15 +2751,13 @@ class FlowGamesEnvironment(FlowGamesNode):
                 - reward (float | None): The reward value, or None if not
                 ready.
         """
-        loggers[self.name].episode.debug(
-            f"Agent {agent_id} requested observation."
-        )
-
-        # Track active RPC calls for shutdown coordination
         with self._rpc_calls_drained:
             feedback = self._lifecycle_feedback(agent_id)
             if feedback is not None:
                 return feedback
+            loggers[self.name].episode.debug(
+                f"Agent {agent_id} requested observation."
+            )
             gate = self._obs_gates[agent_id]
             self._rpc_calls_active += 1
 
@@ -3003,7 +2998,24 @@ class FlowGamesEnvironment(FlowGamesNode):
             available for agents); False if the value was rejected and not
             stored.
         """
-        logger = loggers[self.name].episode
+        with self._rpc_calls_drained:
+            active = not (
+                self._episode_transition.is_set() or self._closing.is_set()
+            )
+            if active:
+                self._rpc_calls_active += 1
+        try:
+            return self._on_topic(topic, data, active=active)
+        finally:
+            if active:
+                with self._rpc_calls_drained:
+                    self._rpc_calls_active -= 1
+                    if self._rpc_calls_active == 0:
+                        self._rpc_calls_drained.notify_all()
+
+    def _on_topic(self, topic: str, data: Any, *, active: bool) -> bool:
+        log = loggers[self.name]
+        logger = log.episode if active else log.summary
         logger.debug(f"Received data from topic {topic}")
 
         # Apply topic filters if configured
@@ -3031,10 +3043,10 @@ class FlowGamesEnvironment(FlowGamesNode):
             callback(data)
             return False
 
-        # Ignore measurements during episode transitions
-        if self._episode_transition.is_set():
+        # Reset collectors still receive data while episode logging is paused.
+        if not active or self._episode_transition.is_set():
             logger.debug(
-                f"Ignoring topic data during episode transition: {topic}"
+                f"Ignoring topic data outside the active episode: {topic}"
             )
             return False
 
@@ -3412,6 +3424,16 @@ class FlowGamesEnvironment(FlowGamesNode):
 
         logger.info("Agent states reset for new episode.")
 
+    def _finish_episode_scopes(self) -> None:
+        """Finalize episodic runs after callbacks and episode scores drain."""
+        if self._t0_episode is None:
+            return
+        self._t0_episode = None
+        for node_id in (self.name, *self.agents_config.agents):
+            gg.finish_scope(
+                f"flowgames.episode{self.current_episode_number}.{node_id}"
+            )
+
     def _update_episodic_loggers(self) -> None:
         """Update episodic loggers to use the current episode number.
 
@@ -3597,11 +3619,14 @@ class FlowGamesEnvironment(FlowGamesNode):
 
     def _on_clock_budget_exhausted(self) -> None:
         """Request a new episode when the clock's tick budget runs out."""
-        loggers[self.name].episode.info(
-            f"Episode tick budget ({self.max_steps_per_episode}) reached. "
-            f"Requesting new episode."
-        )
-        self._new_episode_requested.set()
+        with self._rpc_calls_drained:
+            if self._closing.is_set() or not self._episode_running():
+                return
+            loggers[self.name].episode.info(
+                f"Episode tick budget ({self.max_steps_per_episode}) reached. "
+                f"Requesting new episode."
+            )
+            self._new_episode_requested.set()
 
     def _shutdown_worker(self) -> None:
         """Wait for a shutdown request and perform a clean env shutdown."""

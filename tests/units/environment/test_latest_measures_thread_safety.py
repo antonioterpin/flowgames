@@ -52,6 +52,9 @@ def _build_stub_env(
     env.name = env_name
     env.topic_filters = {}
     env._episode_transition = threading.Event()
+    env._closing = threading.Event()
+    env._rpc_calls_drained = threading.Condition()
+    env._rpc_calls_active = 0
     env._last_on_topic_time = {topic: None for topic in topics}
     env._last_on_topic_time_locks = {
         topic: threading.Lock() for topic in topics
