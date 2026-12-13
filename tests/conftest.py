@@ -35,10 +35,9 @@ import socket
 import time
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
-from tinyros import TinyNetworkConfig
+from tinyros import TinyNetworkConfig, TinyNodeDescription
 
 from tests.support.null_logger import NullLogger
 
@@ -188,10 +187,10 @@ def make_node_network_config(
         name: str, topics: Iterable[str] | None = None
     ) -> TinyNetworkConfig:
         connections = (
-            {} if topics is None else {name: {topic: [] for topic in topics}}
+            {} if topics is None else {name: {topic: () for topic in topics}}
         )
         return TinyNetworkConfig(
-            nodes={name: MagicMock(port=pick_free_port(), host="localhost")},
+            nodes={name: TinyNodeDescription(port=pick_free_port(), host="localhost")},
             connections=connections,
         )
 

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import goggles as gg
 import optuna
@@ -72,8 +72,8 @@ class NestedOptunaSolverConfig:
     inner_team: str
     n_outer_trials: int
     n_inner_trials: int
-    outer_direction: str
-    inner_direction: str
+    outer_direction: Literal["maximize", "minimize"]
+    inner_direction: Literal["maximize", "minimize"]
     artifacts_dir: Path
     seed: int | None = None
     outer_n_startup_trials: int = 10

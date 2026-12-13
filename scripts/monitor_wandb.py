@@ -23,6 +23,7 @@ PYTHON_EVENTS = {
 CORE_EVENTS = {
     "stream: started": "stream_opened",
     "stream: closed": "stream_closed",
+    "stream: all finished": "stream_closed",
 }
 
 
@@ -54,7 +55,7 @@ def log_event(name: str, line: str) -> dict[str, Any] | None:
     if not isinstance(record, dict) or "time" not in record:
         return None
     message = record.get("msg")
-    event = CORE_EVENTS.get(message)
+    event = CORE_EVENTS.get(message) if isinstance(message, str) else None
     details = {}
     if message == "filestream: request sent":
         status = str(record.get("status", "")).split()
@@ -86,6 +87,7 @@ class Collector:
         self.output = output
         self.offsets: dict[Path, int] = {}
         self.active: set[str] = set()
+        self.closed: set[str] = set()
         self.starts: dict[tuple[str, str], datetime] = {}
 
     def write(self, record: dict[str, Any]) -> None:
@@ -126,6 +128,10 @@ class Collector:
     def _record_event(self, record: dict[str, Any]) -> None:
         run_id = record["run_id"]
         event = record["event"]
+        if event == "stream_closed":
+            if run_id in self.closed:
+                return
+            self.closed.add(run_id)
         timestamp = datetime.fromisoformat(record["timestamp"])
         if event in ("init_started", "finish_started"):
             self.starts.setdefault((run_id, event), timestamp)

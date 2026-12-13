@@ -644,18 +644,18 @@ class FlowGamesEnvironment(FlowGamesNode):
         if cmd_topic is not None:
             if env_name not in connections:
                 connections[env_name] = {}
-            connections[env_name][cmd_topic] = [
-                TinySubscription(actor=channel_name, cb_name="on_cmd")
-            ]
+            connections[env_name][cmd_topic] = (
+                TinySubscription(actor=channel_name, cb_name="on_cmd"),
+            )
 
         # Add info_topic connection: water channel → environment
         # (for status publishing: ready, terminated, fatal)
         if info_topic is not None:
             if channel_name not in connections:
                 connections[channel_name] = {}
-            connections[channel_name][info_topic] = [
-                TinySubscription(actor=env_name, cb_name="on_info")
-            ]
+            connections[channel_name][info_topic] = (
+                TinySubscription(actor=env_name, cb_name="on_info"),
+            )
 
         # Traverse all process configs looking for sim_connections
         for proc_name, proc_cfg in process_configs.items():
@@ -674,18 +674,18 @@ class FlowGamesEnvironment(FlowGamesNode):
                     # Connection: component → channel
                     if proc_name not in connections:
                         connections[proc_name] = {}
-                    connections[proc_name][topic_name] = [
-                        TinySubscription(actor=channel_name, cb_name=cb_name)
-                    ]
+                    connections[proc_name][topic_name] = (
+                        TinySubscription(actor=channel_name, cb_name=cb_name),
+                    )
 
                 elif direction == "from_sim":
                     # Water channel publishes → component subscribes
                     # Connection: channel → component
                     if channel_name not in connections:
                         connections[channel_name] = {}
-                    connections[channel_name][topic_name] = [
-                        TinySubscription(actor=proc_name, cb_name=cb_name)
-                    ]
+                    connections[channel_name][topic_name] = (
+                        TinySubscription(actor=proc_name, cb_name=cb_name),
+                    )
 
         # Return a new TinyNetworkConfig with updated nodes and connections
         return TinyNetworkConfig(nodes=nodes, connections=connections)
@@ -1946,16 +1946,12 @@ class FlowGamesEnvironment(FlowGamesNode):
             f"Starting process '{process_name}' (type='{component_type}', "
             f"launch_fn='{launch_fn_name}', env='{self.name}')."
         )
-        process = portal.Process(
-            launch_fn,
-            config,
-            self.agents_config,
-            self.network_config,
-            name=process_name,
-            start=False,
+        # Portal cloudpickles the target. Bind the config here so its
+        # read-only network mappings travel with the target.
+        target = functools.partial(
+            launch_fn, config, self.agents_config, self.network_config
         )
-
-        return process
+        return portal.Process(target, name=process_name, start=False)
 
     def close(self) -> None:  # noqa: PLR0912, PLR0915 - ordered teardown
         """Shuts down the environment and its processes."""

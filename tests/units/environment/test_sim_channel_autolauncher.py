@@ -47,14 +47,14 @@ def test_sim_channel_autowires_command_and_info_topics(
         },
         connections={
             "env": {
-                "actuator.command": [
-                    TinySubscription(actor="actuator", cb_name="on_cmd")
-                ],
+                "actuator.command": (
+                    TinySubscription(actor="actuator", cb_name="on_cmd"),
+                ),
             },
             "actuator": {
-                "system.info": [
-                    TinySubscription(actor="env", cb_name="on_info")
-                ],
+                "system.info": (
+                    TinySubscription(actor="env", cb_name="on_info"),
+                ),
             },
         },
     )

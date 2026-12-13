@@ -104,11 +104,11 @@ def test_camera_config_rejects_invalid_first_pair_timeout(
         },
         connections={
             "env": {
-                "/command": [TinySubscription(actor="camera", cb_name="on_cmd")]
+                "/command": (TinySubscription(actor="camera", cb_name="on_cmd"),)
             },
             "camera": {
-                "/info": [TinySubscription(actor="env", cb_name="on_info")],
-                "/images": [TinySubscription(actor="env", cb_name="on_images")],
+                "/info": (TinySubscription(actor="env", cb_name="on_info"),),
+                "/images": (TinySubscription(actor="env", cb_name="on_images"),),
             },
         },
     )
