@@ -116,9 +116,11 @@ from tinyros import TinyNetworkConfig
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.types import FlowGamesInfo
 from flowgames.logging import (
+    LogValue,
     create_component_loggers,
     log_payload,
     log_value,
+    log_values,
     logging_state,
     set_loggers,
 )
@@ -680,17 +682,17 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             target_shape=image_display_shape,
                         )
                         time_after_publish = time.perf_counter()
-                        log_value(
-                            value=float(
-                                time_after_publish - start_publish_images
-                            ),
-                            prefix=f"timing/{name}/publish_images_fn_time_s",
-                            logger_type="episodic",
-                        )
-                        log_value(
-                            value=time_after_publish - last_publish["image"],
-                            prefix=f"timing/{name}/dt_pub_img_s",
-                            logger_type="episodic",
+                        log_values(
+                            {
+                                f"timing/{name}/publish_images_fn_time_s": (
+                                    time_after_publish - start_publish_images
+                                ),
+                                f"timing/{name}/dt_pub_img_s": (
+                                    time_after_publish - last_publish["image"]
+                                ),
+                            },
+                            "episodic",
+                            sampled_at=time_after_publish,
                         )
                         publish_counters["image"] += 1
                         last_publish["image"] = time_after_publish
@@ -880,22 +882,23 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                         # and its router's score per member (the logits, for
                         # a classification router): a small margin marks an
                         # undecided choice.
+                        router_metrics: dict[str, LogValue] = {}
                         choice = image_publisher.flow_choice()
                         if choice is not None:
-                            log_value(
-                                value=float(choice),
-                                prefix=f"{name}/flow/choice",
-                                logger_type="episodic",
+                            router_metrics[f"{name}/flow/choice"] = float(
+                                choice
                             )
                         logits = image_publisher.flow_logits()
-                        for member, logit in enumerate(
-                            [] if logits is None else logits
-                        ):
-                            log_value(
-                                value=float(logit),
-                                prefix=f"{name}/flow/logit_{member}",
-                                logger_type="episodic",
-                            )
+                        if logits is not None:
+                            for member, logit in enumerate(logits):
+                                router_metrics[
+                                    f"{name}/flow/logit_{member}"
+                                ] = float(logit)
+                        log_values(
+                            router_metrics,
+                            "episodic",
+                            sampled_at=time.perf_counter(),
+                        )
                     _log_full_payloads_if_due(
                         stream="flow",
                         payloads=((flow, f"{name}/flow", "vector_field"),),
@@ -916,17 +919,17 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             flow_image1_jax, flow_image2_jax, flow
                         )
                         time_after_publish = time.perf_counter()
-                        log_value(
-                            value=float(
-                                time_after_publish - start_publish_flow
-                            ),
-                            prefix=f"timing/{name}/publish_flow_fn_time_s",
-                            logger_type="episodic",
-                        )
-                        log_value(
-                            value=time_after_publish - last_publish["flow"],
-                            prefix=f"timing/{name}/dt_pub_flow_s",
-                            logger_type="episodic",
+                        log_values(
+                            {
+                                f"timing/{name}/publish_flow_fn_time_s": (
+                                    time_after_publish - start_publish_flow
+                                ),
+                                f"timing/{name}/dt_pub_flow_s": (
+                                    time_after_publish - last_publish["flow"]
+                                ),
+                            },
+                            "episodic",
+                            sampled_at=time_after_publish,
                         )
                         publish_counters["flow"] += 1
                         last_publish["flow"] = time_after_publish
@@ -987,18 +990,19 @@ def launch_camera(  # noqa: PLR0912, PLR0915 - cohesive stream scheduler
                             seeding_density=seeding_density,
                         )
                         time_after_publish = time.perf_counter()
-                        log_value(
-                            value=float(
-                                time_after_publish - start_publish_seeding
-                            ),
-                            prefix=f"timing/{name}/publish_seeding_density_fn_time_s",
-                            logger_type="episodic",
-                        )
-                        log_value(
-                            value=time_after_publish
-                            - last_publish["seeding_density"],
-                            prefix=f"timing/{name}/dt_pub_seed_s",
-                            logger_type="episodic",
+                        log_values(
+                            {
+                                (
+                                    f"timing/{name}/"
+                                    "publish_seeding_density_fn_time_s"
+                                ): (time_after_publish - start_publish_seeding),
+                                f"timing/{name}/dt_pub_seed_s": (
+                                    time_after_publish
+                                    - last_publish["seeding_density"]
+                                ),
+                            },
+                            "episodic",
+                            sampled_at=time_after_publish,
                         )
                         publish_counters["seeding_density"] += 1
                         last_publish["seeding_density"] = time_after_publish

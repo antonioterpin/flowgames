@@ -12,7 +12,7 @@ import numpy as np
 import portal
 from tinyros import TinyNetworkConfig
 
-from experiments.channel_tracking.actor import EnvironmentActor
+from experiments.channel_tracking.client import ChannelTrackingClient
 from experiments.channel_tracking.components import (
     ACTION,
     TrackingCamera,
@@ -50,7 +50,7 @@ def launch_camera(
     _launch(TrackingCamera, config, network)
 
 
-class TrackingActor(EnvironmentActor):
+class TrackingActor(ChannelTrackingClient):
     """Use an ordinary FlowGym estimator as bounded velocity feedback."""
 
     def __init__(

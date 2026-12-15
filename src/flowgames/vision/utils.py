@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from tinyros import TinyNetworkConfig
 
-from flowgames.logging import log_value
+from flowgames.logging import LogValue, log_values
 from flowgames.utils import EPS
 from flowgames.validation import is_number
 from flowgames.vision.flow_diagnostics import validate_flow_diagnostics
@@ -129,9 +129,10 @@ def log_array_stats(
             from ``C``.
     """
     start_stats = time.perf_counter()
+    metrics: dict[str, LogValue] = {}
 
     if array.ndim == 2:
-        _log_min_mean_max(array=array, prefix=prefix)
+        metrics.update(_min_mean_max(array=array, prefix=prefix))
     elif array.ndim == 3:
         channels = array.shape[-1]
         if channels not in (1, 2):
@@ -145,46 +146,39 @@ def log_array_stats(
                 f" C={channels} arrays."
             )
         if channels == 1:
-            array2d = array[..., 0]
-            _log_min_mean_max(array=array2d, prefix=prefix)
+            metrics.update(_min_mean_max(array=array[..., 0], prefix=prefix))
         else:
             names = channel_names if channel_names is not None else ("c0", "c1")
             for channel_idx, channel_name in enumerate(names):
-                ch = array[..., channel_idx]
-                _log_min_mean_max(
-                    array=ch,
+                stats = _min_mean_max(
+                    array=array[..., channel_idx],
                     prefix=f"{prefix}_{channel_name}",
                 )
+                if not metrics.keys().isdisjoint(stats):
+                    log_values(metrics, "episodic", sampled_at=start_stats)
+                    metrics.clear()
+                metrics.update(stats)
     else:
         raise ValueError(
             "Stats logging supports only 2D/3D arrays, got shape"
             f" {array.shape}."
         )
 
-    log_value(
-        value=float(time.perf_counter() - start_stats),
-        prefix=timing_prefix,
-        logger_type="episodic",
-    )
+    duration = time.perf_counter() - start_stats
+    if timing_prefix in metrics:
+        log_values(metrics, "episodic", sampled_at=start_stats)
+        metrics.clear()
+    metrics[timing_prefix] = duration
+    log_values(metrics, "episodic", sampled_at=start_stats)
 
 
-def _log_min_mean_max(*, array: np.ndarray, prefix: str) -> None:
-    """Log min/mean/max for a single 2D numeric array."""
-    log_value(
-        value=float(np.mean(array)),
-        prefix=f"{prefix}_mean",
-        logger_type="episodic",
-    )
-    log_value(
-        value=float(np.min(array)),
-        prefix=f"{prefix}_min",
-        logger_type="episodic",
-    )
-    log_value(
-        value=float(np.max(array)),
-        prefix=f"{prefix}_max",
-        logger_type="episodic",
-    )
+def _min_mean_max(*, array: np.ndarray, prefix: str) -> dict[str, LogValue]:
+    """Return the scalar statistics of a single numeric channel."""
+    return {
+        f"{prefix}_mean": float(np.mean(array)),
+        f"{prefix}_min": float(np.min(array)),
+        f"{prefix}_max": float(np.max(array)),
+    }
 
 
 def round_up_to_multiple(number: int, multiple: int) -> int:

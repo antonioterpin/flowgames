@@ -342,12 +342,41 @@ def log_value(
         logger_type: "summary" or "episodic" to select the logger.
         custom_step: Optional dict of custom step values to include in the log.
     """
-    if "/" in prefix:
-        name, topic = prefix.split("/", 1)
-    else:
-        name, topic = prefix, ""
+    name, _, topic = prefix.partition("/")
+    _log_dictionaries(
+        {name: {topic: value}}, logger_type, time.perf_counter(), custom_step
+    )
 
-    now = time.perf_counter()
+
+def log_values(
+    values: dict[str, LogValue],
+    logger_type: Literal["summary", "episodic"],
+    *,
+    sampled_at: float,
+) -> None:
+    """Log one sample's metrics by full prefix at a shared step and time.
+
+    Args:
+        values: Metrics keyed by the same prefixes accepted by log_value.
+        logger_type: The summary or episodic scope to log to.
+        sampled_at: Sample time on the perf_counter clock.
+    """
+    if not values:
+        return
+    dictionaries: dict[str, dict[str, LogValue]] = {}
+    for prefix, value in values.items():
+        name, _, topic = prefix.partition("/")
+        dictionaries.setdefault(name, {})[topic] = value
+    _log_dictionaries(dictionaries, logger_type, sampled_at)
+
+
+def _log_dictionaries(
+    dictionaries: dict[str, dict[str, LogValue]],
+    logger_type: Literal["summary", "episodic"],
+    sampled_at: float,
+    custom_step: dict[str, Any] | None = None,
+) -> None:
+    """Allocate one step and emit each base name's metrics in the same scope."""
     with logging_state.lock:
         if logger_type == "summary":
             logger = logging_state.summary_logger
@@ -358,7 +387,7 @@ def log_value(
                 assert (
                     start_time is not None
                 ), "General start time must be set by design"
-                custom_step = {"time": now - start_time}
+                custom_step = {"time": sampled_at - start_time}
         elif logger_type == "episodic":
             if not logging_state.episodic_enabled:
                 return
@@ -370,21 +399,15 @@ def log_value(
                 assert (
                     start_time is not None
                 ), "Episode start time must be set by design"
-                custom_step = {"time": now - start_time}
+                custom_step = {"time": sampled_at - start_time}
         else:
             raise ValueError(f"Unknown logger_type: {logger_type}")
         if logger is None:
             return  # No logger set, skip logging
-        if custom_step is not None:
+        for name, data in dictionaries.items():
             logger.dictionary(
                 name=name,
-                data={topic: value},
+                data=data,
                 step=step,
                 custom_step=custom_step,
             )
-            return
-        logger.dictionary(
-            name=name,
-            data={topic: value},
-            step=step,
-        )

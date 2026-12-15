@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import numpy as np
 import pytest
 
 from flowgames.actuation import actuator_launcher
@@ -324,12 +325,8 @@ def test_process_feedback_sample_logs_and_publishes(
     monkeypatch.setattr(
         actuator_launcher.time, "perf_counter", lambda: next(clock)
     )
-    logged: list[str] = []
-    monkeypatch.setattr(
-        actuator_launcher,
-        "log_value",
-        lambda **kwargs: logged.append(kwargs["prefix"]),
-    )
+    logged = MagicMock()
+    monkeypatch.setattr(actuator_launcher, "log_values", logged)
 
     mode = actuator_launcher._process_feedback_sample(
         controller, _settings(), runtime
@@ -339,9 +336,32 @@ def test_process_feedback_sample_logs_and_publishes(
     controller.actuator.wait_for_next_feedback.assert_called_once_with()
     controller.publish.assert_called_once()
     assert runtime.publish_counter == {"speed": 1}, "Publish was not counted."
-    assert (
-        len(logged) == 4
-    ), f"Expected complete timing/value logs, got {logged}."
+    assert logged.call_count == 2, "Acquisition and publish need separate rows."
+    acquisition, publication = logged.call_args_list
+    assert acquisition.kwargs == {
+        "sampled_at": 1.2
+    }, "Feedback must use the read completion time."
+    assert publication.kwargs == {
+        "sampled_at": 1.3
+    }, "Publish timing must use the publish completion time."
+    measured = acquisition.args[0]
+    assert list(measured) == [
+        "timing/motor/get_feedback_s",
+        "motor/measured_speed",
+    ], "The acquisition must retain both metric names."
+    assert measured["timing/motor/get_feedback_s"] == pytest.approx(
+        0.1
+    ), "Read duration must remain unchanged."
+    assert np.array_equal(
+        measured["motor/measured_speed"],
+        controller.actuator.get_feedback.return_value,
+    ), "The recorded feedback must match the sampled values."
+    assert publication.args[0] == pytest.approx(
+        {
+            "timing/motor/loop_work_s": 0.3,
+            "timing/motor/dt_pub_feedback_s": 0.8,
+        }
+    ), "Both publication durations must remain unchanged."
 
 
 def test_process_feedback_sample_can_read_without_publish(

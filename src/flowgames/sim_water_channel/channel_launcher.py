@@ -15,6 +15,7 @@ from flowgames.logging import (
     create_component_loggers,
     get_loggers,
     log_value,
+    log_values,
     set_loggers,
 )
 from flowgames.sim_water_channel.channel import (
@@ -194,16 +195,18 @@ def _process_due_work(
         publish_counter[t] += 1
 
         if episodic_logger:
-            log_value(
-                value=float(time_after_publish - start_publish_time),
-                prefix=f"timing/{name}/{t}/publish_time_s",
-                logger_type="episodic",
-            )
             metric_name = t.strip("/").replace("/", "_")
-            log_value(
-                value=float(time_after_publish - last_publish_time[t]),
-                prefix=f"timing/{name}/dt_pub_{metric_name}_s",
-                logger_type="episodic",
+            log_values(
+                {
+                    f"timing/{name}/{t}/publish_time_s": (
+                        time_after_publish - start_publish_time
+                    ),
+                    f"timing/{name}/dt_pub_{metric_name}_s": (
+                        time_after_publish - last_publish_time[t]
+                    ),
+                },
+                "episodic",
+                sampled_at=time_after_publish,
             )
 
         last_publish_time[t] = time_after_publish

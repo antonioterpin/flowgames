@@ -461,32 +461,48 @@ class OptolutionCamera(Camera):
         self.camera.ExposureTime.SetValue(exposure_time)
         self._summary_logger.info(f"Exposure time set to {exposure_time} µs.")
 
-    def grab_image(self, timeout=10000) -> np.ndarray | None:
-        """Grabs an image from the camera.
+    def grab_image(self, timeout: int = 10000) -> np.ndarray | None:
+        """Grab and rectify an 8-bit image, or return None for a failed grab."""
+        result = self.grab_raw_frame(timeout)
+        if result is None:
+            return None
+        image, _, _ = result
+        return self.rectify(image.astype(np.uint8, copy=False))
+
+    def grab_raw_frame(
+        self, timeout: int = 10000
+    ) -> tuple[np.ndarray, int, int] | None:
+        """Grab a raw sensor frame and its acquisition metadata.
+
+        Args:
+            timeout: Maximum time to wait in milliseconds.
 
         Returns:
-            np.ndarray | None: The image grabbed or None if failed.
+            A copy of the frame in its native dtype, the device timestamp
+            in camera ticks, and the block ID. A failed grab returns None.
+
+        Raises:
+            RuntimeError: If the camera is not grabbing.
         """
         if not self.camera.IsGrabbing():
             raise RuntimeError("Camera is not grabbing images.")
 
-        # Wait for an image and then retrieve it.
-        grab_result = self.camera.RetrieveResult(
+        result = self.camera.RetrieveResult(
             timeout, pylon.TimeoutHandling_ThrowException
         )
-
-        # Image grabbed successfully
-        if grab_result.GrabSucceeded():
-            # Access the image data.
-            img = np.array(grab_result.Array, dtype=np.uint8)
-            grab_result.Release()
-            return self.rectify(img)
-        else:
+        try:
+            if result.GrabSucceeded():
+                return (
+                    np.array(result.Array),
+                    int(result.TimeStamp),
+                    int(result.BlockID),
+                )
             self._episodic_logger.error(
-                f"Error: {grab_result.ErrorCode} -"
-                f" {grab_result.ErrorDescription}"
+                f"Error: {result.ErrorCode} - {result.ErrorDescription}"
             )
             return None
+        finally:
+            result.Release()
 
     def close(self) -> None:
         """Closes the camera and its laser."""
