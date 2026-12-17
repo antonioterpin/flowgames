@@ -31,7 +31,7 @@
 #   2. The repo OWNER (whose checkout this is) must have `uv` at ~/.local/bin/uv
 #      and ideally a working .venv for this repo already -- the build runs as the
 #      owner and reuses the owner's uv cache, so it does not re-download ~2 GB of
-#      wheels (incl. the flow-gym-suite git dependency).
+#      wheels.
 #   3. Run THIS script from inside the repo, as root, optionally naming the user:
 #          sudo bash scripts/afc-dashboard/install-afc-dashboard.sh [username]
 #      username defaults to 'afc'; OWNER defaults to $SUDO_USER (override with

@@ -94,6 +94,12 @@ def test_init_loggers_attaches_one_stably_named_handler(
     assert attached.get("scopes") == [
         "flowgames"
     ], f"Expected ['flowgames'], got {attached.get('scopes')}"
+    assert attached["console_scopes"] == [
+        "flowgames.summary.env"
+    ], "Capture W&B console output only for the environment summary"
+    assert attached["system_metrics_scopes"] == [
+        "flowgames.summary.env"
+    ], "Collect W&B system metrics only for the environment summary"
     handler_name = cast(Any, stub)._wandb_handler_name
     assert attached.get("name") == handler_name, (
         "The handler must be constructed under its stable registry name "

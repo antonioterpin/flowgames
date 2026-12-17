@@ -10,7 +10,7 @@ import time
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import cv2
 import goggles as gg
@@ -24,7 +24,15 @@ from . import manifest
 from ._storage import RecordingWriter
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from types import FrameType
+
+    from numpy.lib.npyio import NpzFile
+
     from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
+    from flowgames.actuation.myactuator.hw.actuator import ActuatorMyActuator
+    from flowgames.vision.estimators import PairEstimator
+    from flowgames.vision.optolution.hw.camera import OptolutionCamera
 
 CONFIG = Path(__file__).with_name("configs") / "collection.yaml"
 MOTOR_LAYOUT = build_motor_layout(
@@ -51,8 +59,7 @@ def read_config(path: Path = CONFIG) -> dict[str, Any]:
 def write_json(path: Path, value: dict) -> None:
     """Check metadata before writing it as JSON."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    json.dumps(value, allow_nan=False)
-    gg.PrettyConfig(value).to_json(str(path))
+    gg.PrettyConfig(value).to_json(str(path), allow_nan=False)
 
 
 def motor_command(setting: dict, config: dict) -> list[float]:
@@ -156,7 +163,7 @@ def preprocess_pair_image(image: np.ndarray) -> np.ndarray:
 
 
 @lru_cache(maxsize=2)
-def _phase_estimator(shape: tuple[int, int]):
+def _phase_estimator(shape: tuple[int, int]) -> PairEstimator:
     # Planning and raw capture do not need the estimator registry.
     from flowgames.vision.estimators import make_pair_estimator  # noqa: PLC0415
 
@@ -436,7 +443,7 @@ def validate_record(
 
 
 @contextmanager
-def load_capture(archive: Path):
+def load_capture(archive: Path) -> Iterator[dict[str, np.ndarray] | NpzFile]:
     """Read a completed capture directory or a legacy NPZ recording."""
     if archive.is_dir():
         metadata = json.loads((archive / "artifacts/capture.json").read_text())
@@ -541,10 +548,13 @@ def _close_devices(motors: Any, camera: Any, config: dict) -> None:
 
 
 def _capture_record(
-    camera, motors, record: dict, config: dict, output: Path
+    camera: OptolutionCamera,
+    motors: ActuatorMyActuator,
+    record: dict,
+    config: dict,
+    output: Path,
 ) -> Path:
     """Save raw frames with acquisition timing and fresh motor feedback."""
-
     try:
         command = record["command_rpm"]
         motors.apply(
@@ -664,7 +674,7 @@ def acquire(config: dict, output: Path, *, test: bool = False) -> None:
     write_json(output / "camera_config.json", camera_values)
     camera = motors = None
 
-    def interrupted(_signum, _frame):
+    def interrupted(_signum: int, _frame: FrameType | None) -> NoReturn:
         raise KeyboardInterrupt("Collection interrupted.")
 
     previous_signal = signal.signal(signal.SIGTERM, interrupted)

@@ -4,6 +4,7 @@ import csv
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import flowgym.make
 import jax.numpy as jnp
@@ -14,6 +15,7 @@ from PIL import Image
 
 from experiments.flow_tracking import art_of_piv, collect
 from experiments.flow_tracking.manifest import FIELDS, read_manifest
+from flowgames.vision.optolution.hw.camera import OptolutionCamera
 
 
 def manifest(tmp_path, rows, *, image_splits=()):
@@ -331,21 +333,23 @@ def test_failed_camera_result_is_released(tmp_path):
     config = collect.read_config()
     config.update(settle_seconds=0, frame_count=8)
     record = collect.plan(config)[0]
-    released = []
-    result = SimpleNamespace(
-        GrabSucceeded=lambda: False,
-        ErrorDescription="fixture camera failure",
-        Release=lambda: released.append(True),
-    )
-    camera = SimpleNamespace(
-        camera=SimpleNamespace(RetrieveResult=lambda *_: result)
-    )
-    motors = SimpleNamespace(
-        apply=lambda _: None, _get_feedback=lambda: record["command_rpm"]
-    )
-    with pytest.raises(RuntimeError, match="fixture camera"):
+    result = Mock(ErrorCode=1, ErrorDescription="fixture camera failure")
+    result.GrabSucceeded.return_value = False
+    camera = OptolutionCamera.__new__(OptolutionCamera)
+    camera.camera = Mock()
+    camera.camera.IsGrabbing.return_value = True
+    camera.camera.RetrieveResult.return_value = result
+    camera._episodic_logger = Mock()
+    motors = Mock()
+    motors.get_feedback.return_value = np.asarray(record["command_rpm"])
+
+    with pytest.raises(
+        RuntimeError, match="Failed to grab a raw recording frame"
+    ):
         collect._capture_record(camera, motors, record, config, tmp_path)
-    assert released == [True], "Failed grabs release their SDK result"
+
+    motors.get_feedback.assert_called_once_with(require_fresh=True)
+    result.Release.assert_called_once_with()
 
 
 def test_predictions_resolve_relative_to_export(
