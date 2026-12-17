@@ -166,18 +166,14 @@ class ActuationController(ComponentNode):
 
     def on_actuation_command(
         self, command: ActuationCommand | np.ndarray | dict, wait: bool = False
-    ) -> np.ndarray:
-        """Callback to set the actuator command and return feedback.
+    ) -> None:
+        """Callback to set the actuator command.
 
         Args:
             command: Motor ID -> normalized value in [-1, 1].
                 Accepts dict (int or str keys) or numpy array.
             wait: Whether to wait for the actuator to reach the commanded state
             before returning.
-
-        Returns:
-            np.ndarray: The current feedback of the actuators after applying the
-            command.
         """
         command = self._to_actuation_command(command)
         self._episodic_logger.debug(f"Actuation command received: {command}.")
@@ -186,14 +182,13 @@ class ActuationController(ComponentNode):
                 f"Node '{self.name}' received actuation command while stopping."
                 " Ignoring."
             )
-            return np.zeros(len(command))
+            return
         self._episodic_logger.debug(f"Received actuation command: {command}.")
         start_command = time.perf_counter()
         success = False
         n_attempts = 0
         while not success and n_attempts < self.actuator.config.max_attempts:
             try:
-                # Apply the command and get feedback
                 self.actuator.apply(command, wait=wait)
                 success = True
                 self._episodic_logger.debug(f"Set actuation to {command}.")
@@ -208,10 +203,6 @@ class ActuationController(ComponentNode):
                 "Failed to apply actuation command after multiple attempts."
             )
 
-        feedback = self.actuator.get_feedback()
-        self._episodic_logger.debug(
-            f"Set actuation {command} with feedback {feedback}"
-        )
         completed_at = time.perf_counter()
         log_values(
             {
@@ -227,7 +218,6 @@ class ActuationController(ComponentNode):
             "episodic",
             sampled_at=completed_at,
         )
-        return feedback
 
     def set_loggers(
         self,

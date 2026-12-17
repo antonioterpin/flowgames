@@ -77,17 +77,19 @@ def controller(
     fg_logging.logging_state = saved_logging_state
 
 
-def test_on_actuation_command_sets_feedback(
+def test_on_actuation_command_skips_feedback(
     controller: ActuationController,
 ) -> None:
-    """Valid dict command is applied and feedback mirrors it."""
+    """Apply the command without reading or returning feedback."""
     command = {0: 0.1, 1: 0.0, 2: -0.1}
 
-    feedback = controller.on_actuation_command(command)
+    read_feedback = MagicMock(wraps=controller.actuator.get_feedback)
+    controller.actuator.get_feedback = read_feedback  # type: ignore[method-assign]
 
-    assert np.allclose(
-        feedback, [0.1, 0.0, -0.1]
-    ), f"Expected feedback [0.1, 0.0, -0.1], got {feedback.tolist()}"
+    result = controller.on_actuation_command(command)
+
+    assert result is None, "The action callback should return no payload."
+    read_feedback.assert_not_called()
     assert np.allclose(
         controller.actuator.get_feedback(), [0.1, 0.0, -0.1]
     ), "Actuator feedback should mirror commanded values."
@@ -97,7 +99,8 @@ def test_on_actuation_command_accepts_ndarray(
     controller: ActuationController,
 ) -> None:
     """Positional ndarray commands are normalized to dicts internally."""
-    feedback = controller.on_actuation_command(np.array([0.2, -0.2]))
+    controller.on_actuation_command(np.array([0.2, -0.2]))
+    feedback = controller.actuator.get_feedback()
     assert np.allclose(
         feedback, [0.2, -0.2]
     ), f"Expected [0.2, -0.2], got {feedback.tolist()}"
@@ -120,7 +123,8 @@ def test_on_actuation_command_retries_once_on_failure(
 
     controller.actuator._apply_command = flaky_apply  # type: ignore[assignment]
 
-    feedback = controller.on_actuation_command(command)
+    controller.on_actuation_command(command)
+    feedback = controller.actuator.get_feedback()
 
     assert (
         calls["n"] == 2
@@ -174,11 +178,12 @@ def test_actuation_command_ignored_when_stopping(
     """Commands received after stop() are ignored and feedback stays zero."""
     controller.stop()
 
-    feedback = controller.on_actuation_command({0: 0.2, 1: 0.2, 2: 0.2})
+    result = controller.on_actuation_command({0: 0.2, 1: 0.2, 2: 0.2})
 
+    assert result is None, "A stopped controller should return no payload."
     assert np.allclose(
-        feedback, 0.0
-    ), f"Expected zero feedback while stopping, got {feedback.tolist()}"
+        controller.actuator.get_feedback(), 0.0
+    ), "Feedback should stay zero while stopping."
 
 
 # --------------------------------------------------------------------- #
@@ -344,9 +349,8 @@ def test_on_cmd_restores_the_default_mode_even_when_the_command_raises(
     """
     modes: list[str] = []
     controller.actuator.set_mode = modes.append  # type: ignore[method-assign]
-    controller.actuator.get_feedback = MagicMock(  # type: ignore[method-assign]
-        side_effect=RuntimeError("bus went away")
-    )
+    command = MagicMock(side_effect=RuntimeError("bus went away"))
+    controller.on_actuation_command = command  # type: ignore[method-assign]
 
     with pytest.raises(RuntimeError, match="bus went away"):
         controller._on_cmd(
