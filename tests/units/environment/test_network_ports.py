@@ -48,7 +48,8 @@ def _network(
     return TinyNetworkConfig(
         nodes={
             name: TinyNodeDescription(
-                port=port, host=(sensor_host or host) if name == "sensor" else host
+                port=port,
+                host=(sensor_host or host) if name == "sensor" else host,
             )
             for name, port in zip(("env", "sensor"), ports, strict=True)
         },
@@ -176,8 +177,7 @@ def test_environment_passes_resolved_endpoints_to_children(
         module, "loggers", {"env": module.Loggers(NullLogger(), NullLogger())}
     )
 
-    def launch(*_: Any) -> None:
-        pass
+    launch = MagicMock()
 
     agents = _agents(rpc_port)
     env = FlowGamesEnvironment(
@@ -206,11 +206,14 @@ def test_environment_passes_resolved_endpoints_to_children(
     }
     env.process_launcher_fns["probe"] = launch
     env._create_process("probe")
+    (target,) = process.call_args.args
+    target()
+    launch.assert_called_once()
     assert (
-        process.call_args.args[2] is env.agents_config
+        launch.call_args.args[1] is env.agents_config
     ), "Children share the resolved agent config"
     assert (
-        process.call_args.args[3] is env.network_config
+        launch.call_args.args[2] is env.network_config
     ), "Children share the resolved network"
 
 
