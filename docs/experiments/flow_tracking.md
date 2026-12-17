@@ -37,6 +37,9 @@ to validate the physical flow response.
   the training run, and set `agent.max_episodes` for the evaluation budget.
   See [the evaluation termination issue](https://github.com/antonioterpin/flowgames/issues/327).
 
+The agent polls for observation readiness every `POLLING_TIME_S` (10 us,
+100 kHz nominal). Fresh 30 Hz publisher samples pace control steps.
+
 ## Review a recording
 
 Runs under `results/experiments/flow_tracking/` contain tracking metrics and

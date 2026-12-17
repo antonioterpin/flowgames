@@ -23,6 +23,7 @@ from experiments.shared.agents.dreamer.key_adapter import DreamerKeyAdapter
 from experiments.shared.viewer import maybe_add_viewer
 from flowgames.environment.state import FlowGamesEnvironmentState
 from flowgames.environment.utils import config_validation
+from flowgames.utils import POLLING_TIME_S
 
 
 def packet(field, elapsed=10):
@@ -240,6 +241,9 @@ def test_entrypoint_runs_standalone_without_torque(
         "size25m",
     ], "Use the configured Dreamer size."
     wrapper = agent_config["env_wrapper_config"]
+    assert (
+        wrapper["obs_polling_freq"] == 1 / POLLING_TIME_S
+    ), "Poll for readiness at the shared polling interval."
     assert wrapper["action_descriptions"]["motors.commanded_speed"] == {
         "type": "continuous",
         "size": 3,
