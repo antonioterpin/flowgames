@@ -42,7 +42,7 @@ classifiers = [
 
 # Core dependencies
 dependencies = [
-    "robo-goggles[wandb,jax]>=0.3.7",
+    "robo-goggles[wandb,jax]>=0.4.0",
     "jax",
     "tinyros>=0.4.2",
     "portal>=3.7.3,<3.9",
@@ -51,7 +51,7 @@ dependencies = [
     "numpy>=2.2.6",
     "fasteners>=0.20",
     "opencv-python-headless>=4.13.0.90,<5.1.0.96",
-    "flow-gym-suite>=0.2.1",
+    "flow-gym-suite>=0.3.0",
     "synthpix>=0.4.0",
     "flask>=3.1.2",
     "optax>=0.2.7",
@@ -125,10 +125,6 @@ override-dependencies = [
 [tool.uv.sources]
 # Drain in-flight RPC replies during shutdown (antonioterpin/tinyros#109).
 tinyros = { git = "https://github.com/antonioterpin/tinyros.git", rev = "7255e9d831b1b88eb050dd23c1bdfffec87d7f4f" }
-robo-goggles = { git = "https://github.com/antonioterpin/goggles.git", rev = "15e76feaabc48e4d1fe17d5af51868e0794b4653" }
-# FlowGym 0.2.1 lacks anti-aliased DIS pyramid downsampling
-# (antonioterpin/flowgym#105). Drop this pin once a release includes ca11f751.
-flow-gym-suite = { git = "https://github.com/antonioterpin/flowgym.git", rev = "ca11f751219eb5548ef7d5d07f6c28ef18a3526e" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]

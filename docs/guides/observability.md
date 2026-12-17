@@ -42,6 +42,8 @@ All four are set in code -- nothing to wire per run:
 # src/flowgames/environment/env.py  (W&B handler, attached once)
 gg.WandBHandler(name=f"flowgames_wandb_{self.name}",
                 project=WANDB_PROJECT,
+                console_scopes=[f"flowgames.summary.{self.name}"],
+                system_metrics_scopes=[f"flowgames.summary.{self.name}"],
                 config={"experiment": self.experiment,
                         "training_run": self.training_run_name,
                         **self.wandb_extras})
