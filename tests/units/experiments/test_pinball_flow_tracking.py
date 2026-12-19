@@ -14,6 +14,7 @@ from omegaconf.errors import MissingMandatoryValue
 
 from experiments.flow_tracking import run
 from experiments.flow_tracking.task import (
+    DEFAULT_OBSERVATIONS,
     OBSERVATION_PARTS,
     FlowTrackingTask,
 )
@@ -31,7 +32,7 @@ def packet(field, elapsed=10):
 
 @pytest.mark.parametrize(
     ("elapsed", "index"),
-    [(0, 0), (29.999, 0), (30, 1), (59.9, 1)],
+    [(0, 0), (29.999, 0), (30, 1), (59.9, 1), (90, 1)],
 )
 def test_targets_switch_after_thirty_seconds(elapsed, index):
     """The top stops in every second period while the bottom keeps moving."""
@@ -45,10 +46,12 @@ def test_targets_switch_after_thirty_seconds(elapsed, index):
 
 def test_observation_packs_scaled_fields_time_and_reward():
     """Both fields share the fixed scale; time and reward follow them."""
-    task = FlowTrackingTask()
+    task = FlowTrackingTask(
+        observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
+    )
     flow = np.zeros((16, 16, 2), np.float32)
     obs = task.observation(packet(flow, elapsed=30))
-    assert obs.ndim == 2, "A 2-D packet is logged as statistics, not values."
+    assert obs.ndim == 1, "The packed observation is a flat vector."
     obs = obs.ravel()
     sizes = [int(np.prod(shape)) for shape in OBSERVATION_PARTS.values()]
     target, scaled, time, reward = np.split(obs, np.cumsum(sizes)[:-1])
@@ -74,7 +77,10 @@ def test_invalid_packet_is_rejected():
 
 def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
     """Target and flow reach Dreamer's image encoder; the rest are vectors."""
-    size = sum(int(np.prod(shape)) for shape in OBSERVATION_PARTS.values())
+    parts = FlowTrackingTask(
+        observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
+    ).observation_parts
+    size = sum(int(np.prod(shape)) for shape in parts.values())
 
     class PacketEnv(gym.Env):
         observation_space = spaces.Dict(
@@ -104,17 +110,13 @@ def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
     )
     env = runner.make_env(
         config,
-        {
-            "split_observation_keys": {
-                "vision.flow_reference": OBSERVATION_PARTS
-            }
-        },
+        {"split_observation_keys": {"vision.flow_reference": parts}},
         MagicMock(),
         MagicMock(),
         0,
     )
-    shapes = {key: env.obs_space[key].shape for key in OBSERVATION_PARTS}
-    assert shapes == OBSERVATION_PARTS, "Each part keeps its own shape."
+    shapes = {key: env.obs_space[key].shape for key in parts}
+    assert shapes == parts, "Each part keeps its own shape."
     assert (
         "vision_flow_reference" not in env.obs_space
     ), "The packed vector must not reach Dreamer."
@@ -122,6 +124,12 @@ def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
         {"motors_commanded_speed": np.zeros(3, np.float32), "reset": True}
     )
     np.testing.assert_array_equal(obs["flow"].ravel(), np.arange(512, 1024))
+    obs = env.step(
+        {"motors_commanded_speed": np.zeros(3, np.float32), "reset": False}
+    )
+    assert obs["reward"] == pytest.approx(
+        -0.5
+    ), "Learning still receives reward."
     env.close()
 
 
@@ -236,14 +244,12 @@ def test_entrypoint_runs_standalone_without_torque(
         "type": "continuous",
         "size": 3,
     }, "Actions stay continuous per cylinder."
-    assert wrapper["obs_shapes"]["motors.speed"] == (
-        3,
-    ), "Only cylinder speeds are observed."
+    assert wrapper["obs_shapes"] == {
+        "vision.flow_reference": (1025,),
+    }, "Only the tracking packet is observed by default."
     agent = captured["agents_config"].agents["agent0"]
     assert agent.obs_spec == [
         {"topic": "vision.flow_reference", "include_age": False},
-        {"topic": "motors.speed", "include_age": False},
-        {"topic": "agent.previous_action", "include_age": False},
     ], "The packet replaces the raw flow observation."
     np.testing.assert_array_equal(
         agent.obs_filters["motors.speed"]([1, 2, 3, 4, 5]), [1, 2, 3]
@@ -369,3 +375,109 @@ def test_standalone_checkpoint_option_is_required(monkeypatch):
     ):
         run.main.__wrapped__(cfg)
     launch.assert_not_called()
+
+
+def test_optional_observations_connect_policy_topics_and_action_relay(tmp_path):
+    """Route optional observations to the policy and relay."""
+    config = tracking_config(
+        "agent.add_observations=[tracking_reward,motor_speeds,previous_action]"
+    )
+    built = run.build_run(config, output_dir=str(tmp_path))
+    agent = built["agents_config"].agents["agent0"]
+    wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
+    assert set(wrapper["obs_shapes"]) == {
+        "vision.flow_reference",
+        "motors.speed",
+        "agent.previous_action",
+    }, "Dreamer receives the configured topics"
+    assert (
+        "tracking_reward"
+        in wrapper["split_observation_keys"]["vision.flow_reference"]
+    ), "Reward is present as a separate policy input"
+    subscribers = built["network_config"].get_publishers_for_node("environment")
+    assert {sub.actor for sub in subscribers["motors.commanded_speed"]} == {
+        "motors",
+        "filter_bank",
+    }, "Both motors and the previous-action relay receive commands"
+    raw = packet(np.zeros((16, 16, 2)), elapsed=30)
+    assert agent.obs_filters["vision.flow_reference"](raw).shape == (
+        wrapper["obs_shapes"]["vision.flow_reference"]
+    ), "The filter produces the configured packet shape"
+
+
+def test_removing_vision_from_policy_preserves_viewer_and_reward(tmp_path):
+    """The viewer and reward keep receiving vision when the policy omits it."""
+    config = tracking_config(
+        "agent.add_observations=[motor_speeds]",
+        "agent.remove_observations=[target_flow,flow,episode_time]",
+        "viewer=true",
+    )
+    built = run.build_run(config, output_dir=str(tmp_path))
+    wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
+    assert set(wrapper["obs_shapes"]) == {
+        "motors.speed"
+    }, "Drop packed vision from policy"
+    viewer = built["agents_config"].agents["viewer"]
+    assert (
+        "vision.flow_reference" in viewer.obs_filters
+    ), "Keep viewer diagnostics"
+    raw = packet(np.zeros((16, 16, 2)), elapsed=30)
+    state = FlowGamesEnvironmentState(
+        agents={}, latest_measurements={"vision.flow_reference": raw}
+    )
+    assert built["reward_fns"]["flow_tracking"](state) == pytest.approx(
+        -0.5
+    ), "Continue learning from the measured flow"
+
+
+def test_selected_observations_can_be_masked(tmp_path):
+    """Mask packed flow and motor feedback without changing reward."""
+    config = tracking_config(
+        "agent.add_observations=[motor_speeds]",
+        "agent.zero_observations=[flow,motor_speeds]",
+    )
+    built = run.build_run(config, output_dir=str(tmp_path))
+    agent = built["agents_config"].agents["agent0"]
+    raw = packet(np.ones((16, 16, 2)), elapsed=30)
+    observed = agent.obs_filters["vision.flow_reference"](raw)
+    assert observed.shape == (1025,), "Masking preserves the packet shape"
+    np.testing.assert_array_equal(observed[512:1024], 0)
+    np.testing.assert_array_equal(
+        agent.obs_filters["motors.speed"](np.ones(5)), np.zeros(3)
+    )
+    state = FlowGamesEnvironmentState(
+        agents={}, latest_measurements={"vision.flow_reference": raw}
+    )
+    assert (
+        built["reward_fns"][agent.reward_fn](state) < 0
+    ), "Reward uses the physical field"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_configured_flow_average(tmp_path, enabled):
+    """Configure averaging for the shared observation and reward field."""
+    overrides = (
+        ("flow_tracking.include_flow_averaging=true",) if enabled else ()
+    )
+    built = run.build_run(tracking_config(*overrides), output_dir=str(tmp_path))
+    vision = built["process_configs"]["vision"]["config"]
+    assert vision["flow_filter_configs"] == (
+        [{"type": "AverageFilter", "parameters": {"window_size": 3}}]
+        if enabled
+        else []
+    ), "Averaging is opt-in and uses three fields"
+    if enabled:
+        agent = built["agents_config"].agents["agent0"]
+        field = np.zeros((16, 16, 2), np.float32)
+        field[..., 0] = 0.6
+        raw = packet(field, elapsed=30)
+        observed = agent.obs_filters["vision.flow_reference"](raw)
+        np.testing.assert_allclose(
+            observed[512:1024].reshape(field.shape), (field / 4 + 1) / 2
+        )
+        state = FlowGamesEnvironmentState(
+            agents={}, latest_measurements={"vision.flow_reference": raw}
+        )
+        assert built["reward_fns"][agent.reward_fn](state) == pytest.approx(
+            -0.8
+        ), "Both consumers use the same published field"

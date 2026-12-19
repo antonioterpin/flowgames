@@ -16,7 +16,10 @@ from experiments.flow_tracking.build_config import (
     build_process_configs,
     build_viewer_config,
 )
-from experiments.flow_tracking.configs.network import NETWORK_CONFIG, Topics
+from experiments.flow_tracking.configs.network import (
+    Topics,
+    build_network_config,
+)
 from experiments.flow_tracking.task import FlowTrackingTask, configure_tracking
 from experiments.shared.agents_config import Agents, build_single_agent_config
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
@@ -30,7 +33,7 @@ EXPERIMENT_NAME = "flow_tracking"
 
 
 def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
-    """Compose a flow-tracking run without starting devices or logging.
+    """Compose process, network, and agent settings for tracking.
 
     Args:
         config: Resolved Hydra settings owned by this experiment.
@@ -39,7 +42,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
     Returns:
         Arguments for the shared experiment lifecycle.
     """
-    task = FlowTrackingTask.from_config(config["flow_tracking"])
+    task = FlowTrackingTask.from_config(config)
+    previous_action = "previous_action" in task.observations
     layout = build_motor_layout(
         prop_ids=list(config["propellers"]["prop_ids"]),
         prop_speeds_rpm=list(config["propellers"]["prop_speeds_rpm"]),
@@ -49,7 +53,9 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
     training_run_name = (
         f"dreamer_flow_{main_process_timestamp('%Y%m%d_%H%M%S')}"
     )
-    processes = build_process_configs(config, layout, output_dir=output_dir)
+    processes = build_process_configs(
+        config, layout, output_dir=output_dir, previous_action=previous_action
+    )
     registry, rewards, viewer_obs, viewer_reward = maybe_add_viewer(
         (
             build_viewer_config(layout, config["viewer_views"])
@@ -77,10 +83,13 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
     return dict(
         experiment_name=EXPERIMENT_NAME,
         training_run_name=training_run_name,
-        network_config=NETWORK_CONFIG,
+        network_config=build_network_config(previous_action),
         process_configs=processes,
         env_config=build_env_config(
-            config, layout, training_run_name=training_run_name
+            config,
+            layout,
+            training_run_name=training_run_name,
+            previous_action=previous_action,
         ),
         launcher_fns=registry,
         reward_fns=rewards,

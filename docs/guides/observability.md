@@ -42,6 +42,8 @@ All four are set in code -- nothing to wire per run:
 # src/flowgames/environment/env.py  (W&B handler, attached once)
 gg.WandBHandler(name=f"flowgames_wandb_{self.name}",
                 project=WANDB_PROJECT,
+                console_scopes=[f"flowgames.summary.{self.name}"],
+                system_metrics_scopes=[f"flowgames.summary.{self.name}"],
                 config={"experiment": self.experiment,
                         "training_run": self.training_run_name,
                         **self.wandb_extras})
@@ -157,6 +159,15 @@ where those events have distinct time coordinates.
 Grouped metrics share a W&B history row and `_step`. Plot and export series
 using `custom_step.time` as the time coordinate. Use each metric's populated
 rows when replaying a series.
+
+### Collection recordings
+
+Collection exports use a synchronous `LocalStorageHandler` for images,
+acquisition arrays, and metadata. Each capture or export owns its handler and
+closes it after the last event. This makes payloads available to validation
+before the command returns. Each directory's `log.jsonl` records the payload
+paths; completion metadata is written last. These offline writes use the
+handler directly, independently of the shared transport host.
 
 ### Large observation summaries
 

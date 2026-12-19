@@ -111,6 +111,26 @@ composite each loop in `results/viz/hw_vision_flow_debug/`: `image_latest.png`
 and `dashboard_latest.png` (image | flow heatmap | vorticity + quiver). Needs
 the `dev` extra (matplotlib); GPU is used for the flow estimator.
 
+### Preview mode -- inspect image preprocessing
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
+    --preview --detect-port --estimator-config path/to/estimator.yaml
+```
+
+Open the logged URL to compare the rectified camera image with the output of
+`config.preprocess`. The preview requires a calibrated homography and
+triggered Mono8 acquisition. The page refreshes about four times per second
+and shows pixel statistics and histograms. Click either image to zoom.
+Use `--reference PATH` to add a grayscale reference and `--display-gain`
+to adjust the browser display.
+
+The server defaults to `127.0.0.1:8797`. Forward the port over SSH for remote
+access. Use `--host` and `--port` to override the address. Snapshots go to
+`results/piv_live_filter_preview/` by default or to `--output-dir PATH`.
+Each snapshot contains `_rectified.png`, `_preprocessed_display.png`, and
+`_preprocessed.npy`. Stop the diagnostic with Ctrl+C or SIGTERM.
+
 ### Stop the laser
 
 ```bash
@@ -123,6 +143,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
 | `--detect-port` | probe candidate USB ports with DISABLE; never fires it (ignored with `illumination: led`) |
 | `--store-viz N` | grab mode: store N image pairs to `results/` |
 | `--flow` | live flow + seeding dashboard |
+| `--preview` | compare rectified and preprocessed images in a browser |
 | `--config PATH` | vision config YAML (defaults to the copy next to the script) |
 | `--stop` | stop the laser and exit |
 

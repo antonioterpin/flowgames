@@ -22,8 +22,12 @@ flow_tracking:
   switch_period_s: 30.0
   episode_seconds: 60.0
   flow_scale: 4.0
+  include_flow_averaging: false
 
 agent:
+  add_observations: []
+  remove_observations: []
+  zero_observations: []
   max_episodes: 20
   load_model: null
   eval: false
@@ -39,20 +43,15 @@ storage:
   wandb_payloads: false
 
 vision:
-  flow_input_height: 896
-  flow_input_width: 1028
   flow_height: 16
   flow_width: 16
-  gpu: 1
+  gpu: 2
   preallocate: true
   publish:
     image: false
     flow: true
   log:
     flow: true
-  flow_filter_configs:
-    - type: AverageFilter
-      parameters: {window_size: 3}
   ff_estimator_config:
     load_from: ${flow_estimator_checkpoint}
 

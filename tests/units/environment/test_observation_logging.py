@@ -24,10 +24,10 @@ def test_large_observations_emit_bounded_summary_metrics(
     logger = gg.get_logger("test", with_metrics=True)
     emitted: dict[str, float] = {}
 
-    def scalar(name: str, value: float, **_: Any) -> None:
-        emitted[name] = value
+    def push(metrics: dict[str, float], **_: Any) -> None:
+        emitted.update(metrics)
 
-    monkeypatch.setattr(logger, "scalar", scalar)
+    monkeypatch.setattr(logger, "push", push)
     logger.dictionary("agent0", sanitized, step=1)
     assert 4 <= len(emitted) <= 6, "Log summaries, not one event per element"
     assert emitted["agent0/vision_mean"] == pytest.approx(

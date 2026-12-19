@@ -3508,6 +3508,8 @@ class FlowGamesEnvironment(FlowGamesNode):
                 gg.WandBHandler(
                     name=self._wandb_handler_name,
                     project=WANDB_PROJECT,
+                    console_scopes=[f"flowgames.summary.{self.name}"],
+                    system_metrics_scopes=[f"flowgames.summary.{self.name}"],
                     config={
                         "experiment": self.experiment,
                         "training_run": self.training_run_name,

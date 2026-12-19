@@ -42,7 +42,7 @@ classifiers = [
 
 # Core dependencies
 dependencies = [
-    "robo-goggles[wandb,jax]>=0.3.7",
+    "robo-goggles[wandb,jax]>=0.4.0",
     "jax",
     "tinyros>=0.2.1",
     "portal>=3.7.3,<3.9",
@@ -51,7 +51,7 @@ dependencies = [
     "numpy>=2.2.6",
     "fasteners>=0.20",
     "opencv-python-headless>=4.13.0.90,<5.1.0.96",
-    "flow-gym-suite>=0.2.1",
+    "flow-gym-suite>=0.3.0",
     "synthpix>=0.4.0",
     "flask>=3.1.2",
     "optax>=0.2.7",
@@ -123,9 +123,6 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-# FlowGym 0.2.1 lacks anti-aliased DIS pyramid downsampling
-# (antonioterpin/flowgym#105). Drop this pin once a release includes ca11f751.
-flow-gym-suite = { git = "https://github.com/antonioterpin/flowgym.git", rev = "ca11f751219eb5548ef7d5d07f6c28ef18a3526e" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]

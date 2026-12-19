@@ -30,8 +30,8 @@ config:
   - name: crop_special
     target_height: 720
     target_width: 768
-    fraction_v: 0.8863636363636364
-    fraction_h: 0.9807692307692307
+    fraction_v: 0.5
+    fraction_h: 0.5
   - name: intensity_capping
     n: 3.0
   - name: background_suppression

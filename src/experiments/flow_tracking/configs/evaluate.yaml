@@ -1,0 +1,8 @@
+defaults:
+  - config
+  - _self_
+
+agent:
+  max_episodes: 10
+  eval: true
+  load_model: ???

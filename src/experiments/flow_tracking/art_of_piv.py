@@ -1,0 +1,497 @@
+"""Prepare datasets, train and evaluate the ART of PIV DIS selector."""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import csv
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING, cast
+
+import goggles as gg
+import jax
+import jax.numpy as jnp
+import numpy as np
+from PIL import Image
+
+from experiments.flow_tracking import manifest as pair_manifest
+from experiments.flow_tracking.collect import (
+    validate_image_shape,
+    write_json,
+)
+
+if TYPE_CHECKING:
+    from flowgym.common.base import NNEstimatorTrainableState
+    from flowgym.flow.art_of_piv.estimator import ArtOfPIVEstimator
+    from jax import Array
+
+CONFIG = Path(__file__).with_name("configs") / "art_of_piv.yaml"
+SHARED = Path(__file__).parents[1] / "shared/configs/flow_estimators"
+
+
+def router_config() -> dict:
+    """Resolve the shared deployment library from any working directory."""
+    path = SHARED / "pinball_dis_router.yaml"
+    config = dict(gg.load_configuration(str(path)))
+    library = SHARED / config["config"]["estimators_list_path"]
+    config["config"]["estimators_list_path"] = str(library.resolve())
+    return config
+
+
+def source_command(
+    source: Path, recipe: dict, arguments: list[str]
+) -> list[str]:
+    """Require clean pinned source and use its frozen environment."""
+    source = source.resolve()
+    revision = subprocess.check_output(
+        ["git", "-C", str(source), "rev-parse", "HEAD"], text=True
+    ).strip()
+    dirty = subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(source),
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+        ],
+        text=True,
+    )
+    if revision != recipe["flowgym_revision"] or dirty.strip():
+        raise ValueError(
+            "FlowGym source must be clean and at the pinned revision."
+        )
+    if not (source / "uv.lock").is_file():
+        raise FileNotFoundError(source / "uv.lock")
+    command = ["uv", "run", "--frozen"]
+    for extra in recipe["flowgym_extras"]:
+        command += ["--extra", extra]
+    return [*command, "python", *arguments]
+
+
+def _run_source(
+    source: Path, recipe: dict, arguments: list[str], workspace: Path
+) -> None:
+    command = source_command(source, recipe, arguments)
+    environment = dict(
+        os.environ,
+        WANDB_MODE="offline",
+        XLA_PYTHON_CLIENT_PREALLOCATE="false",
+        UV_PROJECT_ENVIRONMENT=str(workspace.resolve() / ".flowgym-env"),
+    )
+    subprocess.run(command, cwd=source.resolve(), env=environment, check=True)
+
+
+def prepare(
+    manifest: Path,
+    output: Path,
+    source: Path,
+    recipe: dict,
+    *,
+    workers: int = 1,
+) -> None:
+    """Validate inputs, write a recipe and invoke FlowGym's label builder."""
+    rows = pair_manifest.read_manifest(manifest)
+    for row in rows:
+        for key in ("frame1", "frame2"):
+            with Image.open(row[key]) as image:
+                validate_image_shape((image.height, image.width))
+                if image.mode != "L":
+                    raise ValueError(
+                        "Dataset expects rectified uint8 grayscale frames."
+                    )
+    # Reject incompatible source before creating outputs.
+    source_command(source, recipe, [])
+    output = output.resolve()
+    if output.exists():
+        raise FileExistsError("Preparation requires a fresh output directory.")
+    output.mkdir(parents=True)
+    pair_manifest.write_prepared_manifest(output, rows)
+    deployed = router_config()
+    library = gg.load_configuration(deployed["config"]["estimators_list_path"])
+    gg.save_configuration(library, str(output / "library.yaml"))
+    deployed["config"]["estimators_list_path"] = str(output / "library.yaml")
+    gg.save_configuration(
+        gg.PrettyConfig(deployed), str(output / "deployment.yaml")
+    )
+    training = copy.deepcopy(deployed)
+    training["out_dir"] = str(output / "training")
+    training["config"][
+        "preprocess"
+    ] = []  # Builder applies deployment preprocessing once.
+    training["config"]["require_cached_labels"] = True
+    gg.save_configuration(
+        gg.PrettyConfig(training), str(output / "router.yaml")
+    )
+    templates = source / "experiments/real_labels/datasets"
+    train = gg.load_configuration(str(templates / "train.yaml"))
+    val = gg.load_configuration(str(templates / "val.yaml"))
+    for data, split in ((train, "train"), (val, "val")):
+        data.update(
+            image_shape=[720, 768],
+            file_list=[str(output / "dataset" / split)],
+            seed=recipe["seed"],
+            batch_size=recipe["batch_size"],
+            flow_fields_per_batch=recipe["batch_size"],
+            worker_count=recipe["worker_count"],
+        )
+    val.update(loop=False, randomize=False, photometric_augmentation=None)
+    train.update(
+        num_batches=recipe["steps"],
+        save_every=recipe["save_every"],
+        photometric_augmentation=recipe["photometric_augmentation"],
+        caching=dict(
+            root_dir=str(output / "dataset/cache"),
+            cache_id="art_of_piv",
+            warm_start="all",
+        ),
+        validation=dict(
+            interval=recipe["validation_interval"],
+            num_batches="all",
+            dataset=str(output / "val.yaml"),
+        ),
+    )
+    gg.save_configuration(train, str(output / "train.yaml"))
+    gg.save_configuration(val, str(output / "val.yaml"))
+    write_json(
+        output / "provenance.json",
+        dict(
+            manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
+            recipe=recipe,
+            source_revision=recipe["flowgym_revision"],
+            source_lock_sha256=hashlib.sha256(
+                (source / "uv.lock").read_bytes()
+            ).hexdigest(),
+            input_manifest=str(manifest.resolve()),
+        ),
+    )
+    _run_source(
+        source,
+        recipe,
+        [
+            "scripts/build_label_dataset.py",
+            "--labels",
+            str(output / "pairs.csv"),
+            "--library",
+            str(output / "library.yaml"),
+            "--out",
+            str(output / "dataset"),
+            "--preprocess",
+            str(output / "deployment.yaml"),
+            "--workers",
+            str(workers),
+        ],
+        output,
+    )
+
+
+def train(workspace: Path, source: Path, recipe: dict) -> None:
+    """Invoke supervised training; FlowGym owns optimization and validation."""
+    _run_source(
+        source,
+        recipe,
+        [
+            "src/main.py",
+            "--mode",
+            "train-supervised",
+            "--estimator",
+            str((workspace / "router.yaml").resolve()),
+            "--dataset",
+            str((workspace / "train.yaml").resolve()),
+        ],
+        workspace,
+    )
+
+
+def select_checkpoint(root: Path) -> Path:
+    """Select minimum validation error, breaking ties by earliest step."""
+    candidates = []
+    for metadata in root.glob("**/_CHECKPOINT_METADATA"):
+        values = json.loads(metadata.read_text()).get("metrics") or {}
+        legacy = metadata.parent / "metrics/metrics"
+        if not values and legacy.exists():
+            values = json.loads(legacy.read_text())
+        error = values.get("mean_error")
+        if error is not None and np.isfinite(error):
+            candidates.append(
+                (float(error), int(metadata.parent.name), str(metadata.parent))
+            )
+    if not candidates:
+        raise ValueError("No checkpoint with validation mean_error metadata.")
+    return Path(min(candidates)[2])
+
+
+def _prepare_evaluation_batch(
+    batch: list[dict],
+    transforms: list[Callable[[Array], Array]],
+    batch_size: int,
+) -> list[Array]:
+    """Prepare both frame batches and pad to the compiled batch size."""
+    images = []
+    for key in ("frame1", "frame2"):
+        processed = []
+        for row in batch:
+            with Image.open(row[key]) as frame:
+                if frame.mode != "L":
+                    raise ValueError(
+                        "Evaluation expects rectified uint8 grayscale frames."
+                    )
+                array = np.asarray(frame)
+            validate_image_shape(array.shape)
+            image = jnp.asarray(array, dtype=jnp.float32)[None]
+            for transform in transforms:
+                image = transform(image)
+            processed.append(image[0])
+        image = jnp.stack(processed)
+        if len(batch) < batch_size:
+            image = jnp.pad(
+                image, ((0, batch_size - len(batch)), (0, 0), (0, 0))
+            )
+        images.append(image)
+    return images
+
+
+def evaluate(
+    manifest: Path,
+    checkpoint: Path,
+    output: Path,
+    *,
+    workspace: Path,
+    split: str = "val",
+    batch_size: int = 16,
+    limit: int | None = None,
+) -> dict:
+    """Score each selected pair once with deployed processing and weights."""
+    # Preparation and export do not need the estimator registry.
+    from flowgym.common.preprocess import (  # noqa: PLC0415
+        build_preprocessing_steps,
+    )
+    from flowgym.make import make_estimator  # noqa: PLC0415 - loads estimators
+
+    rows = pair_manifest.read_manifest(manifest)
+    selected = [r for r in rows if r["split"] == split]
+    if not selected:
+        raise ValueError(f"No {split} pairs.")
+    total = len(selected)
+    if limit is not None:
+        if limit <= 0:
+            raise ValueError("Limit must be positive.")
+        selected = selected[:limit]
+    if batch_size <= 0:
+        raise ValueError("Batch size must be positive.")
+    output = output.resolve()
+    if output.exists():
+        raise FileExistsError(output)
+    config = gg.load_configuration(str(workspace / "deployment.yaml"))
+    config["config"]["estimators_list_path"] = str(
+        (workspace / "library.yaml").resolve()
+    )
+    preprocessing = config["config"].pop("preprocess")
+    crop = preprocessing[0]
+    transforms = build_preprocessing_steps(preprocessing)
+    state, _, _, model = make_estimator(
+        estimator_config=config,
+        image_shape=(1, crop["target_height"], crop["target_width"]),
+        load_from=str(checkpoint.resolve()),
+        rng=jax.random.PRNGKey(0),
+    )
+    model = cast("ArtOfPIVEstimator", model)
+    state = cast("NNEstimatorTrainableState", state)
+    score = jax.jit(lambda a, b: model.q_estimate(a, b, state))
+    confusion = np.zeros((2, 2), dtype=np.int64)
+    recordings: dict[str, dict] = {}
+    output.mkdir(parents=True)
+    with (output / "predictions.csv").open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=[
+                *pair_manifest.FIELDS,
+                "prediction",
+                "probability_a",
+                "probability_b",
+            ],
+        )
+        writer.writeheader()
+        for start in range(0, len(selected), batch_size):
+            batch = selected[start : start + batch_size]
+            images = _prepare_evaluation_batch(batch, transforms, batch_size)
+            logits = np.asarray(score(*images))[: len(batch)]
+            if logits.shape != (len(batch), 2) or not np.isfinite(logits).all():
+                raise ValueError(
+                    "Nonfinite or incorrectly shaped router logits."
+                )
+            probabilities = np.asarray(jax.nn.softmax(logits, axis=-1))
+            for row, prediction, probability in zip(
+                batch, logits.argmax(axis=-1), probabilities, strict=True
+            ):
+                label = row["label"]
+                confusion[label, prediction] += 1
+                recording = str(Path(row["frame1"]).parent.parent)
+                entry = recordings.setdefault(
+                    recording, dict(correct=0, total=0, label=label)
+                )
+                entry["correct"] += int(label == prediction)
+                entry["total"] += 1
+                # Preserve portable manifest references in result exports.
+                portable = {
+                    **row,
+                    **{
+                        k: os.path.relpath(row[k], output)
+                        for k in ("frame1", "frame2")
+                    },
+                }
+                writer.writerow(
+                    dict(
+                        **portable,
+                        prediction=int(prediction),
+                        probability_a=float(probability[0]),
+                        probability_b=float(probability[1]),
+                    )
+                )
+    result = dict(
+        manifest_sha256=hashlib.sha256(manifest.read_bytes()).hexdigest(),
+        workspace=str(workspace.resolve()),
+        label_order=["A", "B"],
+        split=split,
+        evaluated_pairs=int(confusion.sum()),
+        available_pairs=total,
+        complete=len(selected) == total,
+        accuracy=float(confusion.trace() / confusion.sum()),
+        confusion_matrix=confusion.tolist(),
+        per_recording=recordings,
+        checkpoint=str(checkpoint.resolve()),
+        runtime_semantics="Label agreement, not velocity accuracy",
+    )
+    write_json(output / "results.json", result)
+    return result
+
+
+def export_deployment(
+    checkpoint: Path, output: Path, *, workspace: Path
+) -> None:
+    """Export a movable estimator bundle with a local checkpoint copy."""
+    if not checkpoint.is_dir():
+        raise FileNotFoundError(checkpoint)
+    if output.exists():
+        raise FileExistsError(output)
+    config = gg.load_configuration(str(workspace / "deployment.yaml"))
+    output.mkdir(parents=True)
+    shutil.copytree(checkpoint, output / "checkpoint")
+    shutil.copyfile(workspace / "library.yaml", output / "library.yaml")
+    config["config"]["estimators_list_path"] = "library.yaml"
+    config["config"]["require_cached_labels"] = False
+    config["load_from"] = "checkpoint"
+    gg.save_configuration(
+        gg.PrettyConfig(config), str(output / "estimator.yaml")
+    )
+    write_json(
+        output / "provenance.json",
+        dict(
+            workspace=str(workspace.resolve()),
+            source_checkpoint=str(checkpoint.resolve()),
+            label_order=["A", "B"],
+            checkpoint_files={
+                str(p.relative_to(output / "checkpoint")): hashlib.sha256(
+                    p.read_bytes()
+                ).hexdigest()
+                for p in (output / "checkpoint").rglob("*")
+                if p.is_file()
+            },
+        ),
+    )
+
+
+def load_deployment(path: Path) -> dict:
+    """Resolve a moved bundle's library and checkpoint relative to its YAML."""
+    path = path.resolve()
+    config = dict(gg.load_configuration(str(path)))
+    config["load_from"] = str((path.parent / config["load_from"]).resolve())
+    config["config"]["estimators_list_path"] = str(
+        (path.parent / config["config"]["estimators_list_path"]).resolve()
+    )
+    return config
+
+
+def main() -> None:
+    """Expose offline operations; training is only run by the train command."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "command",
+        choices=[
+            "prepare",
+            "train",
+            "evaluate",
+            "select",
+            "export",
+        ],
+    )
+    parser.add_argument("--config", type=Path, default=CONFIG)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--workspace", type=Path)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--checkpoint", type=Path)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument(
+        "--split", choices=["train", "val", "test"], default="val"
+    )
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument(
+        "--limit",
+        type=int,
+        help="Smoke check only; results are marked incomplete",
+    )
+    args = parser.parse_args()
+    required = {
+        "prepare": ["manifest", "output", "source"],
+        "train": ["workspace", "source"],
+        "evaluate": ["manifest", "workspace", "checkpoint", "output"],
+        "select": ["checkpoint"],
+        "export": ["workspace", "checkpoint", "output"],
+    }
+    for name in required[args.command]:
+        if getattr(args, name) is None:
+            parser.error(f"--{name} is required")
+    if args.command in ("prepare", "train"):
+        recipe = dict(gg.load_configuration(str(args.config)))
+        if args.command == "prepare":
+            prepare(
+                args.manifest,
+                args.output,
+                args.source,
+                recipe,
+                workers=args.workers,
+            )
+        else:
+            train(args.workspace, args.source, recipe)
+    elif args.command == "evaluate":
+        print(
+            json.dumps(
+                evaluate(
+                    args.manifest,
+                    args.checkpoint,
+                    args.output,
+                    workspace=args.workspace,
+                    split=args.split,
+                    batch_size=args.batch_size,
+                    limit=args.limit,
+                ),
+                indent=2,
+            )
+        )
+    elif args.command == "select":
+        print(select_checkpoint(args.checkpoint))
+    else:
+        export_deployment(
+            args.checkpoint, args.output, workspace=args.workspace
+        )
+
+
+if __name__ == "__main__":
+    main()

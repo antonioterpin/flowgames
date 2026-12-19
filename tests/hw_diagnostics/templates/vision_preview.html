@@ -1,0 +1,144 @@
+<!doctype html>
+<html>
+    <head>
+        <meta charset="utf-8" />
+        <title>Camera preprocessing preview</title>
+        <style>
+            body {
+                background: #15191f;
+                color: #e9edf2;
+                font: 15px system-ui;
+                margin: 20px;
+            }
+            h1 {
+                font-size: 24px;
+                margin: 0 0 6px;
+            }
+            .small {
+                color: #a9b5c2;
+            }
+            .grid {
+                display: grid;
+                grid-template-columns: 1fr 1fr;
+                gap: 15px;
+            }
+            .panel {
+                background: #252c34;
+                padding: 12px;
+                border-radius: 7px;
+                min-width: 0;
+            }
+            .viewport {
+                overflow: auto;
+                max-height: 65vh;
+                background: #000;
+            }
+            .viewport img {
+                width: 100%;
+                image-rendering: pixelated;
+                cursor: zoom-in;
+            }
+            .viewport img.zoom {
+                width: 220%;
+                max-width: none;
+                cursor: zoom-out;
+            }
+            .stats {
+                font: 13px monospace;
+                color: #c4d9d5;
+                white-space: pre-wrap;
+            }
+            .controls {
+                margin: 10px 0 16px;
+            }
+            button {
+                padding: 8px 12px;
+                margin-right: 10px;
+            }
+            @media (max-width: 900px) {
+                .grid {
+                    grid-template-columns: 1fr;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <h1>Live camera preprocessing preview</h1>
+        <div class="small">
+            Fixed display range 0-255. Display gain: {{ gain }}. Images refresh
+            about 4x/second. Click an image to zoom.
+        </div>
+        <div class="small">{{ pipeline }}</div>
+        <div class="controls">
+            <button onclick="save()">Save snapshot on server</button>
+            <span id="status">Waiting for frames</span>
+        </div>
+        <div class="grid">
+            {% for name, title in [('rectified', 'Rectified camera image'),
+            ('processed', 'Preprocessed image'), ('reference', 'Reference')] %}
+            {% if name != 'reference' or reference %}
+            <section class="panel">
+                <h3>{{ title }}</h3>
+                <div class="viewport">
+                    <img
+                        id="{{ name }}"
+                        onclick="this.classList.toggle('zoom')"
+                    />
+                </div>
+                <div class="stats" id="{{ name }}Stats"></div>
+            </section>
+            {% endif %}{% endfor %}
+            <section class="panel">
+                <h3>Pixel histograms</h3>
+                <img style="width: 100%" id="hist" />
+                <div class="small">
+                    Per-curve log-scaled counts. The header statistics provide
+                    absolute comparisons.
+                </div>
+            </section>
+        </div>
+        <p class="small">Camera and laser close on Ctrl+C or SIGTERM.</p>
+        <script>
+            const element = (id) => document.getElementById(id);
+            if (element("reference"))
+                element("reference").src = "/reference.png";
+            async function refresh() {
+                const now = Date.now();
+                for (const name of ["rectified", "processed", "hist"]) {
+                    element(name).src = `/${name}.png?t=${now}`;
+                }
+                try {
+                    const response = await fetch(`/stats.json?t=${now}`);
+                    if (!response.ok) throw Error("Statistics unavailable");
+                    const stats = await response.json();
+                    for (const name of ["rectified", "processed"]) {
+                        element(name + "Stats").textContent = JSON.stringify(
+                            stats[name] || {},
+                            null,
+                            2,
+                        );
+                    }
+                    element("status").textContent =
+                        `Preview frames: ${stats.frames}` +
+                        ` / Camera drops: ${stats.dropped_frames}`;
+                } catch (error) {
+                    element("status").textContent = error.message;
+                } finally {
+                    setTimeout(refresh, 250);
+                }
+            }
+            async function save() {
+                try {
+                    const response = await fetch("/snapshot", {
+                        method: "POST",
+                    });
+                    if (!response.ok) throw Error("Snapshot failed");
+                    element("status").textContent = await response.text();
+                } catch (error) {
+                    element("status").textContent = error.message;
+                }
+            }
+            refresh();
+        </script>
+    </body>
+</html>

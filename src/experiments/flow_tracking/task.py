@@ -1,7 +1,6 @@
 """Track alternating spatial targets using a learned flow estimator."""
 
 import functools
-import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -11,22 +10,27 @@ import numpy as np
 from experiments.flow_tracking.configs.network import Nodes, Topics
 from experiments.shared.agents_config import Agents
 from experiments.shared.motor_layout import MotorLayout
+from experiments.shared.observations import resolve_observation_names
 from experiments.shared.viewer import VIEWER_AGENT_ID
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.state import FlowGamesEnvironmentState
 
-# Dreamer observation parts of the flow packet, in packing order. The packet
-# is 2-D so the environment logs its statistics, not every value.
+# Dreamer observation parts in packing order.
 OBSERVATION_PARTS: dict[str, tuple[int, ...]] = {
     "target_flow": (16, 16, 2),
     "flow": (16, 16, 2),
     "time": (1,),
     "tracking_reward": (1,),
 }
-PACKET_SHAPE: tuple[int, int] = (
-    sum(int(np.prod(shape)) for shape in OBSERVATION_PARTS.values()) // 2,
-    2,
-)
+DEFAULT_OBSERVATIONS = ("target_flow", "flow", "episode_time")
+OBSERVATION_KEYS = {
+    "target_flow": "target_flow",
+    "flow": "flow",
+    "episode_time": "time",
+    "tracking_reward": "tracking_reward",
+    "motor_speeds": Topics.MOTOR_SPEED,
+    "previous_action": Topics.PREVIOUS_ACTION,
+}
 
 
 # Viewer panels over the signals of FlowTrackingTask.viewer_signals.
@@ -53,9 +57,13 @@ VIEWER_PANELS: list[dict[str, Any]] = [
 ]
 
 
-def _leading(values: Any, count: int) -> np.ndarray:
+def _leading(values: Any, count: int, *, zero: bool = False) -> np.ndarray:
     """Keep the first ``count`` values (the cylinders in the motor order)."""
-    return np.asarray(values)[:count]
+    return (
+        np.zeros(count, dtype=np.float32)
+        if zero
+        else np.asarray(values)[:count]
+    )
 
 
 @dataclass(frozen=True)
@@ -67,13 +75,15 @@ class FlowTrackingTask:
     bottom_target: float = -2.0
     episode_seconds: float = 60.0
     flow_scale: float = 4.0
+    observations: tuple[str, ...] = DEFAULT_OBSERVATIONS
+    zero_observations: frozenset[str] = frozenset()
 
     def __post_init__(self) -> None:
         if len(self.targets) != 2 or not all(
-            math.isfinite(v) for v in self.targets
+            np.isfinite(v) for v in self.targets
         ):
             raise ValueError("Exactly two finite targets are required.")
-        if self.targets[0] == self.targets[1] or not math.isfinite(
+        if self.targets[0] == self.targets[1] or not np.isfinite(
             self.bottom_target
         ):
             raise ValueError(
@@ -84,28 +94,38 @@ class FlowTrackingTask:
             self.episode_seconds,
             self.flow_scale,
         ):
-            if not math.isfinite(value) or value <= 0:
+            if not np.isfinite(value) or value <= 0:
                 raise ValueError(
                     "Period, episode length and flow scale must be positive."
                 )
 
     @classmethod
     def from_config(cls, config: Mapping[str, Any]) -> "FlowTrackingTask":
-        """Build the task from its Hydra section."""
+        """Build targets and select policy inputs from the experiment config."""
+        names, zero = resolve_observation_names(
+            {**config["agent"], "type": "dreamer"},
+            config["max_steps_per_episode"],
+            available=tuple(OBSERVATION_KEYS),
+            defaults=DEFAULT_OBSERVATIONS,
+        )
+        tracking = config["flow_tracking"]
         return cls(
-            tuple(config["targets"]),
-            float(config["switch_period_s"]),
-            float(config["bottom_target"]),
-            float(config["episode_seconds"]),
-            float(config["flow_scale"]),
+            tuple(tracking["targets"]),
+            float(tracking["switch_period_s"]),
+            float(tracking["bottom_target"]),
+            float(tracking["episode_seconds"]),
+            float(tracking["flow_scale"]),
+            observations=names,
+            zero_observations=zero,
         )
 
     def target_index(self, elapsed_s: float) -> int:
-        """Alternate between the targets every ``switch_period_s`` seconds."""
-        if not math.isfinite(elapsed_s) or elapsed_s < 0:
+        """Switch targets on schedule, holding the final episode target."""
+        if not np.isfinite(elapsed_s) or elapsed_s < 0:
             raise ValueError(
                 "Reference flow requires an active episode timestamp."
             )
+        elapsed_s = min(elapsed_s, np.nextafter(self.episode_seconds, 0.0))
         return int(elapsed_s // self.switch_period_s) % 2
 
     def target_field(self, elapsed_s: float) -> np.ndarray:
@@ -133,25 +153,35 @@ class FlowTrackingTask:
         """Map [-flow_scale, flow_scale] to Dreamer's [0, 1] image range."""
         return np.clip((field / self.flow_scale + 1) / 2, 0, 1)
 
-    def observation(self, packet: np.ndarray) -> np.ndarray:
-        """Pack target flow, flow, normalized time and reward into a packet.
+    @property
+    def observation_parts(self) -> dict[str, tuple[int, ...]]:
+        """Return the configured packet parts in packing order."""
+        keys = {OBSERVATION_KEYS[name] for name in self.observations}
+        return {
+            key: shape
+            for key, shape in OBSERVATION_PARTS.items()
+            if key in keys
+        }
 
-        Both fields share one fixed scale so they stay comparable. Dreamer's
-        adapter flattens it and splits it into ``OBSERVATION_PARTS``.
+    def observation(self, packet: np.ndarray) -> np.ndarray:
+        """Pack scaled fields, normalized time and optional reward.
+
+        Both fields share one fixed scale so they stay comparable.
         """
         elapsed, _, flow = self.unpack(packet)
-        return (
-            np.concatenate(
-                [
-                    self._scale(self.target_field(elapsed)).ravel(),
-                    self._scale(flow).ravel(),
-                    [min(elapsed / self.episode_seconds, 1.0)],
-                    [self.diagnostics(packet)["reward"]],
-                ]
-            )
-            .astype(np.float32)
-            .reshape(PACKET_SHAPE)
-        )
+        values = {
+            "target_flow": self._scale(self.target_field(elapsed)).ravel(),
+            "flow": self._scale(flow).ravel(),
+            "time": [min(elapsed / self.episode_seconds, 1.0)],
+        }
+        if "tracking_reward" in self.observations:
+            values["tracking_reward"] = [self.diagnostics(packet)["reward"]]
+        zero = {OBSERVATION_KEYS[name] for name in self.zero_observations}
+        parts = [
+            np.zeros(int(np.prod(shape))) if key in zero else values[key]
+            for key, shape in self.observation_parts.items()
+        ]
+        return np.concatenate(parts or [np.empty(0)]).astype(np.float32)
 
     def diagnostics(self, packet: np.ndarray) -> dict[str, float]:
         """Reduce the unnormalized field for reward and local inspection."""
@@ -202,7 +232,7 @@ def configure_tracking(
     agents: AgentsConfig,
     layout: MotorLayout,
 ) -> AgentsConfig:
-    """Swap the flow observation for the tracking packet, without torque.
+    """Select policy inputs and connect the tracking packet.
 
     Args:
         task: Physical target and observation definitions.
@@ -211,8 +241,7 @@ def configure_tracking(
         layout: Three cylinders and fixed propeller baseline.
 
     Returns:
-        Agent wiring observing cylinder speeds, the previous action and the
-        tracking packet in place of the raw flow.
+        Agent wiring with the configured observations and tracking packet.
     """
     if layout.n_cylinders != 3:
         raise ValueError("Tracking requires three cylinders.")
@@ -227,12 +256,20 @@ def configure_tracking(
     shapes = dict(wrapper["obs_shapes"])
     shapes.pop(Topics.VISION_FLOW)
     shapes[Topics.MOTOR_SPEED] = (layout.n_cylinders,)
-    shapes[Topics.VISION_FLOW_REFERENCE] = PACKET_SHAPE
+    selected_keys = {OBSERVATION_KEYS[name] for name in task.observations}
+    shapes = {
+        key: shape for key, shape in shapes.items() if key in selected_keys
+    }
+    parts = task.observation_parts
+    if parts:
+        shapes[Topics.VISION_FLOW_REFERENCE] = (
+            sum(int(np.prod(shape)) for shape in parts.values()),
+        )
     wrapper.update(
         obs_shapes=shapes,
-        split_observation_keys={
-            Topics.VISION_FLOW_REFERENCE: OBSERVATION_PARTS
-        },
+        split_observation_keys=(
+            {Topics.VISION_FLOW_REFERENCE: parts} if parts else {}
+        ),
     )
     agent = agents.agents[Agents.AGENT_0]
     others = dict(agents.agents)
@@ -258,11 +295,24 @@ def configure_tracking(
                         ),
                     }
                     for entry in agent.obs_spec
+                    if (
+                        Topics.VISION_FLOW_REFERENCE
+                        if entry["topic"] == Topics.VISION_FLOW
+                        else entry["topic"]
+                    )
+                    in shapes
                 ],
                 obs_filters={
                     **agent.obs_filters,
                     Topics.MOTOR_SPEED: functools.partial(
-                        _leading, count=layout.n_cylinders
+                        _leading,
+                        count=layout.n_cylinders,
+                        zero="motor_speeds" in task.zero_observations,
+                    ),
+                    Topics.PREVIOUS_ACTION: functools.partial(
+                        _leading,
+                        count=layout.n_cylinders,
+                        zero="previous_action" in task.zero_observations,
                     ),
                     Topics.VISION_FLOW_REFERENCE: task.observation,
                 },

@@ -6,6 +6,7 @@ from typing import Any
 
 import goggles as gg
 
+from experiments.flow_tracking.collect import rectified_shape
 from experiments.flow_tracking.configs.network import Nodes, Topics
 from experiments.flow_tracking.task import VIEWER_PANELS
 from experiments.shared.agent_builders import build_dreamer_config
@@ -22,17 +23,22 @@ from flowgames.environment.types import FlowGamesCmd
 
 
 def build_process_configs(
-    config: Mapping[str, Any], layout: MotorLayout, *, output_dir: str
+    config: Mapping[str, Any],
+    layout: MotorLayout,
+    *,
+    output_dir: str,
+    previous_action: bool = False,
 ) -> dict[str, dict[str, Any]]:
-    """Build the camera, motors, previous-action relay and Dreamer process.
+    """Build the camera, motors, Dreamer and optional previous-action relay.
 
     Args:
         config: Resolved experiment settings.
         layout: Cylinder and propeller motor order and speed limits.
         output_dir: Run directory for model and learning logs.
+        previous_action: Include the relay for previous-action observations.
 
     Returns:
-        Processes for flow tracking; no torque process is constructed.
+        Process settings for flow tracking.
 
     Raises:
         ValueError: If evaluation is requested without a trained checkpoint.
@@ -43,8 +49,16 @@ def build_process_configs(
         flow_topic=Topics.VISION_FLOW,
         overrides={
             **config["vision"],
+            "flow_filter_configs": (
+                [{"type": "AverageFilter", "parameters": {"window_size": 3}}]
+                if config["flow_tracking"].get("include_flow_averaging", False)
+                else []
+            ),
             **storage_vision_overrides(dict(config["storage"])),
         },
+    )
+    vision["flow_input_height"], vision["flow_input_width"] = rectified_shape(
+        vision["camera_config"]
     )
     motors = load_shared_config("myactuator")
     motors.update(
@@ -74,6 +88,9 @@ def build_process_configs(
         dreamer_configs=list(agent["dreamer_configs"]),
         dreamer_overrides=overrides,
     )
+    if agent.get("eval", False):
+        # Count reset observations too; the environment owns episode limits.
+        dreamer["steps"] += int(agent["max_episodes"]) + 1
     return {
         Nodes.MOTORS: {
             "type": "motors",
@@ -85,13 +102,19 @@ def build_process_configs(
             "launch_fn_name": "launch_camera",
             "config": vision,
         },
-        Nodes.FILTER: {
-            "type": "filter_bank",
-            "launch_fn_name": "launch_filter_bank",
-            "config": load_filter_bank_config(
-                previous_action_dim=layout.n_cylinders
-            ),
-        },
+        **(
+            {
+                Nodes.FILTER: {
+                    "type": "filter_bank",
+                    "launch_fn_name": "launch_filter_bank",
+                    "config": load_filter_bank_config(
+                        previous_action_dim=layout.n_cylinders
+                    ),
+                },
+            }
+            if previous_action
+            else {}
+        ),
         Agents.AGENT_0: {
             "type": "agent",
             "launch_fn_name": "launch_dreamer_agent",
@@ -101,7 +124,11 @@ def build_process_configs(
 
 
 def build_env_config(
-    config: Mapping[str, Any], layout: MotorLayout, *, training_run_name: str
+    config: Mapping[str, Any],
+    layout: MotorLayout,
+    *,
+    training_run_name: str,
+    previous_action: bool = False,
 ) -> dict[str, Any]:
     """Reset the motors to the baseline and wait for the flow to settle.
 
@@ -109,9 +136,10 @@ def build_env_config(
         config: Resolved experiment settings and episode limits.
         layout: Motor order and normalized propeller baseline.
         training_run_name: Run identity used by logging.
+        previous_action: Include lifecycle commands for the action relay.
 
     Returns:
-        Environment settings with motor, camera and filter lifecycle commands.
+        Environment settings with lifecycle commands for enabled processes.
     """
     motor_stages = [
         [
@@ -134,7 +162,7 @@ def build_env_config(
         "command_topics": {
             Nodes.MOTORS: Topics.MOTORS_CMD,
             Nodes.VISION: Topics.VISION_CMD,
-            Nodes.FILTER: Topics.FILTER_CMD,
+            **({Nodes.FILTER: Topics.FILTER_CMD} if previous_action else {}),
         },
         "reset_spec": [
             *motor_stages,

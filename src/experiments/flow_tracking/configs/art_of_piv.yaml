@@ -1,0 +1,16 @@
+# ART of PIV selector training recipe.
+# Git commit required by --source for the dataset builder and training CLI.
+# Its uv.lock fixes the training dependencies used by prepare and train.
+flowgym_revision: a4e5056e691833f07caaca0012797ac70b39b189
+flowgym_extras: [cuda12, wandb]
+seed: 0
+batch_size: 16
+steps: 3000
+save_every: 500
+validation_interval: 500
+worker_count: 8
+photometric_augmentation:
+  gain_range: [0.4, 1.6]
+  offset_range: [-20.0, 20.0]
+  frame_gain_range: [0.9, 1.1]
+  max_value: 255.0

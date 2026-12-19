@@ -1,0 +1,32 @@
+# Paper F.1-F.3. Commands below are in paper cylinder order, not CAN order.
+motor_ids: [3, 4, 5, 8, 20]
+paper_cylinder_motor_ids: [5, 3, 4]
+propeller_rpm: [-200, 200]
+cylinder_max_rpm: 150
+settle_seconds: 30
+frame_count: 3601
+frame_rate: 60
+feedback_tolerance_rpm: 30
+train_repeats: 3
+validation_repeats: 1
+test_repeats: 1
+settings:
+  - {name: A, label: 0, paper_rpm: [150, -150, -150]}
+  - {name: B, label: 1, paper_rpm: [0, 150, -150]}
+camera:
+  frame_rate: 60
+  pixel_format: Mono8
+  triggered_mode: true
+  laser_freq: 60
+  laser_interf: 2500
+# Sensor offsets and homography must come from a verified local calibration.
+
+# Acceptance limits, not paper parameters. All ten archived DIS recordings have
+# camera periods within 0.015% of 1/60 s; 1% leaves clock/jitter margin.
+frame_interval_tolerance_fraction: 0.01
+# Host delivery is not exposure timing (observed maximum gap: 0.113 s).
+host_timestamp_tolerance_seconds: 1.0
+feedback_period_seconds: 0.5
+# Two nominal feedback periods; historical maximum gap is 0.560 s and the
+# oldest initial snapshot precedes the first host frame by 0.431 s.
+feedback_max_gap_seconds: 1.0

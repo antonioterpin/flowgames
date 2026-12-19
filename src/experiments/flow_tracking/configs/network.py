@@ -5,6 +5,7 @@ IDs come from this experiment's cylinder and propeller configuration.
 """
 
 import os
+from copy import deepcopy
 from typing import Any
 
 from dotenv import load_dotenv
@@ -112,3 +113,20 @@ _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {
 }
 
 NETWORK_CONFIG = TinyNetworkConfig.load_from_config(config=_NETWORK_CONFIG)
+
+
+def build_network_config(include_previous_action: bool) -> TinyNetworkConfig:
+    """Omit the previous-action relay and its connections when disabled."""
+    if include_previous_action:
+        return NETWORK_CONFIG
+    config = deepcopy(_NETWORK_CONFIG)
+    config["nodes"].pop(Nodes.FILTER)
+    config["connections"].pop(Nodes.FILTER)
+    environment = config["connections"][Nodes.ENV]
+    environment.pop(Topics.FILTER_CMD)
+    environment[Topics.MOTOR_ACTION] = [
+        subscription
+        for subscription in environment[Topics.MOTOR_ACTION]
+        if subscription["actor"] != Nodes.FILTER
+    ]
+    return TinyNetworkConfig.load_from_config(config=config)
