@@ -28,7 +28,7 @@ This launcher runs the LoadCellPublisher, the node for the lift/drag load cell o
 - `publish_forces` (bool): One switch for both forces. When true, the node publishes `[lift, drag]` in mN, in that order, as one 2-element array on its data topic. Lift and drag cannot be published separately.
 - `log_forces` (bool): One switch for both forces. When true, the node logs lift and drag to the episodic logger as `<name>/forces_mn_0` (lift) and `<name>/forces_mn_1` (drag). Independent of `publish_forces`, but turning both off is refused at startup.
 - `tare_at_startup` (bool): Whether the node tares when it starts. Turn it off for a run that starts with the flow already running, since a tare then zeroes the flow's own drag.
-- `filter_configs` (list[dict]): Filter chain applied to each good reading. Do not flip a sign here: the node's own `_LN_`/`_DN_` settings set the signs.
+- `filter_configs` (list[dict]): Filter chain applied to each good reading. Invalid filter names and parameters fail when the config is loaded. Do not flip a sign here: the node's own `_LN_`/`_DN_` settings set the signs.
 - `max_hold_s` (float): How long the node may go without a good reading, outside a tare, before the run ends.
 - `channel` (int), `bitrate` (str; one of 125K, 250K, 500K, 1M), `node` (int): Where the load cell is on the bus.
 - `startup_timeout_s`, `stale_after_s`, `reply_timeout_s`, `tare_settle_s`: The driver's times, in seconds.

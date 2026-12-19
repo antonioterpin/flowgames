@@ -27,7 +27,7 @@ This launcher runs the TorquePublisher and publishes the latest filtered torque 
 - `log_torque` (bool): Whether to log torque measurements.
 - `measure_hz` (float): Internal sensor read rate in Hz (> 0). If omitted, defaults to sampling_hz.
 - `timeout` (float): Max allowed time (seconds) without a valid measurement before logging an error.
-- `filter_configs` (list[dict]): List of filter configurations applied to the torque signal.
+- `filter_configs` (list[dict]): List of filter configurations applied to the torque signal. Invalid filter names and parameters fail when the config is loaded.
 
 #### Hardware-only (TorqueSensorGSV)
 - `port` (str): Serial port device (e.g. "/dev/ttyUSB1").

@@ -21,6 +21,7 @@ from tinyros import TinyNetworkConfig
 from flowgames.component import VALID_CMDS as BASE_VALID_CMDS
 from flowgames.component import ComponentNode
 from flowgames.environment.types import FlowGamesCmd
+from flowgames.filters import parse_filter_configs
 from flowgames.logging import (
     get_loggers,
 )
@@ -164,7 +165,7 @@ class ImagePublisher(ComponentNode):
             return flow
         if self._flow_filter_epoch != episode_start_time:
             self._flow_filter = gg.filters.create_concat_filter(
-                [gg.filters.FilterConfig.from_config(c) for c in configs]
+                parse_filter_configs(configs)
             )
             self._flow_filter_epoch = episode_start_time
         return np.asarray(self._flow_filter.step(flow))

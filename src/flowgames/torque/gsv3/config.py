@@ -3,7 +3,8 @@
 from dataclasses import dataclass, field
 
 import goggles as gg
-from typing_extensions import Self
+
+from flowgames.filters import parse_filter_configs
 
 
 @dataclass(frozen=True)
@@ -39,21 +40,6 @@ class TorqueSensorConfig(gg.PrettyConfig):
         if not isinstance(self.timeout, (int, float)) or self.timeout <= 0:
             raise ValueError("timeout must be a positive number.")
 
-    @classmethod
-    def from_config(cls, config: dict) -> Self:
-        """Creates a TorqueSensorConfig from a configuration dictionary.
-
-        Args:
-            config: The configuration dictionary.
-
-        Returns:
-            TorqueSensorConfig: The created TorqueSensorConfig instance.
-        """
-        cfg = dict(config)
-
-        cfg["filter_configs"] = [
-            gg.filters.FilterConfig.from_config(fc)
-            for fc in cfg.get("filter_configs", [])
-        ]
-
-        return super().from_config(cfg)
+        object.__setattr__(
+            self, "filter_configs", parse_filter_configs(self.filter_configs)
+        )

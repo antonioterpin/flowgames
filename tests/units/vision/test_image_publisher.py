@@ -1013,6 +1013,23 @@ def test_flow_shape_defaults_to_the_camera_frame(
     ), "a stepless estimator must deliver flow at the camera frame"
 
 
+def test_flow_filters_reject_boolean_window(
+    patch_image_publisher_deps, minimal_config
+):
+    """Flow filters reject booleans instead of silently disabling averaging."""
+    minimal_config["flow_filter_configs"] = [
+        {"type": "AverageFilter", "parameters": {"window_size": True}}
+    ]
+    pub = ImagePublisher(
+        name="img_pub",
+        network_config=MagicMock(),
+        config=minimal_config,
+        autostart=False,
+    )
+    with pytest.raises(ValueError, match=r"filter_configs.*window_size"):
+        pub.filter_flow(np.zeros((16, 16, 2)), episode_start_time=100.0)
+
+
 def test_flow_average_is_causal_and_resets_each_episode(
     patch_image_publisher_deps, minimal_config
 ):

@@ -1051,7 +1051,7 @@ requires-dist = [
     { name = "neuralfoil", marker = "extra == 'sim-foil'", specifier = ">=0.3.3" },
     { name = "ninjax", specifier = ">=3.6.2" },
     { name = "numpy", specifier = ">=2.2.6" },
-    { name = "opencv-python-headless", specifier = ">=4.13.0.90,<5.0.0.94" },
+    { name = "opencv-python-headless", specifier = ">=4.13.0.90,<5.1.0.96" },
     { name = "optax", specifier = ">=0.2.7" },
     { name = "optuna", specifier = ">=4.8.0" },
     { name = "portal", specifier = ">=3.7.3,<3.9" },
