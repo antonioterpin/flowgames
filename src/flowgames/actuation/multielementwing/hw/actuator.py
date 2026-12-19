@@ -6,8 +6,10 @@ A daemon RX thread (:meth:`ActuatorMultiElementWing._rx_loop`) owns every
 read from the data port. It feeds the bytes to a ``FrameParser``, keeps the
 newest telemetry frame (with its arrival time) under its own lock, and
 hands each ACK to the command that waits for it (matched by seq). The
-command path only writes frames and waits on a condition variable for its
-reply, so no two threads ever read the port.
+forces of every telemetry frame go through the configured filter chain
+there, so the filter runs at the telemetry rate. The command path only
+writes frames and waits on a condition variable for its reply, so no two
+threads ever read the port.
 
 The RX thread also feeds the firmware watchdog: when no frame was written
 for a quarter of ``watchdog_ms``, it sends a ``PING`` whose ACK nobody
@@ -36,6 +38,7 @@ import numpy as np
 import serial
 
 from flowgames.actuation.actuator import ActuationCommand, Actuator
+from flowgames.logging import log_value, logging_state
 from flowgames.usb import UsbSerialPort, group_by_device, list_usb_serial_ports
 
 from ..config import ActuatorConfigMultiElementWing
@@ -94,6 +97,10 @@ _TEENSY_DUAL_SERIAL_PID = 0x048B
 # USB interface number at the end of a pyserial location: "1-1:1.2" on
 # Linux, "1-1:x.2" on Windows. macOS reports only "1-1".
 _LOCATION_INTERFACE = re.compile(r":[^:.]*\.(\d+)$")
+
+# First payload byte of the ACKs of MOVE_TO and TARE, the commands that change
+# the pose or the zero the forces are measured at.
+_RESTART_ACKS = (bytes([MsgType.MOVE_TO]), bytes([MsgType.TARE]))
 
 # Statuses meaning "the firmware refused this target": a warning and a
 # feedback flag, never an exception (the setup keeps its previous target).
@@ -260,10 +267,16 @@ class ActuatorMultiElementWing(Actuator):
         # Time of the last frame written, for the keepalive (under _tx_lock).
         self._last_send = time.monotonic()
         self._keepalive_s = config.watchdog_ms / 4000.0
-        # Newest telemetry and its host arrival time (time.monotonic()), and
-        # whether the last target was refused; all read by get_feedback.
+        # Newest telemetry, its filtered forces and its host arrival time
+        # (time.monotonic()), and whether the last target was refused; all
+        # read by get_feedback.
         self._fb_cond = threading.Condition()
+        self._force_filter = gg.filters.create_concat_filter(
+            config.filter_configs
+        )
         self._telemetry: Telemetry | None = None
+        self._forces = np.full(N_FORCES, np.nan)
+        self._raw_log_errors = 0
         self._telemetry_at = 0.0
         self._target_refused = False
         self._last_ack: Ack | None = None
@@ -552,10 +565,13 @@ class ActuatorMultiElementWing(Actuator):
                 self._send(MsgType.PING, ping(), await_reply=False)
 
     def _dispatch(self, frame: Frame) -> None:
-        """Store telemetry, or hand a reply to the command waiting for it.
+        """Filter and store telemetry, or hand on a reply to its command.
 
         A frame that does not decode, or has an unexpected type, is logged
-        and skipped.
+        and skipped. Forces with an ADC error or a nonfinite value skip the
+        filter chain, and the next valid sample continues its window. The
+        ACK of a ``MOVE_TO`` or ``TARE`` resets the filter chain: the Teensy
+        sends it before the first sample at the new pose or zero.
 
         Args:
             frame: A CRC-valid frame from the parser.
@@ -568,11 +584,24 @@ class ActuatorMultiElementWing(Actuator):
                     f"Skipping an undecodable TELEMETRY frame: {exc}"
                 )
                 return
+            forces = np.array(sample.forces)
+            valid = (
+                Flag.ADC_ERROR not in sample.flags and np.isfinite(forces).all()
+            )
             with self._fb_cond:
                 self._telemetry = sample
+                # A NaN in a window makes every output NaN until it leaves.
+                self._forces = self._force_filter(forces) if valid else forces
                 self._telemetry_at = time.monotonic()
                 self._fb_cond.notify_all()
+            if self.config.filter_configs:
+                self._log_raw_forces(forces)
         elif frame.msg_type in (MsgType.ACK, MsgType.HELLO_ACK):
+            if frame.msg_type == MsgType.ACK and frame.payload.startswith(
+                _RESTART_ACKS
+            ):
+                with self._fb_cond:
+                    self._force_filter.reset()
             with self._cond:
                 if frame.seq in self._awaiting:
                     self._replies[frame.seq] = frame
@@ -581,6 +610,31 @@ class ActuatorMultiElementWing(Actuator):
             self._episodic_logger.warning(
                 f"Ignoring a frame of unexpected type {frame.msg_type:#04x}."
             )
+
+    def _log_raw_forces(self, forces: np.ndarray) -> None:
+        """Log the raw forces of one sample; a failure is rate-limited.
+
+        A failing log call is caught, so the RX thread keeps reading.
+
+        Args:
+            forces: The 8 forces as they arrived.
+        """
+        # log_value needs the start time of an episode.
+        if logging_state.episode_start_time is None:
+            return
+        try:
+            log_value(
+                forces,
+                prefix=f"{self.config.name}/raw_forces",
+                logger_type="episodic",
+            )
+        except Exception as exc:
+            self._raw_log_errors += 1
+            count = self._raw_log_errors
+            if count <= 3 or count % 200 == 0:
+                self._episodic_logger.warning(
+                    f"Logging the raw forces failed (#{count}): {exc}"
+                )
 
     def latest_telemetry(self) -> Telemetry | None:
         """Return the newest telemetry sample, without waiting.
@@ -794,8 +848,8 @@ class ActuatorMultiElementWing(Actuator):
         Index         Content
         ============  ==================================================
         0-11          applied pose ``x1 y1 t1 ... t4``, normalized [0, 1]
-        12-19         ``L1 D1 ... L4 D4`` in the firmware's force units;
-                      NaN when ``adc_error`` is 1
+        12-19         ``L1 D1 ... L4 D4`` in the firmware's force units,
+                      after the filter chain; NaN when ``adc_error`` is 1
         20            1.0 if the firmware refused the last target this
                       driver sent (from its ACKs), else 0.0
         21            ``MOVING``: the pose has not reached the target
@@ -809,7 +863,8 @@ class ActuatorMultiElementWing(Actuator):
         ``CHECK_TARGET``, so a refusal stays visible until the next command.
 
         While a ``MOVE_TO`` or ``TARE`` blocks the Teensy, no telemetry
-        arrives and the last sample is returned unchanged.
+        arrives and the last sample is returned unchanged, with its filtered
+        forces. It stays until the first frame after the command.
 
         Returns:
             The ``FEEDBACK_SIZE`` values, in the order of
@@ -823,6 +878,7 @@ class ActuatorMultiElementWing(Actuator):
         """
         with self._fb_cond:
             sample = self._telemetry
+            forces = self._forces
             arrived_at = self._telemetry_at
             busy = self._teensy_busy
             busy_ended_at = self._busy_ended_at
@@ -841,7 +897,7 @@ class ActuatorMultiElementWing(Actuator):
         return np.array(
             [
                 *sample.applied,
-                *sample.forces,
+                *forces,
                 float(refused),
                 float(Flag.MOVING in flags),
                 float(Flag.PATH_BLOCKED in flags),

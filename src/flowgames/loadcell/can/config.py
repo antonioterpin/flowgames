@@ -4,9 +4,9 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import goggles as gg
-from typing_extensions import Self
 
 from flowgames.can import CanBitrate
+from flowgames.filters import parse_filter_configs
 from flowgames.validation import is_number
 
 # The bitrates the load cell's firmware runs at.
@@ -113,6 +113,9 @@ class LoadCellConfig(gg.PrettyConfig):
         if not isinstance(self.tare_at_startup, bool):
             raise ValueError("tare_at_startup must be true or false.")
         self._check_simulated_backend()
+        object.__setattr__(
+            self, "filter_configs", parse_filter_configs(self.filter_configs)
+        )
 
     def _check_simulated_backend(self) -> None:
         """Validates the simulated backend's fields; a noise list to a pair.
@@ -142,23 +145,6 @@ class LoadCellConfig(gg.PrettyConfig):
         object.__setattr__(
             self, "sim_noise_mn", (float(noise[0]), float(noise[1]))
         )
-
-    @classmethod
-    def from_config(cls, config: dict) -> Self:
-        """Creates a LoadCellConfig from a configuration dictionary.
-
-        Args:
-            config: The configuration dictionary, as read from YAML.
-
-        Returns:
-            The validated configuration.
-        """
-        cfg = dict(config)
-        cfg["filter_configs"] = [
-            gg.filters.FilterConfig.from_config(fc)
-            for fc in cfg.get("filter_configs", [])
-        ]
-        return super().from_config(cfg)
 
 
 def _is_int(value: Any) -> bool:

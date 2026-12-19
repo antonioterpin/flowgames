@@ -85,7 +85,7 @@ The multielementwing is one actuator for the whole setup. A command holds the 12
 | Index | Name | Content |
 |---|---|---|
 | 0-11 | `x1 y1 t1` ... `x4 y4 t4` | Applied pose, normalized to `[0, 1]` |
-| 12-19 | `L1 D1` ... `L4 D4` | Lift and drag of each element in the firmware's force units; NaN when `adc_error` is 1 |
+| 12-19 | `L1 D1` ... `L4 D4` | Lift and drag of each element in the firmware's force units, after the force filter; NaN when `adc_error` is 1 |
 | 20 | `target_refused` | 1 when the firmware refused the last target the driver sent, else 0 |
 | 21 | `moving` | 1 while the pose has not reached the target |
 | 22 | `path_blocked` | 1 when this tick's step was infeasible |
@@ -93,6 +93,8 @@ The multielementwing is one actuator for the whole setup. A command holds the 12
 | 24 | `last_status` | Status code of the last command |
 
 `src/experiments/shared/configs/multielementwing.yaml` starts the node with port detection and publishes this feedback at 50 Hz, one sample per control tick.
+
+`filter_configs` sets the filter chain for the forces, and the shared YAML selects a moving average. The driver filters every telemetry sample as it arrives, so the window counts control ticks at any `sampling_hz`. Pose and flags are those of the newest sample. A sample with an ADC error or a nonfinite force stays out of the window and is published as it arrived. The ACK of a `TARE` or `MOVE_TO` restarts the window, so the next average holds only samples taken after it. While a filter is configured, every raw sample of an episode is logged as `<node name>/raw_forces`. An empty list publishes the raw forces. The simulated node has no forces and ignores the filter.
 
 The KSTX06plus foil reports one geometric angle per joint,
 with NaN for stale telemetry. Its actuator configuration owns joint limits,

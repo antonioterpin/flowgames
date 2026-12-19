@@ -7,12 +7,14 @@ the config and drive telemetry with ``fake.tick()``.
 """
 
 import math
+import struct
 import threading
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
 from unittest.mock import MagicMock
 
+import goggles as gg
 import numpy as np
 import pytest
 import serial
@@ -32,6 +34,7 @@ from flowgames.actuation.multielementwing.hw.actuator import (
 from flowgames.actuation.multielementwing.protocol import (
     N_COORDS,
     PROTOCOL_VERSION,
+    Flag,
     MsgType,
     Status,
     encode_frame,
@@ -49,6 +52,7 @@ MOVING = FEEDBACK_NAMES.index("moving")
 PATH_BLOCKED = FEEDBACK_NAMES.index("path_blocked")
 ADC_ERROR = FEEDBACK_NAMES.index("adc_error")
 LAST_STATUS = FEEDBACK_NAMES.index("last_status")
+FORCES = slice(FEEDBACK_NAMES.index("L1"), FEEDBACK_NAMES.index("D4") + 1)
 
 START_POSE = [0.5] * N_COORDS
 HOME_POSE = [0.3 + 0.01 * i for i in range(N_COORDS)]
@@ -1050,10 +1054,13 @@ def test_aoa_sweep_against_the_fake(
 # 3.6 get_feedback()
 # --------------------------------------------------------------------- #
 def _fresh_feedback(
-    actuator: ActuatorMultiElementWing, fake: FakeTeensy
+    actuator: ActuatorMultiElementWing, fake: FakeTeensy, ticks: int = 1
 ) -> np.ndarray:
-    """Tick once and return the feedback built from that frame."""
-    fake.tick()
+    """Tick and return the feedback once the last frame has arrived.
+
+    The frames of one call lie in the port together, so one read gets all.
+    """
+    fake.tick(ticks)
 
     def _arrived() -> bool:
         sample = actuator.latest_telemetry()
@@ -1196,6 +1203,459 @@ def test_no_stale_feedback_right_after_move_to(
     time.sleep(0.08)
     with pytest.raises(TimeoutError, match="stale"):
         actuator._get_feedback()
+
+
+# --------------------------------------------------------------------- #
+# 3.6 get_feedback(): force filter
+# --------------------------------------------------------------------- #
+def _average(window_size: int) -> list[gg.filters.FilterConfig]:
+    """A filter chain that averages the last ``window_size`` samples."""
+    return [
+        gg.filters.FilterConfig("AverageFilter", {"window_size": window_size})
+    ]
+
+
+def _next_forces(
+    actuator: ActuatorMultiElementWing,
+    fake: FakeTeensy,
+    forces: float | list[float],
+    ticks: int = 1,
+) -> np.ndarray:
+    """Send frames with these forces; return the published forces.
+
+    A single number sets all 8 channels.
+    """
+    fake.forces = np.broadcast_to(forces, 8).tolist()
+    return _fresh_feedback(actuator, fake, ticks)[FORCES]
+
+
+def test_constant_forces_stay_constant(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """The average of equal samples is the sample, full window or not."""
+    actuator = make_actuator(filter_configs=_average(3))
+    for _ in range(5):
+        assert _next_forces(actuator, fake, 2.5) == pytest.approx(
+            [2.5] * 8
+        ), "Averaging a constant force must not change it"
+
+
+def test_a_step_ramps_over_exactly_the_window(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """After a jump, each frame moves the mean by one window share."""
+    actuator = make_actuator(filter_configs=_average(4))
+    _next_forces(actuator, fake, 0.0, ticks=4)
+    ramp = [_next_forces(actuator, fake, 8.0)[0] for _ in range(5)]
+    assert ramp == pytest.approx(
+        [2.0, 4.0, 6.0, 8.0, 8.0]
+    ), "The mean of 4 samples must reach the new force after 4 frames"
+
+
+def test_the_mean_before_the_window_is_full(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Until the window is full, the mean covers the samples so far."""
+    actuator = make_actuator(filter_configs=_average(10))
+    means = [_next_forces(actuator, fake, f)[0] for f in (2.0, 4.0, 9.0)]
+    assert means == pytest.approx(
+        [2.0, 3.0, 5.0]
+    ), "Empty slots of the window must not count as samples"
+
+
+def test_every_frame_of_one_read_counts(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Two frames that arrive in one read are two samples of the mean."""
+    actuator = make_actuator(filter_configs=_average(3))
+    _next_forces(actuator, fake, 0.0)
+    mean = _next_forces(actuator, fake, 3.0, ticks=2)
+    assert mean == pytest.approx(
+        [2.0] * 8
+    ), "The mean of 0, 3, 3 is 2; a skipped frame would give 1.5"
+
+
+def test_force_channels_do_not_mix(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Each of the 8 channels is averaged on its own."""
+    actuator = make_actuator(filter_configs=_average(2))
+    _next_forces(actuator, fake, [float(i) for i in range(8)])
+    mean = _next_forces(actuator, fake, [float(10 * i) for i in range(8)])
+    assert mean == pytest.approx(
+        [5.5 * i for i in range(8)]
+    ), "Channel i holds the mean of its own two samples"
+
+
+def test_pose_and_flags_stay_those_of_the_newest_frame(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Only the forces are averaged; the pose moves without a delay."""
+    actuator = make_ready(filter_configs=_average(10))
+    actuator.apply({11: 1.0})
+    feedback = _fresh_feedback(actuator, fake)
+    assert feedback[:N_COORDS] == pytest.approx(
+        fake.applied
+    ), "Indices 0-11 must be the pose of the newest frame"
+    assert (
+        feedback[11] > START_POSE[11]
+    ), "The pose must have moved for this test to mean anything"
+    assert feedback[MOVING] == 1.0, "The flags are those of the newest frame"
+
+
+def test_latest_telemetry_stays_raw(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """The filter leaves the telemetry sample itself unchanged."""
+    actuator = make_actuator(filter_configs=_average(2))
+    _next_forces(actuator, fake, 0.0)
+    _next_forces(actuator, fake, 4.0)
+    sample = actuator.latest_telemetry()
+    assert sample is not None, "A frame has arrived"
+    assert sample.forces == pytest.approx(
+        [4.0] * 8
+    ), "latest_telemetry must return the raw forces of the newest frame"
+
+
+def test_without_filters_the_newest_raw_forces_are_published(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """An empty chain publishes each sample as it arrives."""
+    actuator = make_actuator()
+    _next_forces(actuator, fake, 0.0)
+    assert _next_forces(actuator, fake, 4.0) == pytest.approx(
+        [4.0] * 8
+    ), "Without a filter the forces are those of the newest frame"
+
+
+def test_reading_the_feedback_does_not_change_the_average(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Only frames enter the window, at whatever rate the feedback is read."""
+    actuator = make_actuator(filter_configs=_average(3))
+    _next_forces(actuator, fake, 0.0)
+    first = _next_forces(actuator, fake, 3.0)
+    for _ in range(10):
+        assert np.array_equal(
+            actuator.get_feedback()[FORCES], first
+        ), "Reading the feedback again must repeat the same average"
+    assert _next_forces(actuator, fake, 3.0) == pytest.approx(
+        [2.0] * 8
+    ), "The window holds 0, 3, 3 however often the feedback was read"
+
+
+def test_an_adc_error_stays_out_of_the_average(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """A flagged sample is published as NaN and leaves the mean alone."""
+    actuator = make_actuator(filter_configs=_average(3))
+    _next_forces(actuator, fake, 3.0)
+    fake.adc_error = True
+    feedback = _fresh_feedback(actuator, fake)
+    assert np.isnan(
+        feedback[FORCES]
+    ).all(), "The forces of an ADC error must be published as NaN"
+    assert feedback[ADC_ERROR] == 1.0, "The ADC error must be flagged"
+    fake.adc_error = False
+    assert _next_forces(actuator, fake, 6.0) == pytest.approx(
+        [4.5] * 8
+    ), "The mean after the error covers the valid samples 3 and 6"
+
+
+def test_errors_longer_than_the_window_keep_the_valid_samples(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Invalid samples push no valid sample out of the window."""
+    actuator = make_actuator(filter_configs=_average(2))
+    _next_forces(actuator, fake, 2.0)
+    _next_forces(actuator, fake, 4.0)
+    fake.adc_error = True
+    _fresh_feedback(actuator, fake, ticks=5)
+    fake.adc_error = False
+    assert _next_forces(actuator, fake, 6.0) == pytest.approx(
+        [5.0] * 8
+    ), "The mean covers the last two valid samples, 4 and 6"
+
+
+def test_an_error_before_any_valid_sample(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """A run that starts with an ADC error averages from the next sample."""
+    actuator = make_actuator(filter_configs=_average(3))
+    fake.adc_error = True
+    assert np.isnan(
+        _fresh_feedback(actuator, fake)[FORCES]
+    ).all(), "Without a valid sample the forces are NaN"
+    fake.adc_error = False
+    assert _next_forces(actuator, fake, 4.0) == pytest.approx(
+        [4.0] * 8
+    ), "The first valid sample starts the window"
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+def test_a_nonfinite_channel_keeps_the_sample_out_of_the_average(
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+    bad: float,
+) -> None:
+    """One bad channel: the sample passes as it arrived, unaveraged."""
+    actuator = make_actuator(filter_configs=_average(2))
+    _next_forces(actuator, fake, 2.0)
+    sample = [8.0, bad, *[8.0] * 6]
+    assert _next_forces(actuator, fake, sample) == pytest.approx(
+        sample, nan_ok=True
+    ), "A sample with a nonfinite force is published as it arrived"
+    assert _next_forces(actuator, fake, 4.0) == pytest.approx(
+        [3.0] * 8
+    ), "The mean covers the valid samples 2 and 4 in every channel"
+
+
+def test_a_flagged_sample_with_finite_forces_stays_out_of_the_average(
+    fake: FakeTeensy, make_actuator: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """The ADC error flag alone makes a sample invalid."""
+    actuator = make_actuator(filter_configs=_average(2))
+    _next_forces(actuator, fake, 2.0)
+    payload = struct.pack(
+        f"<IIHHBBH{N_COORDS}f{N_COORDS}f8f",
+        *(0, 1000, Flag.STREAMING | Flag.ADC_ERROR, 0, Status.OK, 0, 0),
+        *START_POSE,
+        *START_POSE,
+        *[8.0] * 8,
+    )
+    fake.inject(encode_frame(MsgType.TELEMETRY, 0, payload))
+    _wait_until(lambda: actuator.get_feedback()[ADC_ERROR] == 1.0)
+    assert actuator.get_feedback()[FORCES] == pytest.approx(
+        [8.0] * 8
+    ), "The flagged sample is published as it arrived"
+    assert _next_forces(actuator, fake, 4.0) == pytest.approx(
+        [3.0] * 8
+    ), "The mean covers the valid samples 2 and 4"
+
+
+def test_the_first_mean_after_tare_is_on_the_new_zero(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """Samples of the settle time before ``TARE`` leave the window."""
+
+    def _settle(_seconds: float) -> None:
+        fake.forces = [9.0] * 8
+        fake.tick(5)
+
+    monkeypatch.setattr(actuator_module, "_settle", _settle)
+    actuator = make_actuator(
+        filter_configs=_average(10), tare_on_start=True, tare_settle_s=1.0
+    )
+    assert _next_forces(actuator, fake, 1.0) == pytest.approx(
+        [1.0] * 8
+    ), "The window must hold only samples taken after TARE"
+
+
+def test_the_first_mean_after_move_to_is_at_the_new_pose(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Samples taken before a ``MOVE_TO`` leave the window."""
+    actuator = make_ready(filter_configs=_average(10))
+    _next_forces(actuator, fake, 9.0)
+    actuator.apply({0: 1.0}, wait=True)
+    means = [_next_forces(actuator, fake, f)[0] for f in (1.0, 3.0)]
+    assert means == pytest.approx(
+        [1.0, 2.0]
+    ), "The window must hold only samples taken after MOVE_TO"
+
+
+def test_frames_queued_before_the_ack_leave_the_window(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Frames that reach the host in one read with the ACK are old samples."""
+    actuator = make_ready(filter_configs=_average(10))
+    fake.forces = [9.0] * 8
+
+    def _queue_frames(_coords: Any) -> bool:
+        # The fake checks the target right before it answers.
+        fake.tick(3)
+        return False
+
+    fake.infeasible = _queue_frames
+    actuator.apply({0: 1.0}, wait=True)
+    fake.infeasible = None
+    assert _next_forces(actuator, fake, 1.0) == pytest.approx(
+        [1.0] * 8
+    ), "Frames ahead of the ACK must not count for the new pose"
+
+
+def test_a_refused_move_to_restarts_the_window(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Every answer to ``MOVE_TO`` restarts the window, also a refusal."""
+    actuator = make_ready(filter_configs=_average(10))
+    _next_forces(actuator, fake, 9.0)
+    fake.infeasible = lambda coords: True
+    actuator.apply({0: 1.0}, wait=True)
+    assert actuator.target_refused, "The target must have been refused"
+    assert _next_forces(actuator, fake, 1.0) == pytest.approx(
+        [1.0] * 8
+    ), "The window must restart at the ACK, whatever its status"
+
+
+def test_a_failed_move_to_restarts_the_window(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """A motion that stopped on its way left the old pose."""
+    actuator = make_ready(filter_configs=_average(10))
+    _next_forces(actuator, fake, 9.0)
+    fake.move_to_status = Status.MOTION_FAILED
+    with pytest.raises(RuntimeError, match="MOTION_FAILED"):
+        actuator.apply({0: 1.0}, wait=True)
+    assert _next_forces(actuator, fake, 1.0) == pytest.approx(
+        [1.0] * 8
+    ), "The window must hold only samples taken after the failed motion"
+
+
+def test_a_late_ack_restarts_the_window(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """An ACK that arrives after the timeout still marks the new pose."""
+    actuator = make_ready(filter_configs=_average(10), wait_timeout_s=0.05)
+    _next_forces(actuator, fake, 9.0)
+    fake.move_to_ticks = 5
+    with pytest.raises(TimeoutError, match="MOVE_TO"):
+        actuator.apply({0: 1.0}, wait=True)
+    fake.tick(5)
+    assert _next_forces(actuator, fake, 1.0) == pytest.approx(
+        [1.0] * 8
+    ), "The window must restart even if nobody waits for the ACK"
+
+
+def test_the_last_mean_stays_until_the_first_frame_after_move_to(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """Restarting the window keeps the published sample whole."""
+    actuator = make_ready(filter_configs=_average(2))
+    _next_forces(actuator, fake, 2.0)
+    _next_forces(actuator, fake, 4.0)
+    before = actuator.get_feedback()
+    actuator.apply({0: 1.0}, wait=True)
+    assert np.array_equal(
+        actuator.get_feedback(), before
+    ), "Until a new frame arrives the last sample must be repeated"
+    assert before[FORCES] == pytest.approx(
+        [3.0] * 8
+    ), "The repeated forces are the last mean"
+
+
+def test_other_commands_keep_the_window(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """``SET_TARGET``, ``CHECK_TARGET``, ``HOLD`` and ``PING`` change nothing.
+
+    The telemetry continues through them.
+    """
+    actuator = make_ready(filter_configs=_average(2), watchdog_ms=20)
+    _next_forces(actuator, fake, 2.0)
+    actuator.apply({0: 0.2})
+    actuator.check_target(START_POSE)
+    actuator.stop()
+    _wait_until(lambda: _types(fake)[-1] == MsgType.PING)
+    assert _next_forces(actuator, fake, 4.0) == pytest.approx(
+        [3.0] * 8
+    ), "The window must continue with the samples 2 and 4"
+
+
+def test_an_empty_ack_keeps_the_telemetry_running(
+    fake: FakeTeensy, make_ready: Callable[..., ActuatorMultiElementWing]
+) -> None:
+    """An ACK without a payload is survived and restarts nothing."""
+    actuator = make_ready(filter_configs=_average(2))
+    _next_forces(actuator, fake, 2.0)
+    fake.inject(encode_frame(MsgType.ACK, 0, b""))
+    assert _next_forces(actuator, fake, 4.0) == pytest.approx(
+        [3.0] * 8
+    ), "The window must continue with the samples 2 and 4"
+
+
+@pytest.fixture
+def logged(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    """Spy on the driver's log calls, with an episode under way."""
+    log_value = MagicMock()
+    monkeypatch.setattr(actuator_module, "log_value", log_value)
+    monkeypatch.setattr(
+        actuator_module.logging_state, "episode_start_time", 0.0
+    )
+    return log_value
+
+
+def test_raw_forces_are_logged_before_filtering(
+    logged: MagicMock,
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """Every sample goes to the episode log unfiltered, bad ones included."""
+    actuator = make_actuator(name="m", filter_configs=_average(2))
+    _next_forces(actuator, fake, 1.0)
+    fake.adc_error = True
+    _fresh_feedback(actuator, fake)
+    fake.adc_error = False
+    mean = _next_forces(actuator, fake, 3.0)
+    _wait_until(lambda: logged.call_count == 3)
+    np.testing.assert_allclose(
+        [call.args[0] for call in logged.call_args_list],
+        [[1.0] * 8, [math.nan] * 8, [3.0] * 8],
+        err_msg="The log must hold each sample as it arrived",
+    )
+    assert all(
+        call.kwargs == {"prefix": "m/raw_forces", "logger_type": "episodic"}
+        for call in logged.call_args_list
+    ), "The samples belong to the node's episode log"
+    assert mean == pytest.approx([2.0] * 8), "Logging must not change the mean"
+
+
+def test_no_raw_forces_are_logged_without_a_filter(
+    logged: MagicMock,
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """Without a filter the feedback itself holds the raw forces."""
+    actuator = make_actuator()
+    _next_forces(actuator, fake, 1.0, ticks=3)
+    actuator.close()
+    assert not logged.called, "No raw log unless a filter is configured"
+
+
+def test_no_raw_forces_are_logged_outside_an_episode(
+    monkeypatch: pytest.MonkeyPatch,
+    logged: MagicMock,
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """The episode log has no start time before the first episode."""
+    monkeypatch.setattr(
+        actuator_module.logging_state, "episode_start_time", None
+    )
+    actuator = make_actuator(filter_configs=_average(2))
+    _next_forces(actuator, fake, 1.0, ticks=3)
+    actuator.close()
+    assert not logged.called, "Outside an episode nothing must be logged"
+
+
+def test_a_failing_log_is_survived_and_rate_limited(
+    logged: MagicMock,
+    spy_logger: MagicMock,
+    fake: FakeTeensy,
+    make_actuator: Callable[..., ActuatorMultiElementWing],
+) -> None:
+    """The telemetry goes on; failures 1 to 3 and every 200th are warned."""
+    logged.side_effect = RuntimeError("log is down")
+    actuator = make_actuator(filter_configs=_average(2))
+    _next_forces(actuator, fake, 1.0, ticks=200)
+    assert _next_forces(actuator, fake, 3.0) == pytest.approx(
+        [2.0] * 8
+    ), "The mean must continue while the log fails"
+    _wait_until(lambda: logged.call_count == 201)
+    warnings = [w for w in _warnings(spy_logger) if "log is down" in w]
+    assert len(warnings) == 4, "Failures 1, 2, 3 and 200 must be warned"
 
 
 # --------------------------------------------------------------------- #

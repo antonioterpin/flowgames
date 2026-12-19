@@ -1,7 +1,9 @@
 """Configuration for the multielementwing actuator."""
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+
+import goggles as gg
 
 from flowgames.actuation.config import (
     ActuationMode,
@@ -15,6 +17,7 @@ from flowgames.actuation.multielementwing.protocol import (
     MIN_PERIOD_US,
     N_COORDS,
 )
+from flowgames.filters import parse_filter_configs
 from flowgames.validation import is_number
 
 # TARE reads every load-cell channel pair 4 times per sample at the ADS1256
@@ -130,6 +133,8 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
         tare_settle_s: Wait before ``TARE`` with ``tare_on_start``, so the
             setup and the water come to rest after the home move.
         tare_samples: Samples averaged per load-cell channel by ``TARE``.
+        filter_configs: The filter chain the forces of each telemetry sample
+            go through; none by default.
     """
 
     actuator_model: ActuatorModelName = "MultiElementWing"
@@ -149,6 +154,7 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
     tare_on_start: bool = False
     tare_settle_s: float = 0.0
     tare_samples: int = 500
+    filter_configs: list[gg.filters.FilterConfig] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Validates the configuration parameters."""
@@ -213,6 +219,9 @@ class ActuatorConfigMultiElementWing(ActuatorConfig):
                 f"{self.tare_settle_s!r}."
             )
         _require_int_in(self.tare_samples, "tare_samples", 1, MAX_TARE_SAMPLES)
+        object.__setattr__(
+            self, "filter_configs", parse_filter_configs(self.filter_configs)
+        )
 
     @property
     def tare_timeout_s(self) -> float:

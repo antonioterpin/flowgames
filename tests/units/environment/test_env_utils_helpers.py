@@ -10,9 +10,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import goggles as gg
 import numpy as np
 import pytest
 
+from flowgames.environment.filters import FLOWGAMES_FILTERS
 from flowgames.environment.types import FlowGamesCmd
 from flowgames.environment.utils import (
     compile_environment_filters,
@@ -214,6 +216,35 @@ def test_compile_filters_skips_a_topic_with_no_filters() -> None:
     assert (
         "torque" not in compiled
     ), f"A topic with no filters must be absent, got {compiled}"
+
+
+def test_topic_filters_keep_independent_history_with_custom_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Shared configuration builds independent filters for each topic."""
+    monkeypatch.setitem(
+        FLOWGAMES_FILTERS, "SensorAverage", gg.filters.AverageFilter
+    )
+    configs = [{"type": "SensorAverage", "parameters": {"window_size": 2}}]
+    compiled = compile_environment_filters({"lift": configs, "drag": configs})
+    assert float(compiled["lift"](np.asarray(2.0))) == 2.0, "Start lift history"
+    assert float(compiled["drag"](np.asarray(10.0))) == 10.0, "Isolate drag"
+    assert float(compiled["lift"](np.asarray(4.0))) == 3.0, "Average lift only"
+
+
+def test_topic_filter_validation_names_the_invalid_topic() -> None:
+    """Shared validation retains the topic context in configuration errors."""
+    with pytest.raises(ValueError, match=r"topic 'lift'.*window_size"):
+        compile_environment_filters(
+            {
+                "lift": [
+                    {
+                        "type": "AverageFilter",
+                        "parameters": {"window_size": True},
+                    }
+                ]
+            }
+        )
 
 
 def test_agent_reset_steps_keep_configured_order() -> None:

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
 import goggles as gg
+import numpy as np
 import pytest
 from hydra import compose, initialize_config_module
 from omegaconf import DictConfig, OmegaConf
@@ -22,6 +24,7 @@ from experiments.multielementwing_control.setup_v1.configs.network import (
 from experiments.multielementwing_control.setup_v1.process_configs import (
     build_process_configs,
 )
+from flowgames.actuation import factory as actuator_factory
 from flowgames.actuation.actuator import get_actuator_config_from_dict
 from flowgames.actuation.multielementwing.config import (
     ActuatorConfigMultiElementWing,
@@ -29,8 +32,8 @@ from flowgames.actuation.multielementwing.config import (
 from flowgames.actuation.myactuator.config import ActuatorConfigMyActuator
 
 
-def _compose() -> DictConfig:
-    """Compose explicit inputs for node wiring."""
+def _compose(*overrides: str) -> DictConfig:
+    """Compose explicit inputs for node wiring, plus ``overrides``."""
     with initialize_config_module(
         config_module="experiments.multielementwing_control.setup_v1.configs",
         version_base=None,
@@ -45,13 +48,14 @@ def _compose() -> DictConfig:
                 "propellers.prop_speeds_rpm=[-125,240]",
                 "multielementwing.tare_on_start=true",
                 "multielementwing.tare_settle_s=2.5",
+                *overrides,
             ],
         )
 
 
-def _process_configs() -> dict[str, dict[str, Any]]:
-    """Build nodes from the test inputs."""
-    cfg = _compose()
+def _process_configs(*overrides: str) -> dict[str, dict[str, Any]]:
+    """Build nodes from the test inputs, plus ``overrides``."""
+    cfg = _compose(*overrides)
     layout = build_propeller_layout(
         prop_ids=list(cfg.propellers.prop_ids),
         prop_speeds_rpm=list(cfg.propellers.prop_speeds_rpm),
@@ -122,6 +126,78 @@ def test_multielementwing_node_loads_the_experiment_values(
         config.tare_settle_s == cfg.multielementwing.tare_settle_s > 0
     ), "The node lets the setup settle at home before the tare"
     assert node["sampling_hz"] == 17, "Forward the configured feedback rate"
+
+
+def _average(window_size: int) -> dict[str, Any]:
+    """One entry of ``filter_configs``."""
+    return {"type": "AverageFilter", "parameters": {"window_size": window_size}}
+
+
+@pytest.fixture
+def machine_average(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A component default of 7 samples, set by a machine's ``local.yaml``."""
+    local = tmp_path / "local.yaml"
+    local.write_text(
+        "multielementwing:\n  filter_configs:\n    - type: AverageFilter\n"
+        "      parameters: {window_size: 7}\n"
+    )
+    monkeypatch.setenv("FLOWGAMES_LOCAL_CONFIG", str(local))
+
+
+@pytest.mark.usefixtures("machine_average")
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ([], [_average(7)]),
+        (["+multielementwing.filter_configs=[]"], []),
+        (
+            [
+                "+multielementwing.filter_configs=[{type: AverageFilter,"
+                "parameters: {window_size: 3}}]"
+            ],
+            [_average(3)],
+        ),
+    ],
+    ids=["component-default", "switched-off", "replaced"],
+)
+def test_an_experiment_can_replace_or_empty_the_force_filter(
+    overrides: list[str], expected: list[dict[str, Any]]
+) -> None:
+    """The experiment's list wins as a whole over the component default."""
+    node = _process_configs(*overrides)[Nodes.MULTIELEMENTWING]["config"]
+    config = get_actuator_config_from_dict(node)
+    assert isinstance(
+        config, ActuatorConfigMultiElementWing
+    ), "The node must load the multielementwing config"
+    assert [
+        entry.to_dict() for entry in config.filter_configs
+    ] == expected, "The node must get exactly this filter chain"
+
+
+def test_an_invalid_force_filter_stops_the_run_before_it_starts() -> None:
+    """The node config is checked while the processes are assembled."""
+    with pytest.raises(ValueError, match="filter_configs"):
+        _process_configs("+multielementwing.filter_configs=[{type: Nothing}]")
+
+
+@pytest.mark.usefixtures("warning_log")
+def test_the_simulated_node_ignores_the_force_filter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The simulated node has no forces: it echoes commands as they are."""
+    monkeypatch.setattr(actuator_factory, "RUN_ON_HARDWARE", False)
+    node = _process_configs(
+        "+multielementwing.filter_configs=[{type: AverageFilter,"
+        "parameters: {window_size: 3}}]"
+    )[Nodes.MULTIELEMENTWING]["config"]
+    actuator = actuator_factory.get_actuator(
+        get_actuator_config_from_dict(node)
+    )
+    for value in (0.0, 0.6):
+        actuator.apply(dict.fromkeys(range(12), value))
+    assert np.array_equal(
+        actuator.get_feedback(), np.full(12, 0.6)
+    ), "The simulated feedback is the last command, without an average"
 
 
 def test_propeller_node_commands_only_the_preset_motors(

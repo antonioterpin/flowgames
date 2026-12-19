@@ -18,6 +18,7 @@ from flowgames.environment.types import (
 from flowgames.environment.types import (
     FlowGamesCmd,
 )
+from flowgames.filters import parse_filter_configs
 from flowgames.validation import is_number
 
 logger = gg.get_logger(
@@ -688,9 +689,9 @@ def compile_environment_filters(
             continue
 
         try:
-            filter_configs = [
-                gg.filters.FilterConfig.from_config(c) for c in configs
-            ]
+            filter_configs = parse_filter_configs(
+                configs, available_filters=FLOWGAMES_FILTERS
+            )
             compiled_filter = gg.filters.create_concat_filter(
                 filter_configs, available_filters=FLOWGAMES_FILTERS
             )

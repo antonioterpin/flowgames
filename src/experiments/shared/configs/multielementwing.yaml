@@ -17,6 +17,13 @@ feedback_stale_after_s: 0.1
 tare_on_start: false # TARE needs the flow off
 tare_settle_s: 2.0 # rest after the home move before TARE
 tare_samples: 500
+# Average of the forces over the last telemetry samples, one per tick:
+# 15 samples at 50 Hz are 0.3 s and delay the forces by 0.14 s. TARE and
+# MOVE_TO restart the average. An empty list publishes the raw forces.
+filter_configs:
+  - type: AverageFilter
+    parameters:
+      window_size: 15
 
 publish_feedback: true
 sampling_hz: 50 # one feedback sample per control tick

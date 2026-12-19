@@ -2,10 +2,13 @@
 
 from typing import Any
 
+import goggles as gg
+import numpy as np
 import pytest
 
 from flowgames.agents import types as agent_types
 from flowgames.agents.types import AgentConfig, AgentsConfig, VideoLogSpec
+from flowgames.environment.filters import FLOWGAMES_FILTERS
 
 
 @pytest.mark.parametrize(
@@ -145,6 +148,28 @@ def test_empty_filter_chain_compiles_to_none() -> None:
     assert (
         AgentsConfig._compile_filter_step([]) is None
     ), "An empty filter chain must compile to None, not an active filter."
+
+
+def test_filter_compiler_uses_custom_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Agent filters use the registered name when validating and compiling."""
+    monkeypatch.setitem(
+        FLOWGAMES_FILTERS, "SensorScale", gg.filters.ScaleFilter
+    )
+    step = AgentsConfig._compile_filter_step(
+        [{"type": "SensorScale", "parameters": {"scale": 3}}]
+    )
+    assert step is not None, "A configured filter must produce a step"
+    assert float(step(np.asarray(2.0))) == 6.0, "Apply the registered filter"
+
+
+def test_agent_filters_reject_boolean_window() -> None:
+    """A boolean window must fail before the agent begins filtering."""
+    with pytest.raises(ValueError, match=r"filter_configs.*window_size"):
+        AgentsConfig._compile_filter_step(
+            [{"type": "AverageFilter", "parameters": {"window_size": True}}]
+        )
 
 
 def _validation_kwargs(**overrides: Any) -> dict[str, Any]:

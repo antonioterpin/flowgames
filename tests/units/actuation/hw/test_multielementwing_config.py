@@ -1,14 +1,18 @@
-"""Multielementwing config validation: defaults, ranges, mode, tare timeout.
+"""Multielementwing config validation: ranges, mode, tare timeout, filters.
 
 The ranges come from ``protocol.py`` (the firmware's argument limits), so a
 bad YAML value fails when the config is loaded, before anything is sent to
-the setup.
+the setup. A bad force filter fails at the same point.
 """
 
+from dataclasses import replace
 from typing import Any
+from unittest.mock import MagicMock
 
+import goggles as gg
 import pytest
 
+from flowgames.actuation.factory import get_actuator_config_from_dict
 from flowgames.actuation.multielementwing.config import (
     ActuatorConfigMultiElementWing,
 )
@@ -182,3 +186,126 @@ def test_tare_timeout_scales_with_samples() -> None:
     assert (
         long.tare_timeout_s > short.tare_timeout_s
     ), "More tare samples must give a longer timeout"
+
+
+def _average(window_size: object) -> dict[str, Any]:
+    """One YAML entry of ``filter_configs``."""
+    return {"type": "AverageFilter", "parameters": {"window_size": window_size}}
+
+
+def _load(**values: Any) -> ActuatorConfigMultiElementWing:
+    """Load a config dict the way the launcher and the experiments do."""
+    cfg = get_actuator_config_from_dict(
+        {"actuator_model": "MultiElementWing", "name": "m", **values}
+    )
+    assert isinstance(
+        cfg, ActuatorConfigMultiElementWing
+    ), "The model must load its own config class"
+    return cfg
+
+
+def test_no_force_filter_by_default() -> None:
+    """Without ``filter_configs`` the forces are published unfiltered."""
+    assert (
+        _load().filter_configs == []
+    ), "No filter unless the config asks for one"
+
+
+def test_filter_configs_from_a_yaml_list_are_loaded_in_order() -> None:
+    """A YAML list becomes the typed filter chain, in its order."""
+    scale = {"type": "ScaleFilter", "parameters": {"scale": 2.0}}
+    cfg = _load(filter_configs=[scale, _average(3)])
+    assert cfg.filter_configs == [
+        gg.filters.FilterConfig("ScaleFilter", {"scale": 2.0}),
+        gg.filters.FilterConfig("AverageFilter", {"window_size": 3}),
+    ], "Each entry must load as a FilterConfig, in the order of the list"
+
+
+def test_filter_mappings_load_in_a_config_built_from_keywords() -> None:
+    """Values passed as keywords load like those of a config dict."""
+    values: dict[str, Any] = {"filter_configs": [_average(3)]}
+    cfg = ActuatorConfigMultiElementWing(**values)
+    assert cfg.filter_configs == [
+        gg.filters.FilterConfig("AverageFilter", {"window_size": 3})
+    ], "A mapping must become a FilterConfig without from_config"
+
+
+def test_a_copied_config_keeps_its_filters() -> None:
+    """``replace`` builds the config again from its typed filters."""
+    cfg = _load(filter_configs=[_average(3)])
+    copy = replace(cfg, port="/dev/null")
+    assert (
+        copy.filter_configs == cfg.filter_configs
+    ), "Typed filters must pass the parsing unchanged"
+
+
+def test_filter_configs_is_a_known_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Setting ``filter_configs`` raises no unknown-key warning."""
+    log = MagicMock()
+    monkeypatch.setattr(gg, "get_logger", lambda *a, **k: log)
+    _load(filter_configs=[_average(3)])
+    assert (
+        not log.warning.called
+    ), "filter_configs is a config field, so no warning must name it"
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        (None, "filter_configs must be a list"),
+        ("AverageFilter", "filter_configs must be a list"),
+        (_average(3), "filter_configs must be a list"),
+        (["AverageFilter"], r"filter_configs\[0\]"),
+        ([_average(3), {"parameters": {}}], r"filter_configs\[1\].*type"),
+        (
+            [{"type": "AverageFilter", "parameters": 3}],
+            r"filter_configs\[0\].*parameters",
+        ),
+        (
+            [{"type": "AverageFilter", "parameters": None}],
+            r"filter_configs\[0\].*parameters",
+        ),
+        (
+            [{"type": "MeanFilter", "parameters": {}}],
+            "filter_configs.*Unknown filter type: MeanFilter",
+        ),
+        ([{"type": "AverageFilter"}], "filter_configs.*window_size"),
+        (
+            [{"type": "AverageFilter", "parameters": {"window": 3}}],
+            "filter_configs.*window",
+        ),
+        ([_average(0)], "filter_configs.*positive integer"),
+        ([_average(-1)], "filter_configs.*positive integer"),
+        ([_average(2.5)], "filter_configs.*positive integer"),
+        ([_average("3")], "filter_configs.*positive integer"),
+        ([_average(True)], "filter_configs.*window_size"),
+    ],
+)
+def test_rejects_invalid_filter_configs(value: Any, match: str) -> None:
+    """A filter the driver cannot build fails when the config loads."""
+    with pytest.raises(ValueError, match=match):
+        _load(filter_configs=value)
+
+
+@pytest.mark.parametrize(
+    ("value", "match"),
+    [
+        (None, "filter_configs must be a list"),
+        ([_average(0)], "filter_configs.*positive integer"),
+        ([{"parameters": {}}], r"filter_configs\[0\].*type"),
+    ],
+)
+def test_keywords_reject_invalid_filter_configs(value: Any, match: str) -> None:
+    """A config built from keywords rejects the same filters."""
+    with pytest.raises(ValueError, match=match):
+        ActuatorConfigMultiElementWing(filter_configs=value)
+
+
+def test_rejects_an_unknown_filter_in_a_config_built_in_code() -> None:
+    """The check also covers a config constructed without a YAML dict."""
+    with pytest.raises(ValueError, match=r"filter_configs.*MeanFilter"):
+        ActuatorConfigMultiElementWing(
+            filter_configs=[gg.filters.FilterConfig("MeanFilter", {})]
+        )

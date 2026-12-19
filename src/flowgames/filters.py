@@ -6,10 +6,71 @@ given a registry that names them) and run on NumPy or JAX arrays alike.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 import goggles as gg
 
 Array = gg.filters.Array
 State = gg.filters.State
+
+
+def parse_filter_configs(
+    value: object,
+    *,
+    available_filters: dict[str, type[gg.filters.Filter]] | None = None,
+) -> list[gg.filters.FilterConfig]:
+    """Normalize and validate an ordered filter chain before use.
+
+    Args:
+        value: A list of mappings or already parsed filter configurations.
+        available_filters: Optional registry used to validate filter names
+            and constructor parameters; defaults to the built-in filters.
+
+    Returns:
+        A new list of filter configurations in the supplied order.
+
+    Raises:
+        ValueError: If the list, an entry, or its filter parameters are invalid.
+    """
+    if not isinstance(value, list):
+        raise ValueError(f"filter_configs must be a list, got {value!r}.")
+    configs = []
+    for i, entry in enumerate(value):
+        if isinstance(entry, gg.filters.FilterConfig):
+            parameters = entry.parameters
+        elif isinstance(entry, Mapping) and "type" in entry:
+            parameters = entry.get("parameters", {})
+        else:
+            raise ValueError(
+                f"filter_configs[{i}] must be a mapping with a type, got "
+                f"{entry!r}."
+            )
+        if not isinstance(parameters, Mapping):
+            raise ValueError(
+                f"filter_configs[{i}] needs a mapping as parameters, got "
+                f"{parameters!r}."
+            )
+        # bool is an int: the filter constructors accept True as a window of 1.
+        if isinstance(parameters.get("window_size"), bool):
+            raise ValueError(
+                f"filter_configs[{i}]: window_size must be an integer, got "
+                f"{parameters['window_size']!r}."
+            )
+        configs.append(
+            entry
+            if isinstance(entry, gg.filters.FilterConfig)
+            else gg.filters.FilterConfig.from_config(entry)
+        )
+    registry = (
+        gg.filters.AVAILABLE_FILTERS
+        if available_filters is None
+        else available_filters
+    )
+    try:
+        gg.filters.create_concat_filter(configs, available_filters=registry)
+    except ValueError as exc:
+        raise ValueError(f"filter_configs: {exc}") from exc
+    return configs
 
 
 class StdFilter(gg.filters.Filter):

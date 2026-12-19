@@ -13,6 +13,7 @@ from typing import Any, Literal, TypedDict
 
 import goggles as gg
 
+from flowgames.filters import parse_filter_configs
 from flowgames.types import PHASE_CLOCK_OBS_KEY, UNSPECIFIED
 from flowgames.validation import is_number
 
@@ -765,7 +766,9 @@ class AgentsConfig:
             FLOWGAMES_FILTERS,
         )
 
-        filters = [gg.filters.FilterConfig.from_config(c) for c in configs]
+        filters = parse_filter_configs(
+            configs, available_filters=FLOWGAMES_FILTERS
+        )
         return gg.filters.create_concat_filter(
             filters, available_filters=FLOWGAMES_FILTERS
         ).step
