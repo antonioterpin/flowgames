@@ -44,7 +44,7 @@ classifiers = [
 dependencies = [
     "robo-goggles[wandb,jax]>=0.4.0",
     "jax",
-    "tinyros>=0.4.2",
+    "tinyros>=0.4.3",
     "portal>=3.7.3,<3.9",
     "python-dotenv>=1.0.0",
     "ruamel-yaml>=0.18.16",
@@ -123,8 +123,6 @@ override-dependencies = [
 ]
 
 [tool.uv.sources]
-# Drain in-flight RPC replies during shutdown (antonioterpin/tinyros#109).
-tinyros = { git = "https://github.com/antonioterpin/tinyros.git", rev = "7255e9d831b1b88eb050dd23c1bdfffec87d7f4f" }
 torch = { index = "pytorch-cpu"}
 
 [[tool.uv.index]]

@@ -1680,7 +1680,7 @@ requires-dist = [
     { name = "sphinxcontrib-mermaid", marker = "extra == 'dev'", specifier = ">=2.0.1" },
     { name = "stable-baselines3", marker = "extra == 'stable-baselines3'", specifier = ">=2.7.1" },
     { name = "synthpix", specifier = ">=0.4.0" },
-    { name = "tinyros", git = "https://github.com/antonioterpin/tinyros.git?rev=7255e9d831b1b88eb050dd23c1bdfffec87d7f4f" },
+    { name = "tinyros", specifier = ">=0.4.3" },
     { name = "torch", marker = "extra == 'stable-baselines3'", specifier = "==2.15.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "tqdm", specifier = ">=4.67.3" },
 ]
@@ -6398,12 +6398,16 @@ wheels = [
 
 [[package]]
 name = "tinyros"
-version = "0.4.2"
-source = { git = "https://github.com/antonioterpin/tinyros.git?rev=7255e9d831b1b88eb050dd23c1bdfffec87d7f4f#7255e9d831b1b88eb050dd23c1bdfffec87d7f4f" }
+version = "0.4.3"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bd/e7/56c660097c19f063675d6bd53436a24cacdd3ea9fe4cdc9086ecf230f831/tinyros-0.4.3.tar.gz", hash = "sha256:dff5efba1b3b74918e3d91f4293436c74a08758033a0214273c2946ab63a58ae", size = 56652, upload-time = "2026-12-19T19:11:44.676Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c4/44/32753bf9ea6cf52ccadf6324e5cf5a89a529ac41cf03624f59904d160ff1/tinyros-0.4.3-py3-none-any.whl", hash = "sha256:73b68b317a4d18b9f31e40879f0f3f73dd67045124ff8a5970e16f1c172ecb79", size = 30337, upload-time = "2026-12-19T19:11:43.498Z" },
 ]
 
 [[package]]

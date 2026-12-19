@@ -44,18 +44,6 @@ uv run pytest
 
 ---
 
-## Temporary dependency pins
-
-- TinyROS uses the shutdown fix from
-  [TinyROS PR #109](https://github.com/antonioterpin/tinyros/pull/109) so
-  running RPC callbacks can send their replies before the server closes.
-  Remove the Git source once a TinyROS release includes the fix.
-- The DreamerV3 submodule uses commit `23b5538` from
-  [Dreamer PR #11](https://github.com/antonioterpin/dreamerv3/pull/11).
-  It waits for policy snapshots to finish transferring before the actor
-  installs them. Update the submodule to a main-branch revision that
-  includes the fix once the PR merges.
-
 ## Coding style
 The `Checks` action will fail if the pre-commit checks do not pass. To make sure that these are checked automatically on commit, run:
 ```sh
