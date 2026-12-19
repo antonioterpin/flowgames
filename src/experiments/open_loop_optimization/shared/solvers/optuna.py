@@ -21,7 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import optuna
 from optuna.storages import JournalStorage
@@ -60,7 +60,7 @@ class OptunaSolverConfig:
     search_space: dict[str, dict[str, Any]]
     objective_team: str
     n_trials: int
-    direction: str
+    direction: Literal["maximize", "minimize"]
     artifacts_dir: Path
     seed: int | None = None
 

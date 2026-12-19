@@ -33,10 +33,10 @@ def _network() -> TinyNetworkConfig:
         },
         connections={
             "env": {
-                CMD_TOPIC: [TinySubscription(actor=NODE, cb_name="on_cmd")]
+                CMD_TOPIC: (TinySubscription(actor=NODE, cb_name="on_cmd"),)
             },
             NODE: {
-                topic: [TinySubscription(actor="env", cb_name="on_msg")]
+                topic: (TinySubscription(actor="env", cb_name="on_msg"),)
                 for topic in published
             },
         },

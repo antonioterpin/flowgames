@@ -8,9 +8,13 @@ import threading
 import time
 from unittest.mock import MagicMock
 
-import portal
 import pytest
-from tinyros import TinyNetworkConfig, TinyNodeDescription, TinySubscription
+from tinyros import (
+    TinyNetworkConfig,
+    TinyNodeDescription,
+    TinyServer,
+    TinySubscription,
+)
 
 from flowgames.transport import FlowGamesNode, wait_for_delivery
 
@@ -46,10 +50,10 @@ def _backpressure_network(
         },
         connections={
             "publisher": {
-                "/value": [
+                "/value": (
                     TinySubscription(actor="stalled", cb_name="on_value"),
                     TinySubscription(actor="healthy", cb_name="on_value"),
-                ]
+                )
             }
         },
     )
@@ -132,11 +136,11 @@ def test_stalled_subscriber_does_not_block_healthy_delivery_or_shutdown(
             healthy_values.append(value)
         return True
 
-    stalled_server = portal.Server(
-        name=f"stalled_{stalled_port}", port=stalled_port, logging=False
+    stalled_server = TinyServer(
+        name=f"stalled_{stalled_port}", port=stalled_port, host="127.0.0.1"
     )
-    healthy_server = portal.Server(
-        name=f"healthy_{healthy_port}", port=healthy_port, logging=False
+    healthy_server = TinyServer(
+        name=f"healthy_{healthy_port}", port=healthy_port, host="127.0.0.1"
     )
     stalled_server.bind("on_value", stalled_callback)
     healthy_server.bind("on_value", healthy_callback)

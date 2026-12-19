@@ -38,15 +38,15 @@ def _network(
     published_topics: tuple[str, ...] = (INFO_TOPIC, SENSOR_TOPIC),
 ) -> TinyNetworkConfig:
     """Build a network where NODE subscribes/publishes the given topics."""
-    connections: dict[str, dict[str, list[TinySubscription]]] = {}
+    connections: dict[str, dict[str, tuple[TinySubscription, ...]]] = {}
     if subscribed_topics:
         connections["env"] = {
-            topic: [TinySubscription(actor=NODE, cb_name="on_msg")]
+            topic: (TinySubscription(actor=NODE, cb_name="on_msg"),)
             for topic in subscribed_topics
         }
     if published_topics:
         connections[NODE] = {
-            topic: [TinySubscription(actor="env", cb_name="on_msg")]
+            topic: (TinySubscription(actor="env", cb_name="on_msg"),)
             for topic in published_topics
         }
     return TinyNetworkConfig(

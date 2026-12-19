@@ -42,15 +42,20 @@ def socket_factory(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return factory
 
 
-def _network(*ports: int, host: str = "localhost") -> TinyNetworkConfig:
+def _network(
+    *ports: int, host: str = "localhost", sensor_host: str | None = None
+) -> TinyNetworkConfig:
     return TinyNetworkConfig(
         nodes={
-            name: TinyNodeDescription(port=port, host=host)
+            name: TinyNodeDescription(
+                port=port,
+                host=(sensor_host or host) if name == "sensor" else host,
+            )
             for name, port in zip(("env", "sensor"), ports, strict=True)
         },
         connections={
             "sensor": {
-                "data": [TinySubscription(actor="env", cb_name="on_data")]
+                "data": (TinySubscription(actor="env", cb_name="on_data"),)
             }
         },
     )
@@ -110,8 +115,7 @@ def test_invalid_ports_fail_before_binding(port: Any, endpoint: str) -> None:
 
 def test_fixed_rpc_cannot_share_a_local_node_port() -> None:
     """Loopback aliases describe the same machine for collision checks."""
-    network = _network(21000, 21001)
-    network.nodes["sensor"] = TinyNodeDescription(port=21001, host="127.0.0.1")
+    network = _network(21000, 21001, sensor_host="127.0.0.1")
     with pytest.raises(ValueError, match=r"share.*21001"):
         resolve_network_ports(network, _agents(21001), env_name="env")
 
@@ -126,10 +130,7 @@ def test_remote_endpoints_require_fixed_ports() -> None:
 
 def test_fixed_ports_can_repeat_on_different_hosts() -> None:
     """Remote endpoints retain their configured host and port."""
-    network = _network(21000, 21000)
-    network.nodes["sensor"] = TinyNodeDescription(
-        port=21000, host="camera.example"
-    )
+    network = _network(21000, 21000, sensor_host="camera.example")
     resolved, agents = resolve_network_ports(
         network, _agents(21001), env_name="env"
     )
@@ -176,8 +177,7 @@ def test_environment_passes_resolved_endpoints_to_children(
         module, "loggers", {"env": module.Loggers(NullLogger(), NullLogger())}
     )
 
-    def launch(*_: Any) -> None:
-        pass
+    launch = MagicMock()
 
     agents = _agents(rpc_port)
     env = FlowGamesEnvironment(
@@ -206,11 +206,14 @@ def test_environment_passes_resolved_endpoints_to_children(
     }
     env.process_launcher_fns["probe"] = launch
     env._create_process("probe")
+    (target,) = process.call_args.args
+    target()
+    launch.assert_called_once()
     assert (
-        process.call_args.args[2] is env.agents_config
+        launch.call_args.args[1] is env.agents_config
     ), "Children share the resolved agent config"
     assert (
-        process.call_args.args[3] is env.network_config
+        launch.call_args.args[2] is env.network_config
     ), "Children share the resolved network"
 
 
@@ -220,10 +223,7 @@ def test_offset_shifts_all_fixed_endpoints_without_mutating_inputs(
 ) -> None:
     """Local nodes, remote nodes and agent RPC use one common offset."""
     monkeypatch.setenv("FLOWGAMES_PORT_OFFSET", str(offset))
-    original = _network(21000, 21001)
-    original.nodes["sensor"] = TinyNodeDescription(
-        host="sensor.example", port=21001
-    )
+    original = _network(21000, 21001, sensor_host="sensor.example")
     agents = _agents(21002)
     for _ in range(2):
         resolved, assigned = resolve_network_ports(

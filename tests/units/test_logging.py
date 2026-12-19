@@ -22,13 +22,14 @@ from tests.support.goggles_spy import spy_goggles
 
 
 @pytest.fixture(autouse=True)
-def _isolate_logging_state() -> Any:
+def _isolate_logging_state(monkeypatch: pytest.MonkeyPatch) -> Any:
     """Reset the module-global loggers / state around each test.
 
     A fresh ``LoggingState()`` is installed both before (so no state left
     over by other test modules leaks in) and after (so nothing this module
     mutates leaks out), covering every field with its dataclass default.
     """
+    monkeypatch.setattr(flowgames_logging.gg, "finish_scope", MagicMock())
     flowgames_logging.logging_state.summary_logger = None
     flowgames_logging.logging_state.episodic_logger = None
     flowgames_logging.logging_state = flowgames_logging.LoggingState()
@@ -174,21 +175,26 @@ def test_create_component_loggers_scopes_and_wandb_grouping(
     )
 
 
-def test_stop_episode_logging_rotates_episodic_scope(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("create_next", [True, False])
+def test_stop_episode_logging_finishes_episodic_scope(
+    monkeypatch: pytest.MonkeyPatch, create_next: bool
 ) -> None:
-    """Ending an episode creates the next episode{N+1} logger for the node."""
+    """Close the episode scope on transition and on the final stop."""
     spy = spy_goggles(monkeypatch, flowgames_logging)
     flowgames_logging.create_component_loggers(
         name="motors", first_episode_number=0, run_start_time=0.0
     )
     spy.get_logger.clear()
 
-    flowgames_logging.stop_episode_logging()
+    flowgames_logging.stop_episode_logging(create_next_logger=create_next)
 
-    assert [c["scope"] for c in spy.get_logger] == [
-        "flowgames.episode1.motors"
-    ], f"Ending an episode must open exactly the next one, got {spy.get_logger}"
+    assert isinstance(flowgames_logging.gg.finish_scope, MagicMock)
+    flowgames_logging.gg.finish_scope.assert_called_once_with(
+        "flowgames.episode0.motors"
+    )
+    assert [call["scope"] for call in spy.get_logger] == (
+        ["flowgames.episode1.motors"] if create_next else []
+    )
 
 
 def test_log_value_episodic_key_layout_and_time_axis() -> None:

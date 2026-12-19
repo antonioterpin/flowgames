@@ -150,7 +150,7 @@ def create_component_loggers(
 
 
 def stop_episode_logging(*, create_next_logger: bool = True) -> None:
-    """Disable episodic logging and optionally create the next logger."""
+    """Finish episodic logging and optionally create the next logger."""
     with logging_state.lock:
         logging_state.episodic_enabled = False
         logging_state.episode_start_time = None
@@ -160,6 +160,11 @@ def stop_episode_logging(*, create_next_logger: bool = True) -> None:
             f"{logging_state.name}"
         )
         logging_state.payload_loggers.pop(scope, None)
+        if logging_state.name:
+            gg.finish_scope(
+                f"flowgames.episode{logging_state.episode_number}."
+                f"{logging_state.name}"
+            )
         if not create_next_logger:
             return
         new_episode_number = logging_state.episode_number + 1

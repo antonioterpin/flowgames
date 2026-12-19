@@ -1,10 +1,7 @@
 """Bounded, observable TinyROS publishing for FlowGames nodes.
 
-TinyROS calls Portal inline.  Once Portal reaches ``maxinflight``, its
-``Client.call`` waits without a deadline, allowing one slow subscriber to
-stall a real-time producer and every subscriber after it.  This module keeps
-that wait off producer threads and gives each subscription an independent,
-bounded dispatcher.
+Each subscription has an independent bounded dispatcher so connecting
+or waiting for a slow subscriber cannot stall producers or other subscribers.
 """
 
 from __future__ import annotations
@@ -18,8 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import goggles as gg
-import portal
-from tinyros import TinyNetworkConfig, TinyNode
+from tinyros import ConnectionLost, TinyClient, TinyNetworkConfig, TinyNode
 
 _clock = time.perf_counter
 
@@ -28,6 +24,7 @@ RELIABLE_QUEUE_CAPACITY = 16
 TRANSPORT_LOG_INTERVAL_S = 1.0
 TRANSPORT_WARNING_INTERVAL_S = 5.0
 TRANSPORT_WORKER_JOIN_TIMEOUT_S = 1.0
+TRANSPORT_CONNECT_TIMEOUT_S = 0.25
 LIFECYCLE_DELIVERY_TIMEOUT_S = 2.0
 
 
@@ -124,7 +121,8 @@ class _SubscriberDispatcher:
         topic: str,
         subscriber: str,
         callback_name: str,
-        client: portal.Client,
+        host: str,
+        port: int,
         reliable: bool,
         logger: Any,
     ) -> None:
@@ -132,7 +130,8 @@ class _SubscriberDispatcher:
         self.subscriber = subscriber
         self.callback_name = callback_name
         self.key = f"{topic}->{subscriber}.{callback_name}"
-        self._client = client
+        self._host = host
+        self._port = port
         self._reliable = reliable
         capacity = (
             RELIABLE_QUEUE_CAPACITY if reliable else LATEST_QUEUE_CAPACITY
@@ -164,7 +163,7 @@ class _SubscriberDispatcher:
     def submit(
         self, message: Any
     ) -> tuple[concurrent.futures.Future[Any], bool]:
-        """Enqueue without waiting for Portal or a subscriber callback."""
+        """Enqueue without waiting for the connection or callback."""
         future: concurrent.futures.Future[Any] = concurrent.futures.Future()
         envelope = _Envelope(message=message, future=future)
         evicted: _Envelope | None = None
@@ -241,40 +240,73 @@ class _SubscriberDispatcher:
 
     def _run(self) -> None:
         """Dispatch queued messages and resolve their proxy futures."""
-        while not self._stop.is_set():
-            try:
-                envelope = self._queue.get(timeout=0.05)
-            except queue.Empty:
-                continue
+        client: TinyClient | None = None
+        try:
+            while not self._stop.is_set():
+                try:
+                    envelope = self._queue.get(timeout=0.05)
+                except queue.Empty:
+                    continue
 
-            if self._stop.is_set():
-                self._drop_on_shutdown(envelope)
-                continue
+                if self._stop.is_set():
+                    self._drop_on_shutdown(envelope)
+                    continue
 
-            with self._lock:
-                self._end_backpressure_locked()
-                self._dispatched_total += 1
-                self._in_flight_depth = 1
+                with self._lock:
+                    self._end_backpressure_locked()
+                    self._dispatched_total += 1
+                    self._in_flight_depth = 1
 
-            try:
-                callback = getattr(self._client, self.callback_name)
-                remote_future = callback(envelope.message)
-                result = remote_future.result()
-            except Exception as error:
-                with self._lock:
-                    self._failed_total += 1
-                if not envelope.future.done():
-                    envelope.future.set_exception(error)
-                self._warn_failure(error)
-            else:
-                with self._lock:
-                    self._completed_total += 1
-                if not envelope.future.done():
-                    envelope.future.set_result(result)
-            finally:
-                with self._lock:
-                    self._in_flight_depth = 0
-                self._queue.task_done()
+                try:
+                    if client is None:
+                        client = TinyClient(
+                            host=self._host,
+                            port=self._port,
+                            name=self.key,
+                            connect_timeout=TRANSPORT_CONNECT_TIMEOUT_S,
+                            # Reconnect before the next delivery after loss.
+                            reconnect_timeout=0,
+                        )
+                    if self._stop.is_set():
+                        raise TransportClosedError(
+                            f"Transport is closed for {self.key}"
+                        )
+                    remote = client.call(self.callback_name, envelope.message)
+                    while not concurrent.futures.wait(
+                        (remote,), timeout=0.05
+                    ).done:
+                        if self._stop.is_set():
+                            raise TransportClosedError(
+                                f"Transport is closed for {self.key}"
+                            )
+                        # An idle peer can disconnect before call() registers
+                        # its future, leaving no reader to resolve the call.
+                        if not client._recv_thread.is_alive():
+                            raise ConnectionLost(
+                                f"Reply reader stopped for {self.key}"
+                            )
+                    result = remote.result()
+                except Exception as error:
+                    with self._lock:
+                        self._failed_total += 1
+                    if not envelope.future.done():
+                        envelope.future.set_exception(error)
+                    self._warn_failure(error)
+                    if isinstance(error, ConnectionLost) and client is not None:
+                        client.close()
+                        client = None
+                else:
+                    with self._lock:
+                        self._completed_total += 1
+                    if not envelope.future.done():
+                        envelope.future.set_result(result)
+                finally:
+                    with self._lock:
+                        self._in_flight_depth = 0
+                    self._queue.task_done()
+        finally:
+            if client is not None:
+                client.close()
 
     def _warn_failure(self, error: Exception) -> None:
         """Rate-limit subscriber failures while keeping counters exact."""
@@ -301,7 +333,7 @@ class _SubscriberDispatcher:
         self._queue.task_done()
 
     def stop(self) -> None:
-        """Reject queued work; closing Portal releases any in-flight RPC."""
+        """Reject queued work and signal the worker to close its connection."""
         dropped: list[_Envelope] = []
         with self._lock:
             self._stop.set()
@@ -357,8 +389,7 @@ class _TransportManager:
         self,
         *,
         node_name: str,
-        targets: dict[str, list[tuple[str, str, str]]],
-        clients: dict[str, portal.Client],
+        targets: dict[str, list[tuple[str, str, str, int]]],
         reliable_topics: set[str],
         logger: Any,
     ) -> None:
@@ -376,11 +407,12 @@ class _TransportManager:
                     topic=topic,
                     subscriber=subscriber,
                     callback_name=callback_name,
-                    client=clients[client_key],
+                    host=host,
+                    port=port,
                     reliable=topic in reliable_topics,
                     logger=logger,
                 )
-                for client_key, subscriber, callback_name in topic_targets
+                for subscriber, callback_name, host, port in topic_targets
             ]
 
     def publish(
@@ -463,7 +495,7 @@ class FlowGamesNode(TinyNode):
                 use latest-value coalescing.
         """
         self._reliable_topics = set(reliable_topics)
-        self._transport_targets: dict[str, list[tuple[str, str, str]]] = {}
+        self._transport_targets: dict[str, list[tuple[str, str, str, int]]] = {}
         self._transport_shutdown = False
         self.transport_logger = gg.get_logger(
             f"flowgames.transport.{name}",
@@ -475,43 +507,28 @@ class FlowGamesNode(TinyNode):
         self._transport = _TransportManager(
             node_name=name,
             targets=self._transport_targets,
-            clients=self.clients,
             reliable_topics=self._reliable_topics,
             logger=self.transport_logger,
         )
 
     def _setup_publishing(self) -> None:
-        """Give every topic/subscriber pair its own one-in-flight client."""
-        published_topics = self.network_config.get_publishers_for_node(
-            self.name
-        )
+        """Resolve subscriber addresses without opening outgoing connections."""
+        published_topics = self.network_config.get_publishers_for_node(self.name)
         for topic_name, subscriptions in published_topics.items():
-            self.topic_calls[topic_name] = []
-            self._transport_targets[topic_name] = []
-            for index, subscription in enumerate(subscriptions):
+            targets = []
+            for subscription in subscriptions:
                 subscriber = self.network_config.get_node_by_name(
                     subscription.actor
                 )
-                address = f"{subscriber.host}:{subscriber.port}"
-                client_key = (
-                    f"{address}|{topic_name}|{subscription.actor}|"
-                    f"{subscription.cb_name}|{index}"
-                )
-                self.clients[client_key] = portal.Client(
-                    address,
-                    name=f"{self.name} -> {subscription.actor} [{topic_name}]",
-                    maxinflight=1,
-                )
-                self.topic_calls[topic_name].append(
-                    (client_key, subscription.cb_name)
-                )
-                self._transport_targets[topic_name].append(
+                targets.append(
                     (
-                        client_key,
                         subscription.actor,
                         subscription.cb_name,
+                        subscriber.host,
+                        subscriber.port,
                     )
                 )
+            self._transport_targets[topic_name] = targets
 
     def publish(
         self, topic: str, message: Any

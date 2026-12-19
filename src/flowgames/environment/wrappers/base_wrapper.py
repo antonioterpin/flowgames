@@ -9,7 +9,6 @@ from typing import Any
 
 import numpy as np
 import portal
-from portal.client import Future
 
 from flowgames.environment.types import (
     FlowGamesAction,
@@ -523,7 +522,7 @@ class FlowGamesWrapperBase(ABC):
                 partial_deadline = None
             time.sleep(1.0 / self.obs_polling_freq)
 
-    def _rpc_result(self, future: Future, *, timeout: float) -> Any:
+    def _rpc_result(self, future: portal.Future, *, timeout: float) -> Any:
         """Extract the result from a Portal Future.
 
         Raises:

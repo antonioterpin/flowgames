@@ -26,6 +26,7 @@ from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 
 from experiments.shared.sine import SineSpec
+from flowgames.utils import POLLING_TIME_S
 
 __all__ = [
     "DEFAULT_DREAMER_CONFIGS",
@@ -39,18 +40,7 @@ __all__ = [
 # 25M-parameter model size from the fork's ``configs.yaml``.
 DEFAULT_DREAMER_CONFIGS: tuple[str, ...] = ("flowgames", "size25m")
 
-# Observation polling rate (Hz) for both agents. The env runs at 30 Hz, so
-# both PPO and Dreamer poll observations at the same rate. This is a rate, not
-# a period: ``1 / POLLING_TIME_S`` here would mean 100 kHz and spin the RPC
-# loop every 10 us for no fresher observations.
-#
-# 3x the 30 Hz publishers (the viewer's pull convention): a fresh sample
-# is noticed within a third of its period, so the step cadence tracks
-# the publisher rate instead of beating against a same-rate sleep.
-_OBS_POLLING_HZ: float = 90.0
-
-# The environment step rate: one step per fresh 30 Hz publisher sample,
-# whatever the polling rate above.
+# The environment steps once per fresh 30 Hz publisher sample.
 _ENV_STEP_HZ: float = 30.0
 
 
@@ -136,7 +126,7 @@ def _env_wrapper_config(
     return {
         "agent_id": agents.AGENT_0,
         "env_node_name": nodes.ENV,
-        "obs_polling_freq": _OBS_POLLING_HZ,
+        "obs_polling_freq": 1 / POLLING_TIME_S,
         "action_descriptions": {
             topics.MOTOR_ACTION: {
                 "type": "continuous",

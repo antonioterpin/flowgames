@@ -20,7 +20,7 @@ from __future__ import annotations
 import itertools
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import optuna
 
@@ -60,7 +60,7 @@ class GridXOptunaSolverConfig:
     outer_team: str
     inner_team: str
     n_inner_trials: int
-    inner_direction: str
+    inner_direction: Literal["maximize", "minimize"]
     artifacts_dir: Path
     seed: int | None = None
 

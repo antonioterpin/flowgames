@@ -47,10 +47,10 @@ def _network_with_env_publishing(
     nodes = {"env": TinyNodeDescription(port=5555, host="localhost")}
     for i, name in enumerate(extra_nodes):
         nodes[name] = TinyNodeDescription(port=5600 + i, host="localhost")
-    connections: dict[str, dict[str, list[TinySubscription]]] = {}
+    connections: dict[str, dict[str, tuple[TinySubscription, ...]]] = {}
     if topics:
         connections["env"] = {
-            topic: [TinySubscription(actor="nodeA", cb_name="on_cmd")]
+            topic: (TinySubscription(actor="nodeA", cb_name="on_cmd"),)
             for topic in topics
         }
     return TinyNetworkConfig(nodes=nodes, connections=connections)
@@ -589,7 +589,7 @@ def test_clock_topic_must_not_collide_with_subscribed_topic(
         },
         connections={
             "sensor": {
-                "camera": [TinySubscription(actor="env", cb_name="on_camera")],
+                "camera": (TinySubscription(actor="env", cb_name="on_camera"),),
             },
         },
     )
