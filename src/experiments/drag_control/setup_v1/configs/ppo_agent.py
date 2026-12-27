@@ -29,10 +29,10 @@ def build_ppo_agent_config(
     Args:
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); propellers are not commanded by the agent.
-        motor_speed_dim: Width of the published motor-speed array (the
-            motor node's motor count).
-        observations: The agent's optional observation topics (the flow
-            grid, the filtered torque).
+        motor_speed_dim: Number of controlled cylinders (the motor-speed
+            observation width).
+        observations: Selected observation topics (flow, torque, motor speed,
+            and previous action).
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         max_episodes: Number of episodes for the run.

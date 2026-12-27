@@ -75,7 +75,7 @@ def vision_overrides_from_config(
 
     Args:
         cfg: The run config.
-        observations: The agent's optional observation topics.
+        observations: The agent's selected observation topics.
 
     Returns:
         The vision-node edits.
@@ -229,12 +229,14 @@ def main(cfg: DictConfig) -> None:
         if Topics.MOTOR_SPEED in observations:
             motor_config = process_configs[Nodes.MOTORS]["config"]
             feedback_ids = (
-                motor_config.get("feedback_motor_ids") or motor_config["motor_ids"]
+                motor_config.get("feedback_motor_ids")
+                or motor_config["motor_ids"]
             )
             obs_filters[Topics.MOTOR_SPEED] = partial(
                 np.take,
                 indices=[
-                    feedback_ids.index(mid) for mid in cfg.cylinders.cylinder_ids
+                    feedback_ids.index(mid)
+                    for mid in cfg.cylinders.cylinder_ids
                 ],
             )
         agents_config: AgentsConfig = base_agents_config.update(

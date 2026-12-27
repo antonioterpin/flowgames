@@ -36,6 +36,7 @@ def build_process_configs(
         config: Resolved experiment settings.
         layout: Cylinder and propeller motor order and speed limits.
         output_dir: Run directory for model and learning logs.
+        observations: Selected observation topics.
         previous_action: Include the relay for previous-action observations.
 
     Returns:

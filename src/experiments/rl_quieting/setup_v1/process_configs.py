@@ -93,7 +93,7 @@ def build_process_configs(
         agent_type: The agent; one of :data:`SUPPORTED_AGENTS`.
         layout: Resolved motor layout (the agent's action dim and the
             motor-speed observation width).
-        observations: The agent's optional observation topics; the
+        observations: The agent's selected observation topics; the
             torque node only runs when the torque is one of them.
         estimator: The observation flow's estimator name.
         vision_overrides: Edits applied to the composed vision config.

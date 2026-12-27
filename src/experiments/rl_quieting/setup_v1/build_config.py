@@ -178,7 +178,7 @@ def build_viewer_config(
 
     Args:
         layout: Resolved motor layout whose motors each get a panel.
-        observations: The agent's optional observation topics.
+        observations: The agent's selected observation topics.
 
     Returns:
         The viewer config dict, ready to serve.

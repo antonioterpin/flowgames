@@ -93,7 +93,14 @@ def test_agent_action_size_is_cylinder_count(
         build_ppo_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_cylinders,
-            observations=frozenset({Topics.TORQUE_FILTERED, Topics.VISION_FLOW, Topics.MOTOR_SPEED, Topics.PREVIOUS_ACTION}),
+            observations=frozenset(
+                {
+                    Topics.TORQUE_FILTERED,
+                    Topics.VISION_FLOW,
+                    Topics.MOTOR_SPEED,
+                    Topics.PREVIOUS_ACTION,
+                }
+            ),
             flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,
@@ -104,7 +111,14 @@ def test_agent_action_size_is_cylinder_count(
         build_dreamer_agent_config(
             action_dim=layout.n_cylinders,
             motor_speed_dim=layout.n_cylinders,
-            observations=frozenset({Topics.TORQUE_FILTERED, Topics.VISION_FLOW, Topics.MOTOR_SPEED, Topics.PREVIOUS_ACTION}),
+            observations=frozenset(
+                {
+                    Topics.TORQUE_FILTERED,
+                    Topics.VISION_FLOW,
+                    Topics.MOTOR_SPEED,
+                    Topics.PREVIOUS_ACTION,
+                }
+            ),
             flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,

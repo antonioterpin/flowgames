@@ -27,8 +27,9 @@ def build_dreamer_agent_config(
 
     Args:
         action_dim: Agent action dimension (the cylinder count).
-        motor_speed_dim: Width of the published motor-speed array.
-        observations: The agent's optional observation topics.
+        motor_speed_dim: Width of the agent's motor-speed observation
+            (all published motors).
+        observations: The agent's selected observation topics.
         flow_shape: Shape of the observation flow grid.
         max_episodes: Number of episodes for the run.
         max_steps_per_episode: Number of steps per episode.

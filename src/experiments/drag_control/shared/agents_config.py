@@ -92,7 +92,7 @@ def make_setup_obs_specs_builder(
         """Observation dictionaries for the single agent.
 
         Args:
-            observations: The agent's optional observation topics.
+            observations: The agent's selected observation topics.
 
         Returns:
             Mapping from the single agent id to its observation dictionaries.
@@ -118,7 +118,7 @@ class AgentsConfigBuilder(Protocol):
         """Build the setup's :class:`AgentsConfig`.
 
         Args:
-            observations: The agent's optional observation topics.
+            observations: The agent's selected observation topics.
             viewer_obs_spec: Observation spec of the viewer agent, if any.
             viewer_reward_key: The viewer's reward key, if any.
 
@@ -151,7 +151,7 @@ def make_setup_agents_config_builder(
         """Build :class:`AgentsConfig` for the agent's observations.
 
         Args:
-            observations: The agent's optional observation topics.
+            observations: The agent's selected observation topics.
             viewer_obs_spec: Observation spec of the viewer agent, or
                 ``None`` when the run has no viewer.
             viewer_reward_key: The viewer's key into the run's reward

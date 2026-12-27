@@ -1,9 +1,8 @@
 # Dreamer agent
 type: dreamer
 max_episodes: 10
-# Optional observations beside the motor speeds and previous action:
-# `flow` (the vision.flow grid the estimator publishes) and `torque`
-# (the filtered torque; launches the torque sensor node).
+# Selected observations: flow, torque, motor_speed, previous_action.
+# Selecting torque launches the torque sensor node.
 observations: [flow, motor_speed, previous_action]
 # The flow estimator, whose vision.flow grid feeds both the observation and
 # the reward (a variant under shared/configs/flow_estimators or the shared

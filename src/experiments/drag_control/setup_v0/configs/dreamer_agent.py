@@ -31,8 +31,8 @@ def build_dreamer_agent_config(
     """Build Dreamer agent config for the single-cylinder v0 setup.
 
     Args:
-        observations: The agent's optional observation topics (the flow
-            grid, the filtered torque).
+        observations: Selected observation topics (flow, torque, motor speed,
+            and previous action).
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         max_episodes: Maximum number of episodes for the run.

@@ -92,7 +92,7 @@ def reward_spec_from_config(cfg: DictConfig) -> FlowRewardSpec:
 
 
 def observations_from_config(cfg: DictConfig) -> frozenset[str]:
-    """The agent's optional observation topics from ``agent.observations``.
+    """The agent's selected observation topics from ``agent.observations``.
 
     Args:
         cfg: The run config.

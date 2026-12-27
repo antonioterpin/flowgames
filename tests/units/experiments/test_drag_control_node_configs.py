@@ -412,7 +412,9 @@ def test_v0_process_configs_resolve_devices_through_the_loader() -> None:
     """Device configs are loaded dicts and the obs follow the vision keys."""
     configs = build_process_configs_v0(
         agent_type="ppo",
-        observations=frozenset({"torque.filtered", "vision.flow", "cylinder.speed"}),
+        observations=frozenset(
+            {"torque.filtered", "vision.flow", "cylinder.speed"}
+        ),
         estimator="dis_jax",
         vision_overrides={"flow_height": 8, "flow_width": 12},
         max_episodes=1,

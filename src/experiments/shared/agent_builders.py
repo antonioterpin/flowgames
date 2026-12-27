@@ -9,10 +9,9 @@ shape; they differ only in:
   cylinders (setup v0 always has 1 cylinder, v1 has 1-N cylinders). Only
   cylinders are commanded by the agent; propellers hold their reset
   baseline,
-- the motor-speed observation width, which follows the motor node:
-  v0's Maxon node publishes its one motor, v1's unified MyActuator node
-  publishes one entry per motor on the bus, and
-- the optional observations (the flow grid, the filtered torque).
+- the motor-speed observation width (controlled cylinders in drag control,
+  all published motor speeds in rl_quieting), and
+- the selected observations (flow, torque, motor speed, previous action).
 
 Call sites pass their setup-specific enums and the resolved dimensions;
 the builders return the dict the downstream agent process consumes. The
@@ -60,11 +59,9 @@ def _obs_shapes(
             and ``VISION_FLOW`` topic-name constants.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count), i.e. the previous-action dimension.
-        motor_speed_dim: Width of the published motor-speed array (the
-            motor node's motor count).
-        observations: The optional observation topics the agent
-            sees, any of ``topics.VISION_FLOW`` and
-            ``topics.TORQUE_FILTERED``.
+        motor_speed_dim: Width of the agent's motor-speed observation.
+        observations: Selected observation topics: flow, torque, motor speed,
+            and previous action.
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
 
@@ -112,10 +109,9 @@ def _env_wrapper_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count).
-        motor_speed_dim: Width of the published motor-speed array.
-        observations: The optional observation topics the agent
-            sees, any of ``topics.VISION_FLOW`` and
-            ``topics.TORQUE_FILTERED``.
+        motor_speed_dim: Width of the agent's motor-speed observation.
+        observations: Selected observation topics: flow, torque, motor speed,
+            and previous action.
         flow_shape: Shape of the published flow grid.
 
     Returns:
@@ -173,11 +169,9 @@ def build_ppo_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); the propellers are never commanded by the agent.
-        motor_speed_dim: Width of the published motor-speed array (the
-            motor node's motor count).
-        observations: The optional observation topics the agent
-            sees, any of ``topics.VISION_FLOW`` and
-            ``topics.TORQUE_FILTERED``.
+        motor_speed_dim: Width of the agent's motor-speed observation.
+        observations: Selected observation topics: flow, torque, motor speed,
+            and previous action.
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         max_episodes: Number of training episodes; with
@@ -247,10 +241,9 @@ def build_sac_config(
         nodes: Setup-specific ``Nodes`` class supplying the env node name.
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the commanded cylinder count).
-        motor_speed_dim: Width of the published motor-speed array.
-        observations: The optional observation topics the agent
-            sees, any of ``topics.VISION_FLOW`` and
-            ``topics.TORQUE_FILTERED``.
+        motor_speed_dim: Width of the agent's motor-speed observation.
+        observations: Selected observation topics: flow, torque, motor speed,
+            and previous action.
         flow_shape: Shape of the published flow grid.
         max_episodes: Number of training episodes.
         max_steps_per_episode: Number of steps per episode.
@@ -318,10 +311,9 @@ def build_oracle_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); every cylinder gets the same sine.
-        motor_speed_dim: Width of the published motor-speed array.
-        observations: The optional observation topics the agent
-            sees, any of ``topics.VISION_FLOW`` and
-            ``topics.TORQUE_FILTERED``.
+        motor_speed_dim: Width of the agent's motor-speed observation.
+        observations: Selected observation topics: flow, torque, motor speed,
+            and previous action.
         flow_shape: Shape of the published flow grid.
         sine: The validated sine (``|amp| + |bias| <= 1``).
 
@@ -381,11 +373,9 @@ def build_dreamer_config(
         agents: Setup-specific ``Agents`` class supplying the agent id.
         action_dim: Agent action dimension (the agent-commanded cylinder
             count); the propellers are never commanded by the agent.
-        motor_speed_dim: Width of the published motor-speed array (the
-            motor node's motor count).
-        observations: The optional observation topics the agent
-            sees, any of ``topics.VISION_FLOW`` and
-            ``topics.TORQUE_FILTERED``.
+        motor_speed_dim: Width of the agent's motor-speed observation.
+        observations: Selected observation topics: flow, torque, motor speed,
+            and previous action.
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         max_episodes: Number of training episodes; with

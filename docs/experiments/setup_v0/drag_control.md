@@ -23,10 +23,10 @@ is set in its hardware config.
 ## Control
 
 - **Agent**: one of `ppo`, `sac`, or `dreamer`, selected via `agent=<name>`.
-- **Observation**: motor speed + previous action, plus the optional
-  ones `agent.observations` lists: `torque` (the filtered torque, also
-  the reward signal) and `flow` (the flow field from the camera / flow
-  estimator). The selected agent preset supplies the starting observation set.
+- **Observation**: `agent.observations` selects `torque` (the filtered
+  torque, also the reward signal), `flow` (the flow field from the camera /
+  flow estimator), `motor_speed` (cylinder speed), and `previous_action`.
+  All agent presets default to `[torque, motor_speed, previous_action]`.
 - **Action**: normalized cylinder command in `[-1, 1]`, scaled by
   `max_actuation_speed` (RPM) from `shared/configs/maxon.yaml`.
 - **Reward**: drag-based, sign flipped by `mode`:
@@ -103,7 +103,8 @@ Outputs:
 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python -m \
-    experiments.drag_control.setup_v0.run agent=ppo
+    experiments.drag_control.setup_v0.run agent=ppo \
+    'agent.observations=[torque,flow,motor_speed,previous_action]'
 ```
 
 ### Dreamer without flow field

@@ -53,8 +53,8 @@ def build_single_agent_obs_specs(
         topics: Setup-specific ``Topics`` class with attributes
             ``TORQUE_FILTERED``, ``MOTOR_SPEED``, ``PREVIOUS_ACTION``,
             and ``VISION_FLOW``.
-        observations: The optional observation topics, any of
-            ``topics.VISION_FLOW`` and ``topics.TORQUE_FILTERED``.
+        observations: Selected observation topics (flow, torque, motor speed,
+            and previous action).
 
     Returns:
         Mapping from the single agent id to its observation dictionaries.
@@ -97,7 +97,7 @@ def build_single_agent_config(
     Args:
         topics: Setup-specific ``Topics`` class with the agent's topic
             names (see :func:`build_single_agent_obs_specs`).
-        observations: The agent's optional observation topics (see
+        observations: The agent's selected observation topics (see
             :func:`build_single_agent_obs_specs`).
         reward_spec: Optional measurement topics required by the reward.
         viewer_obs_spec: Observation spec of the viewer agent, or

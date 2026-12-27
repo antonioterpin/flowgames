@@ -1,9 +1,8 @@
 """Agents config for rl_quieting (setup_v1).
 
 The shared single agent (:mod:`experiments.shared.agents_config`): it
-observes the motor speeds, its previous action and its optional
-observations (the flow grid, the filtered torque), and is scored by the
-image-based flow reward.
+observes the selected topics and is scored by the image-based flow
+reward.
 """
 
 from __future__ import annotations
@@ -30,7 +29,7 @@ def build_agents_config(
     """Build the :class:`AgentsConfig` for the single rl_quieting agent.
 
     Args:
-        observations: The agent's optional observation topics.
+        observations: The agent's selected observation topics.
         reward_fn: The agent's key into the run's reward registry.
         viewer_obs_spec: The viewer agent's observation spec, or ``None``
             when the run has no viewer.
