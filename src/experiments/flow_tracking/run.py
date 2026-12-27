@@ -44,6 +44,13 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
     """
     task = FlowTrackingTask.from_config(config)
     previous_action = "previous_action" in task.observations
+    observations = []
+    if task.observation_parts:
+        observations.append(Topics.VISION_FLOW)
+    if "motor_speeds" in task.observations:
+        observations.append(Topics.MOTOR_SPEED)
+    if previous_action:
+        observations.append(Topics.PREVIOUS_ACTION)
     layout = build_motor_layout(
         prop_ids=list(config["propellers"]["prop_ids"]),
         prop_speeds_rpm=list(config["propellers"]["prop_speeds_rpm"]),
@@ -54,7 +61,11 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
         f"dreamer_flow_{main_process_timestamp('%Y%m%d_%H%M%S')}"
     )
     processes = build_process_configs(
-        config, layout, output_dir=output_dir, previous_action=previous_action
+        config,
+        layout,
+        output_dir=output_dir,
+        observations=observations,
+        previous_action=previous_action,
     )
     registry, rewards, viewer_obs, viewer_reward = maybe_add_viewer(
         (
@@ -68,7 +79,8 @@ def build_run(config: Mapping[str, Any], *, output_dir: str) -> dict[str, Any]:
     )
     agents = build_single_agent_config(
         topics=Topics,
-        observations=[Topics.VISION_FLOW],
+        observations=observations,
+        reward_spec=[Topics.VISION_FLOW_REFERENCE],
         viewer_obs_spec=viewer_obs,
         viewer_reward_key=viewer_reward,
     )

@@ -1,11 +1,8 @@
 """Agents config for a single cylinder-commanding agent.
 
 drag_control and rl_quieting both run one agent (:data:`Agents.AGENT_0`)
-with the same env/agent bridge wiring: it always observes the motor
-speeds and its previous action, plus the optional observations a run
-selects (the flow grid, the filtered torque). The only setup-specific
-piece is the ``Topics`` class supplying the topic names, passed into
-:func:`build_single_agent_config`.
+with the same env/agent bridge wiring. Each run selects its observation
+topics through :func:`build_single_agent_config`.
 """
 
 from __future__ import annotations
@@ -47,12 +44,10 @@ def build_single_agent_obs_specs(
     *,
     topics: Any,
     observations: Collection[str],
-    include_default_feedback: bool = True,
 ) -> dict[str, ObservationSpec]:
     """Build the observation dictionaries for the single agent.
 
-    Include the selected topics, plus motor feedback and previous action
-    when requested by ``include_default_feedback``.
+    Include exactly the selected topics.
 
     Args:
         topics: Setup-specific ``Topics`` class with attributes
@@ -68,16 +63,16 @@ def build_single_agent_obs_specs(
         ValueError: If an observation is not one the agent can be sent.
     """
     available = [
-        topics.VISION_FLOW, topics.TORQUE_FILTERED,
-        topics.MOTOR_SPEED, topics.PREVIOUS_ACTION,
+        topics.VISION_FLOW,
+        topics.TORQUE_FILTERED,
+        topics.MOTOR_SPEED,
+        topics.PREVIOUS_ACTION,
     ]
     selected = set(observations)
-    if include_default_feedback:
-        selected.update((topics.MOTOR_SPEED, topics.PREVIOUS_ACTION))
     unknown = sorted(selected - set(available))
     if unknown:
         raise ValueError(
-            f"Unknown optional observations {unknown}; expected a subset "
+            f"Unknown observations {unknown}; expected a subset "
             f"of {sorted(available)}."
         )
     return {
@@ -93,7 +88,6 @@ def build_single_agent_config(
     *,
     topics: Any,
     observations: Collection[str],
-    include_default_feedback: bool = True,
     reward_spec: list[str] | None = None,
     viewer_obs_spec: ObservationSpec | None = None,
     viewer_reward_key: str | None = None,
@@ -130,7 +124,6 @@ def build_single_agent_config(
     obs_specs = build_single_agent_obs_specs(
         topics=topics,
         observations=observations,
-        include_default_feedback=include_default_feedback,
     )
     viewer_ids: set[str] = set()
     if viewer_obs_spec is not None and viewer_reward_key is not None:

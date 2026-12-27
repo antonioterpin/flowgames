@@ -221,5 +221,7 @@ def test_oracle_yaml_composes_with_the_documented_overrides(
         float(cfg.agent.sine.freq_hz) == 1.0
     ), "The documented sine overrides must land without a + prefix."
     assert list(cfg.agent.observations) == [
-        "torque"
-    ], "The oracle observes the torque and no flow by default."
+        "torque",
+        "motor_speed",
+        "previous_action",
+    ], "The oracle observes torque and cylinder feedback by default."

@@ -50,7 +50,6 @@ def _obs_shapes(
     action_dim: int,
     motor_speed_dim: int,
     observations: Collection[str],
-    include_default_feedback: bool = True,
     flow_shape: tuple[int, int, int],
 ) -> dict[str, tuple[int, ...]]:
     """Build the observation-shape map for the agent.
@@ -82,15 +81,15 @@ def _obs_shapes(
         topics.PREVIOUS_ACTION: (action_dim,),
     }
     selected = set(observations)
-    if include_default_feedback:
-        selected.update((topics.MOTOR_SPEED, topics.PREVIOUS_ACTION))
     unknown = sorted(selected - set(available))
     if unknown:
         raise ValueError(
-            f"Unknown optional observations {unknown}; expected a subset "
+            f"Unknown observations {unknown}; expected a subset "
             f"of {sorted(available)}."
         )
-    return {topic: shape for topic, shape in available.items() if topic in selected}
+    return {
+        topic: shape for topic, shape in available.items() if topic in selected
+    }
 
 
 def _env_wrapper_config(
@@ -101,7 +100,6 @@ def _env_wrapper_config(
     action_dim: int,
     motor_speed_dim: int,
     observations: Collection[str],
-    include_default_feedback: bool = True,
     flow_shape: tuple[int, int, int],
 ) -> dict[str, Any]:
     """Build the env-wrapper config block shared by both agent builders.
@@ -138,7 +136,6 @@ def _env_wrapper_config(
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
             observations=observations,
-            include_default_feedback=include_default_feedback,
             flow_shape=flow_shape,
         ),
     }
@@ -152,7 +149,6 @@ def build_ppo_config(
     action_dim: int,
     motor_speed_dim: int,
     observations: Collection[str],
-    include_default_feedback: bool = True,
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -205,7 +201,6 @@ def build_ppo_config(
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
             observations=observations,
-            include_default_feedback=include_default_feedback,
             flow_shape=flow_shape,
         ),
         "total_timesteps": max_episodes * max_steps_per_episode,
@@ -226,7 +221,6 @@ def build_sac_config(
     action_dim: int,
     motor_speed_dim: int,
     observations: Collection[str],
-    include_default_feedback: bool = True,
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -283,7 +277,6 @@ def build_sac_config(
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
             observations=observations,
-            include_default_feedback=include_default_feedback,
             flow_shape=flow_shape,
         ),
         "total_timesteps": max_episodes * max_steps_per_episode,
@@ -307,7 +300,6 @@ def build_oracle_config(
     action_dim: int,
     motor_speed_dim: int,
     observations: Collection[str],
-    include_default_feedback: bool = True,
     flow_shape: tuple[int, int, int],
     sine: SineSpec,
 ) -> dict[str, Any]:
@@ -344,7 +336,6 @@ def build_oracle_config(
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
             observations=observations,
-            include_default_feedback=include_default_feedback,
             flow_shape=flow_shape,
         ),
         "sine": {
@@ -366,7 +357,6 @@ def build_dreamer_config(
     action_dim: int,
     motor_speed_dim: int,
     observations: Collection[str],
-    include_default_feedback: bool = True,
     flow_shape: tuple[int, int, int],
     max_episodes: int,
     max_steps_per_episode: int,
@@ -426,7 +416,6 @@ def build_dreamer_config(
             action_dim=action_dim,
             motor_speed_dim=motor_speed_dim,
             observations=observations,
-            include_default_feedback=include_default_feedback,
             flow_shape=flow_shape,
         ),
         "total_timesteps": total_timesteps,

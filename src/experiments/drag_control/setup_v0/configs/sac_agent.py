@@ -30,7 +30,6 @@ def build_sac_agent_config(
         action_dim=1,
         motor_speed_dim=1,
         observations=observations,
-        include_default_feedback=False,
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

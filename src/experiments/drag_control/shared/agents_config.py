@@ -1,9 +1,8 @@
 """drag_control's view of the shared single-agent config.
 
 Both setups run the single agent of :mod:`experiments.shared.agents_config`;
-``agent.observations`` names its optional observations (``torque``, the
-filtered torque that is also the reward signal, and ``flow``, the flow
-grid), mapped to topics by :func:`drag_control_observations`. Each setup
+``agent.observations`` names the observations mapped to topics by
+:func:`drag_control_observations`. Each setup
 binds its own ``Topics``
 through :func:`make_setup_agents_config_builder` /
 :func:`make_setup_obs_specs_builder`.
@@ -49,8 +48,8 @@ def drag_control_observations(
 
     Args:
         topics: Setup-specific ``Topics`` class.
-        names: Observation names: ``torque`` (the filtered torque) and/or
-            ``flow`` (the optical flow grid).
+        names: Observation names selected from torque, flow, motor_speed,
+            and previous_action.
 
     Returns:
         The named observation topics.
@@ -101,7 +100,6 @@ def make_setup_obs_specs_builder(
         return build_single_agent_obs_specs(
             topics=topics,
             observations=observations,
-            include_default_feedback=False,
         )
 
     return build_obs_specs
@@ -167,7 +165,6 @@ def make_setup_agents_config_builder(
         return build_single_agent_config(
             topics=topics,
             observations=observations,
-            include_default_feedback=False,
             reward_spec=[topics.TORQUE_FILTERED],
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,

@@ -122,10 +122,10 @@ def test_dreamer_run_wires_the_flow_reward() -> None:
 
 
 def test_flow_only_observation_omits_torque() -> None:
-    """Without torque the agent sees flow, motor speeds, previous action."""
+    """Without torque the agent sees the selected flow and feedback."""
     run = _run(
         "agent=dreamer",
-        "agent.observations=[flow]",
+        "agent.observations=[flow,motor_speed,previous_action]",
         "vision.flow_height=16",
         "vision.flow_width=16",
         "reward.quantity=magnitude",
@@ -172,12 +172,10 @@ def test_torque_observation_adds_the_torque_node() -> None:
 
 
 def test_observations_select_exactly_the_optional_topics() -> None:
-    """The observation list alone decides the optional observations."""
+    """The observation list alone decides the observations."""
     run = _run("agent.observations=[torque]")
     assert _obs(run) == [
         Topics.TORQUE_FILTERED,
-        Topics.MOTOR_SPEED,
-        Topics.PREVIOUS_ACTION,
     ], "Torque without flow must drop the flow observation"
     assert (
         Nodes.VISION in run["process_configs"]
