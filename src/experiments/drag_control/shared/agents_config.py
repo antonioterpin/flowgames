@@ -39,14 +39,13 @@ __all__ = [
     "drag_control_observations",
     "make_setup_agents_config_builder",
     "make_setup_obs_specs_builder",
-    "select_feedback_observations",
 ]
 
 
 def drag_control_observations(
     *, topics: Any, names: Iterable[str]
 ) -> frozenset[str]:
-    """The optional observation topics named by ``agent.observations``.
+    """The observation topics named by ``agent.observations``.
 
     Args:
         topics: Setup-specific ``Topics`` class.
@@ -59,7 +58,12 @@ def drag_control_observations(
     Raises:
         ValueError: If a name is not an observation the agent can be sent.
     """
-    by_name = {"flow": topics.VISION_FLOW, "torque": topics.TORQUE_FILTERED}
+    by_name = {
+        "flow": topics.VISION_FLOW,
+        "torque": topics.TORQUE_FILTERED,
+        "motor_speed": topics.MOTOR_SPEED,
+        "previous_action": topics.PREVIOUS_ACTION,
+    }
     names = [str(name) for name in names]
     unknown = sorted(set(names) - set(by_name))
     if unknown:
@@ -68,44 +72,6 @@ def drag_control_observations(
             f"{sorted(by_name)}."
         )
     return frozenset(by_name[name] for name in names)
-
-
-def select_feedback_observations(
-    *,
-    topics: Any,
-    names: Collection[str],
-    agents_config: AgentsConfig,
-    process_configs: dict[str, dict[str, Any]],
-) -> AgentsConfig:
-    """Select feedback topics in both the environment and agent wrapper."""
-    by_name = {
-        "motor_speed": topics.MOTOR_SPEED,
-        "previous_action": topics.PREVIOUS_ACTION,
-    }
-    unknown = sorted(set(names) - by_name.keys())
-    if unknown:
-        raise ValueError(f"Unknown feedback_observations: {unknown}")
-    excluded = {topic for name, topic in by_name.items() if name not in names}
-    if not excluded:
-        return agents_config
-    agent = agents_config.agents[Agents.AGENT_0]
-    shapes = process_configs[Agents.AGENT_0]["config"]["env_wrapper_config"][
-        "obs_shapes"
-    ]
-    for topic in excluded:
-        shapes.pop(topic, None)
-    return agents_config.update(
-        agents={
-            **agents_config.agents,
-            Agents.AGENT_0: agent.update(
-                obs_spec=[
-                    entry
-                    for entry in agent.obs_spec
-                    if entry["topic"] not in excluded
-                ]
-            ),
-        }
-    )
 
 
 def make_setup_obs_specs_builder(
@@ -135,6 +101,7 @@ def make_setup_obs_specs_builder(
         return build_single_agent_obs_specs(
             topics=topics,
             observations=observations,
+            include_default_feedback=False,
         )
 
     return build_obs_specs
@@ -200,6 +167,7 @@ def make_setup_agents_config_builder(
         return build_single_agent_config(
             topics=topics,
             observations=observations,
+            include_default_feedback=False,
             reward_spec=[topics.TORQUE_FILTERED],
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,

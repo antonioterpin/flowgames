@@ -47,11 +47,12 @@ def build_single_agent_obs_specs(
     *,
     topics: Any,
     observations: Collection[str],
+    include_default_feedback: bool = True,
 ) -> dict[str, ObservationSpec]:
     """Build the observation dictionaries for the single agent.
 
-    The agent always observes the motor speeds and its previous action;
-    ``observations`` adds the optional ones, flow first, then torque.
+    Include the selected topics, plus motor feedback and previous action
+    when requested by ``include_default_feedback``.
 
     Args:
         topics: Setup-specific ``Topics`` class with attributes
@@ -66,18 +67,24 @@ def build_single_agent_obs_specs(
     Raises:
         ValueError: If an observation is not one the agent can be sent.
     """
-    optional = [topics.VISION_FLOW, topics.TORQUE_FILTERED]
-    unknown = sorted(set(observations) - set(optional))
+    available = [
+        topics.VISION_FLOW, topics.TORQUE_FILTERED,
+        topics.MOTOR_SPEED, topics.PREVIOUS_ACTION,
+    ]
+    selected = set(observations)
+    if include_default_feedback:
+        selected.update((topics.MOTOR_SPEED, topics.PREVIOUS_ACTION))
+    unknown = sorted(selected - set(available))
     if unknown:
         raise ValueError(
             f"Unknown optional observations {unknown}; expected a subset "
-            f"of {sorted(optional)}."
+            f"of {sorted(available)}."
         )
-    obs: list[str] = [topic for topic in optional if topic in observations]
     return {
         Agents.AGENT_0: [
             {"topic": topic, "include_age": False}
-            for topic in [*obs, topics.MOTOR_SPEED, topics.PREVIOUS_ACTION]
+            for topic in available
+            if topic in selected
         ]
     }
 
@@ -86,6 +93,7 @@ def build_single_agent_config(
     *,
     topics: Any,
     observations: Collection[str],
+    include_default_feedback: bool = True,
     reward_spec: list[str] | None = None,
     viewer_obs_spec: ObservationSpec | None = None,
     viewer_reward_key: str | None = None,
@@ -120,7 +128,9 @@ def build_single_agent_config(
         )
     game: dict[str, str] = dict(GAME)
     obs_specs = build_single_agent_obs_specs(
-        topics=topics, observations=observations
+        topics=topics,
+        observations=observations,
+        include_default_feedback=include_default_feedback,
     )
     viewer_ids: set[str] = set()
     if viewer_obs_spec is not None and viewer_reward_key is not None:

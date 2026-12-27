@@ -3,10 +3,7 @@ type: ppo
 max_episodes: 60
 train_epochs_per_episode: 10
 train_batch_size: 64
-# Optional observations beside the motor speeds and previous action:
-# `torque` (the filtered torque, also the reward signal) and `flow` (the
-# vision.flow grid of agent.estimator; launches the vision node).
-observations: [torque, flow]
+observations: [torque, motor_speed, previous_action]
 estimator: dis_jax
 # Optional saved model to evaluate or resume from (absolute path).
 load_model: null

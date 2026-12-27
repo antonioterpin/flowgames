@@ -54,6 +54,7 @@ def build_ppo_agent_config(
         action_dim=_ACTION_DIM,
         motor_speed_dim=_MOTOR_SPEED_DIM,
         observations=observations,
+        include_default_feedback=False,
         flow_shape=flow_shape,
         max_episodes=max_episodes,
         max_steps_per_episode=max_steps_per_episode,

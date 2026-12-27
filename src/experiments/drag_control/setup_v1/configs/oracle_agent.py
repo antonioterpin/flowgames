@@ -42,6 +42,7 @@ def build_oracle_agent_config(
         action_dim=action_dim,
         motor_speed_dim=motor_speed_dim,
         observations=observations,
+        include_default_feedback=False,
         flow_shape=flow_shape,
         sine=sine,
     )
