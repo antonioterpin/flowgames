@@ -11,6 +11,8 @@ defaults:
 # Reward mode: drag_reduction | drag_increase
 mode: drag_reduction
 
+feedback_observations: [motor_speed, previous_action]
+
 # Serve the browser viewer for this run (see configs/viewer.yaml for the
 # port and the panels).
 viewer: false
