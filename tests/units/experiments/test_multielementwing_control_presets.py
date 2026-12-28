@@ -417,8 +417,7 @@ def test_sensor_free_wing_policies_keep_reward_windows(
         "reward.elements=[2]",
         "reward.average_readings=1",
         "reward.window_readings=2",
-        "agent.add_observations=[episode_time]",
-        "agent.remove_observations=[pose,forces]",
+        "agent.observations=[episode_time]",
     )
     state = FlowGamesEnvironmentState(agents={Agents.AGENT_0: AgentState()})
     reward = run["reward_fns"][mode]

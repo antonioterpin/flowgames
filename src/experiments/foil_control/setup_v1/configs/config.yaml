@@ -21,7 +21,7 @@ obs_polling_freq: 90.0
 # Optional overrides to the shared device configs, e.g. +foil.wall_limit_mm.
 foil: {}
 load_cell: {}
-# Used when flow is added to the observation set.
+# Used when flow is selected.
 vision:
   publish:
     image: false

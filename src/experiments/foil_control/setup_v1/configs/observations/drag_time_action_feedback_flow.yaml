@@ -1,4 +1,3 @@
 # @package _global_
 agent:
-  add_observations: [drag, episode_time, previous_action, flow]
-  remove_observations: [forces]
+  observations: [joint_angles, drag, episode_time, previous_action, flow]

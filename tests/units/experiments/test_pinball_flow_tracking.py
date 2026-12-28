@@ -14,7 +14,6 @@ from omegaconf.errors import MissingMandatoryValue
 
 from experiments.flow_tracking import run
 from experiments.flow_tracking.task import (
-    DEFAULT_OBSERVATIONS,
     OBSERVATION_PARTS,
     FlowTrackingTask,
 )
@@ -47,9 +46,7 @@ def test_targets_switch_after_thirty_seconds(elapsed, index):
 
 def test_observation_packs_scaled_fields_time_and_reward():
     """Both fields share the fixed scale; time and reward follow them."""
-    task = FlowTrackingTask(
-        observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
-    )
+    task = FlowTrackingTask()
     flow = np.zeros((16, 16, 2), np.float32)
     obs = task.observation(packet(flow, elapsed=30))
     assert obs.ndim == 1, "The packed observation is a flat vector."
@@ -78,9 +75,7 @@ def test_invalid_packet_is_rejected():
 
 def test_dreamer_splits_packet_into_images_and_vectors(monkeypatch):
     """Target and flow reach Dreamer's image encoder; the rest are vectors."""
-    parts = FlowTrackingTask(
-        observations=(*DEFAULT_OBSERVATIONS, "tracking_reward")
-    ).observation_parts
+    parts = FlowTrackingTask().observation_parts
     size = sum(int(np.prod(shape)) for shape in parts.values())
 
     class PacketEnv(gym.Env):
@@ -249,12 +244,16 @@ def test_entrypoint_runs_standalone_without_torque(
         "size": 3,
     }, "Actions stay continuous per cylinder."
     assert wrapper["obs_shapes"] == {
-        "vision.flow_reference": (1025,),
-    }, "Only the tracking packet is observed by default."
+        "vision.flow_reference": (1026,),
+        "motors.speed": (3,),
+        "agent.previous_action": (3,),
+    }, "The published inputs are observed by default."
     agent = captured["agents_config"].agents["agent0"]
-    assert agent.obs_spec == [
-        {"topic": "vision.flow_reference", "include_age": False},
-    ], "The packet replaces the raw flow observation."
+    assert set(agent.obs_topics) == {
+        "vision.flow_reference",
+        "motors.speed",
+        "agent.previous_action",
+    }, "The packet replaces raw flow and retains motor feedback."
     np.testing.assert_array_equal(
         agent.obs_filters["motors.speed"]([1, 2, 3, 4, 5]), [1, 2, 3]
     )
@@ -381,11 +380,9 @@ def test_standalone_checkpoint_option_is_required(monkeypatch):
     launch.assert_not_called()
 
 
-def test_optional_observations_connect_policy_topics_and_action_relay(tmp_path):
-    """Route optional observations to the policy and relay."""
-    config = tracking_config(
-        "agent.add_observations=[tracking_reward,motor_speeds,previous_action]"
-    )
+def test_default_observations_connect_policy_topics_and_action_relay(tmp_path):
+    """Route the published observations to the policy and relay."""
+    config = tracking_config()
     built = run.build_run(config, output_dir=str(tmp_path))
     agent = built["agents_config"].agents["agent0"]
     wrapper = built["process_configs"]["agent0"]["config"]["env_wrapper_config"]
@@ -412,8 +409,7 @@ def test_optional_observations_connect_policy_topics_and_action_relay(tmp_path):
 def test_removing_vision_from_policy_preserves_viewer_and_reward(tmp_path):
     """The viewer and reward keep receiving vision when the policy omits it."""
     config = tracking_config(
-        "agent.add_observations=[motor_speeds]",
-        "agent.remove_observations=[target_flow,flow,episode_time]",
+        "agent.observations=[motor_speeds]",
         "viewer=true",
     )
     built = run.build_run(config, output_dir=str(tmp_path))
@@ -437,7 +433,7 @@ def test_removing_vision_from_policy_preserves_viewer_and_reward(tmp_path):
 def test_selected_observations_can_be_masked(tmp_path):
     """Mask packed flow and motor feedback without changing reward."""
     config = tracking_config(
-        "agent.add_observations=[motor_speeds]",
+        "agent.observations=[target_flow,flow,episode_time,motor_speeds]",
         "agent.zero_observations=[flow,motor_speeds]",
     )
     built = run.build_run(config, output_dir=str(tmp_path))

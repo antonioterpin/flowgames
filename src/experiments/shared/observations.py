@@ -16,19 +16,15 @@ def resolve_observation_names(
     available: Sequence[str],
     defaults: Sequence[str],
 ) -> tuple[tuple[str, ...], frozenset[str]]:
-    """Validate additions, removals and masks without changing rewards."""
-    if "observations" in agent:
-        raise ValueError(
-            "Use agent.add_observations and agent.remove_observations "
-            "instead of agent.observations."
-        )
+    """Validate selected observations and masks without changing rewards."""
+    selection = agent.get("observations")
+    if selection is None:
+        selection = defaults
     changes = []
-    for field in (
-        "add_observations",
-        "remove_observations",
-        "zero_observations",
+    for field, values in (
+        ("observations", selection),
+        ("zero_observations", agent.get("zero_observations", [])),
     ):
-        values = agent.get(field, [])
         if not isinstance(values, (list, tuple)) or any(
             not isinstance(name, str) or name not in available
             for name in values
@@ -37,15 +33,15 @@ def resolve_observation_names(
                 f"agent.{field} must be a list drawn from {list(available)}."
             )
         changes.append(set(values))
-    add, remove, zero = changes
-    if add & remove:
-        raise ValueError("Cannot add and remove the same observation.")
-    selected = (set(defaults) | add) - remove
+    selected, zero = changes
     if not selected:
         raise ValueError("Keep at least one observation, such as episode_time.")
     if not zero <= selected:
         raise ValueError("Only selected observations can be zeroed.")
-    if (add or remove or zero) and agent["type"] not in {"ppo", "dreamer"}:
+    if (selected != set(defaults) or zero) and agent["type"] not in {
+        "ppo",
+        "dreamer",
+    }:
         raise ValueError(
             "Observation changes are supported by PPO and Dreamer."
         )

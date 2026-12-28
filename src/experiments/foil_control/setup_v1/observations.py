@@ -1,4 +1,4 @@
-"""Independent additions, removals and masking of foil policy inputs."""
+"""Selection and masking of foil policy inputs."""
 
 from __future__ import annotations
 
@@ -105,7 +105,7 @@ class FoilObservations:
 def resolve_observations(
     agent: Mapping[str, Any], horizon: int, *, mean_lift_to_drag: bool = False
 ) -> FoilObservations:
-    """Apply explicit changes to the default joint-angle and force inputs."""
+    """Select policy inputs with objective-dependent defaults."""
     defaults = DEFAULT_OBSERVATIONS
     if mean_lift_to_drag and agent["type"] in {"ppo", "dreamer"}:
         defaults += ("force_mean", "episode_time")

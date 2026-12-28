@@ -5,7 +5,7 @@ and the load cell's lift and drag (2, mN), and commands the 7 joint
 controls, each in [-1, 1], mapped to angles by the receiving actuator.
 The run's ``mode`` selects the reward function.
 
-PPO and Dreamer support configurable observation additions and removals.
+PPO and Dreamer support configurable observation selection.
 """
 
 from __future__ import annotations

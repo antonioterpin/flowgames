@@ -1,8 +1,6 @@
 # PPO agent
 type: ppo
-# Changes to the default [pose, forces] observation set.
-add_observations: []
-remove_observations: []
+observations: [pose, forces]
 zero_observations: []
 estimator: dis_jax
 # Physical wings observed independently of reward.elements; null selects all.

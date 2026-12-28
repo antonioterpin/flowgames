@@ -22,7 +22,14 @@ OBSERVATION_PARTS: dict[str, tuple[int, ...]] = {
     "time": (1,),
     "tracking_reward": (1,),
 }
-DEFAULT_OBSERVATIONS = ("target_flow", "flow", "episode_time")
+DEFAULT_OBSERVATIONS = (
+    "target_flow",
+    "flow",
+    "episode_time",
+    "tracking_reward",
+    "motor_speeds",
+    "previous_action",
+)
 OBSERVATION_KEYS = {
     "target_flow": "target_flow",
     "flow": "flow",

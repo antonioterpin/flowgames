@@ -112,8 +112,8 @@ this return divided by the episode's step count.
 ## Observation ablations for learning agents
 
 PPO and Dreamer start with `[joint_angles, forces]`; `mean_lift_to_drag`
-also adds `force_mean` and `episode_time`. Modify that set with
-`agent.add_observations`, `agent.remove_observations`, and
+also adds `force_mean` and `episode_time`. Replace that set with
+`agent.observations=[...]` and mask selected inputs with
 `agent.zero_observations`. Zeroing keeps an input's shape while hiding its
 signal. Rewards and action presets are independent of these changes.
 
@@ -123,7 +123,7 @@ signal. Rewards and action presets are independent of these changes.
 | `forces` | Lift and drag in mN |
 | `force_mean` | Mean lift and drag in mN across warmup and the episode, then the number of readings |
 | `lift`, `drag` | One force component in mN; remove `forces` to avoid duplication |
-| `lift_to_drag` | Lift divided by drag from the same reading, drag floored at 1 mN (the per-step L/D reward's ratio); `agent.add_observations=[lift_to_drag]` gives `[joint feedback, lift, drag, lift/drag]` |
+| `lift_to_drag` | Lift divided by drag from the same reading, drag floored at 1 mN (the per-step L/D reward's ratio); `agent.observations=[joint_angles,forces,lift_to_drag]` gives `[joint feedback, lift, drag, lift/drag]` |
 | `flow` | Flow grid with two velocity channels |
 | `episode_time` | Completed agent steps divided by `max_steps_per_episode`, capped at 1 |
 | `previous_action` | Seven normalized commands from the previous step, before actuator mapping, offset, clipping or wall correction |
@@ -139,8 +139,7 @@ For example, add flow, time and command history, and remove motor feedback:
 ```bash
 uv run python -m experiments.foil_control.setup_v1.run \
   agent=dreamer objective=lift_max action=project \
-  'agent.add_observations=[flow,episode_time,previous_action]' \
-  'agent.remove_observations=[joint_angles]' \
+  'agent.observations=[forces,flow,episode_time,previous_action]' \
   agent.estimator=dis_jax +vision.flow_height=32 +vision.flow_width=32
 ```
 
@@ -155,9 +154,9 @@ Each has a `_flow` variant that adds observed flow:
 | `drag_action_feedback` | Drag, previous action and joint feedback |
 | `drag_time_action_feedback` | Drag, episode time, previous action and joint feedback |
 
-`observations=flow` adds flow to the default joint/force inputs. Presets set
-the same addition/removal lists; CLI overrides replace the corresponding
-list. To keep a flow input present but zero, as in Appendix A.10, add
+`observations=flow` selects joint angles, forces and flow. Each preset sets
+the complete observation list, which a CLI override can replace. To keep
+a flow input present but zero, as in Appendix A.10, add
 `agent.zero_observations=[flow]` to any flow preset. For example, sweep
 all four reduced sets with live and zeroed flow:
 

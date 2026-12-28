@@ -49,8 +49,6 @@ def _run(*overrides: str) -> dict:
                     else [
                         "++agent.observation_elements=null",
                         "++agent.sum_observed_forces=false",
-                        "++agent.add_observations=[]",
-                        "++agent.remove_observations=[]",
                         "++agent.zero_observations=[]",
                     ]
                 ),
@@ -105,12 +103,7 @@ def test_every_nonempty_observation_subset_selects_only_requested_values(
     """No removed input leaks into the policy, including force components."""
     agent = {
         "type": "dreamer",
-        "add_observations": [
-            name for name in selected if name not in {"pose", "forces"}
-        ],
-        "remove_observations": [
-            name for name in ("pose", "forces") if name not in selected
-        ],
+        "observations": list(reversed(selected)),
     }
     inputs = resolve_observations(agent, 4, 4)
     sensors = _sensors()
@@ -158,20 +151,12 @@ def test_reduced_inputs_with_live_absent_and_zero_flow(
     agent: str, profile: str, flow: str
 ) -> None:
     """Selected inputs retain their meaning with live or masked flow."""
-    added = [] if profile == "flow" else ["drag"]
-    removed = [] if profile == "flow" else ["forces"]
-    if "time" in profile:
-        added.append("episode_time")
-    if "action_feedback" in profile:
-        added.append("previous_action")
-    elif profile != "flow":
-        removed.append("pose")
-    if flow != "absent" or profile == "flow":
-        added.append("flow")
+    preset = (
+        profile if flow == "absent" or profile == "flow" else f"{profile}_flow"
+    )
     overrides = [
         f"agent={agent}",
-        f"agent.add_observations={added}",
-        f"agent.remove_observations={removed}",
+        f"observations={preset}",
         "active_elements=4",
         "reward.elements=[2]",
         "mode=lift_max",
@@ -244,8 +229,7 @@ def test_observed_wings_and_aggregation_are_independent_of_reward(
     run = _run(
         "active_elements=4",
         "reward.elements=[4]",
-        "agent.add_observations=[lift,drag]",
-        "agent.remove_observations=[pose]",
+        "agent.observations=[forces,lift,drag]",
         f"agent.observation_elements={elements if elements else 'null'}",
         f"agent.sum_observed_forces={str(summed).lower()}",
     )
@@ -274,7 +258,13 @@ def test_masks_time_and_action_need_no_sensor_values() -> None:
     inputs = resolve_observations(
         {
             "type": "ppo",
-            "add_observations": ["flow", "episode_time", "previous_action"],
+            "observations": [
+                "pose",
+                "forces",
+                "flow",
+                "episode_time",
+                "previous_action",
+            ],
             "zero_observations": ["pose", "forces", "flow"],
         },
         4,
@@ -298,7 +288,7 @@ def test_masks_time_and_action_need_no_sensor_values() -> None:
 def test_optional_camera_uses_the_configured_grid_and_estimator() -> None:
     """Camera shape, routing and lifecycle match foil's contract."""
     run = _run(
-        "agent.add_observations=[flow]",
+        "agent.observations=[pose,forces,flow]",
         "agent.estimator=admm_huber_dis",
         "+vision.flow_height=16",
         "+vision.flow_width=32",
@@ -348,8 +338,8 @@ def test_sensor_only_runs_do_not_resolve_a_camera(
 @pytest.mark.parametrize(
     ("override", "message"),
     [
-        ("agent.add_observations=[typo]", "agent.add_observations"),
-        ("agent.remove_observations=[pose,forces]", "at least one"),
+        ("agent.observations=[typo]", "agent.observations"),
+        ("agent.observations=[]", "at least one"),
         ("agent.zero_observations=[flow]", "Only selected"),
         ("agent.observation_elements=[]", "agent.observation_elements"),
         ("agent.observation_elements=[1,1]", "agent.observation_elements"),
@@ -369,7 +359,7 @@ def test_invalid_requests_fail_before_launch(
 @pytest.mark.parametrize(
     "override",
     [
-        "+agent.add_observations=[flow]",
+        "+agent.observations=[flow]",
         "+agent.observation_elements=[2]",
         "+agent.sum_observed_forces=true",
     ],
@@ -435,7 +425,7 @@ def test_force_memory_still_protects_policy_inputs() -> None:
     inputs = resolve_observations(
         {
             "type": "dreamer",
-            "remove_observations": ["pose"],
+            "observations": ["forces"],
             "observation_elements": [1, 3],
             "sum_observed_forces": True,
         },
