@@ -15,12 +15,14 @@ Usage:
     $ # Dreamer with flow field, 3 cylinders
     $ GOGGLES_PORT=9473 uv run python -m \
         experiments.drag_control.setup_v1.run \
-        agent=dreamer cylinders=three 'agent.observations=[torque,flow]'
+        agent=dreamer cylinders=three \
+        'agent.observations=[torque,flow,motor_speed,previous_action]'
     $ # Dreamer observing the ART of PIV router's flow (trained on the
     $ # cylinder collection, so on that camera crop; vision on GPU 3)
     $ GOGGLES_PORT=9473 CUDA_VISIBLE_DEVICES=0,1 uv run python -m \
         experiments.drag_control.setup_v1.run \
-        agent=dreamer 'agent.observations=[torque,flow]' \
+        agent=dreamer \
+        'agent.observations=[torque,flow,motor_speed,previous_action]' \
         agent.estimator=art_of_piv_cylinder_rpm_photo \
         camera=cylinder_collection +vision.gpu=3
     $ # Multirun over modes

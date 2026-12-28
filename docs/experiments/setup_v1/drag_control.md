@@ -21,11 +21,12 @@ All motors communicate over CAN (channel 0, 1 Mbit/s).
 ## Control
 
 - **Agent**: one of `ppo`, `sac`, or `dreamer`, selected via `agent=<name>`.
-- **Observation**: the motor speeds and previous action, plus the
-  optional ones `agent.observations` lists: `torque` (the filtered
-  torque, also the reward signal) and `flow` (the flow grid from the
-  camera / flow estimator, which launches the vision node). The selected agent
-  preset supplies the starting observation set.
+- **Observation**: `agent.observations` selects `torque` (the filtered
+  torque, also the reward signal), `flow` (the flow grid, which launches
+  the vision node), `motor_speed` (controlled cylinder speeds in action
+  order), and `previous_action`. All agent presets default to
+  `[torque, motor_speed, previous_action]`. The full motor-speed feedback
+  remains available for the viewer and logging.
 - **Action**: per-cylinder normalized command in `[-1, 1]`, scaled by
   `max_actuation_speed` on the actuator.
 - **Reward**: drag-based, sign flipped by `mode`:
@@ -121,7 +122,7 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python 
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock uv run python -m \
     experiments.drag_control.setup_v1.run \
-    agent=dreamer cylinders=three 'agent.observations=[torque,flow]'
+    agent=dreamer cylinders=three 'agent.observations=[torque,flow,motor_speed,previous_action]'
 ```
 
 ### Dreamer observing the ART of PIV router's flow
@@ -137,7 +138,7 @@ it on a GPU apart from Dreamer's.
 ```bash
 GOGGLES_SOCKET=/run/user/$UID/gg-9473.sock CUDA_VISIBLE_DEVICES=0,1 uv run python -m \
     experiments.drag_control.setup_v1.run \
-    agent=dreamer 'agent.observations=[torque,flow]' \
+    agent=dreamer 'agent.observations=[torque,flow,motor_speed,previous_action]' \
     agent.estimator=art_of_piv_cylinder_rpm_photo \
     camera=cylinder_collection +vision.gpu=3 \
     'cylinders.cylinder_ids=[3,4,5]' 'propellers.prop_ids=[8,20]' \

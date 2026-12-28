@@ -43,7 +43,6 @@ from experiments.drag_control.setup_v0.process_configs import (
 from experiments.drag_control.setup_v0.reward_fns import reward_fns
 from experiments.drag_control.shared.agents_config import (
     drag_control_observations,
-    select_feedback_observations,
 )
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.sim_channel import maybe_start_channel
@@ -177,12 +176,6 @@ def main(cfg: DictConfig) -> None:
             observations,
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,
-        )
-        base_agents_config = select_feedback_observations(
-            topics=Topics,
-            names=cfg.feedback_observations,
-            agents_config=base_agents_config,
-            process_configs=process_configs,
         )
         agents_config: AgentsConfig = base_agents_config.update(
             agents={

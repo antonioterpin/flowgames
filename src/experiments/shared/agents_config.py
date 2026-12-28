@@ -1,11 +1,8 @@
 """Agents config for a single cylinder-commanding agent.
 
 drag_control and rl_quieting both run one agent (:data:`Agents.AGENT_0`)
-with the same env/agent bridge wiring: it always observes the motor
-speeds and its previous action, plus the optional observations a run
-selects (the flow grid, the filtered torque). The only setup-specific
-piece is the ``Topics`` class supplying the topic names, passed into
-:func:`build_single_agent_config`.
+with the same env/agent bridge wiring. Each run selects its observation
+topics through :func:`build_single_agent_config`.
 """
 
 from __future__ import annotations
@@ -50,15 +47,14 @@ def build_single_agent_obs_specs(
 ) -> dict[str, ObservationSpec]:
     """Build the observation dictionaries for the single agent.
 
-    The agent always observes the motor speeds and its previous action;
-    ``observations`` adds the optional ones, flow first, then torque.
+    Include exactly the selected topics.
 
     Args:
         topics: Setup-specific ``Topics`` class with attributes
             ``TORQUE_FILTERED``, ``MOTOR_SPEED``, ``PREVIOUS_ACTION``,
             and ``VISION_FLOW``.
-        observations: The optional observation topics, any of
-            ``topics.VISION_FLOW`` and ``topics.TORQUE_FILTERED``.
+        observations: Selected observation topics (flow, torque, motor speed,
+            and previous action).
 
     Returns:
         Mapping from the single agent id to its observation dictionaries.
@@ -66,18 +62,24 @@ def build_single_agent_obs_specs(
     Raises:
         ValueError: If an observation is not one the agent can be sent.
     """
-    optional = [topics.VISION_FLOW, topics.TORQUE_FILTERED]
-    unknown = sorted(set(observations) - set(optional))
+    available = [
+        topics.VISION_FLOW,
+        topics.TORQUE_FILTERED,
+        topics.MOTOR_SPEED,
+        topics.PREVIOUS_ACTION,
+    ]
+    selected = set(observations)
+    unknown = sorted(selected - set(available))
     if unknown:
         raise ValueError(
-            f"Unknown optional observations {unknown}; expected a subset "
-            f"of {sorted(optional)}."
+            f"Unknown observations {unknown}; expected a subset "
+            f"of {sorted(available)}."
         )
-    obs: list[str] = [topic for topic in optional if topic in observations]
     return {
         Agents.AGENT_0: [
             {"topic": topic, "include_age": False}
-            for topic in [*obs, topics.MOTOR_SPEED, topics.PREVIOUS_ACTION]
+            for topic in available
+            if topic in selected
         ]
     }
 
@@ -95,7 +97,7 @@ def build_single_agent_config(
     Args:
         topics: Setup-specific ``Topics`` class with the agent's topic
             names (see :func:`build_single_agent_obs_specs`).
-        observations: The agent's optional observation topics (see
+        observations: The agent's selected observation topics (see
             :func:`build_single_agent_obs_specs`).
         reward_spec: Optional measurement topics required by the reward.
         viewer_obs_spec: Observation spec of the viewer agent, or
@@ -120,7 +122,8 @@ def build_single_agent_config(
         )
     game: dict[str, str] = dict(GAME)
     obs_specs = build_single_agent_obs_specs(
-        topics=topics, observations=observations
+        topics=topics,
+        observations=observations,
     )
     viewer_ids: set[str] = set()
     if viewer_obs_spec is not None and viewer_reward_key is not None:

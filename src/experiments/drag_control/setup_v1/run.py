@@ -10,6 +10,7 @@ experiments).
 from __future__ import annotations
 
 import os
+from functools import partial
 from typing import Any, cast
 
 import goggles as gg
@@ -20,6 +21,7 @@ os.environ["WANDB_SILENT"] = "true"
 os.environ["WANDB_QUIET"] = "true"
 
 import hydra
+import numpy as np
 from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig, OmegaConf
 
@@ -44,7 +46,6 @@ from experiments.drag_control.setup_v1.process_configs import (
 from experiments.drag_control.setup_v1.reward_fns import reward_fns
 from experiments.drag_control.shared.agents_config import (
     drag_control_observations,
-    select_feedback_observations,
 )
 from experiments.shared.experiment_lifecycle import run_flowgames_experiment
 from experiments.shared.motor_layout import MotorLayout, build_motor_layout
@@ -74,7 +75,7 @@ def vision_overrides_from_config(
 
     Args:
         cfg: The run config.
-        observations: The agent's optional observation topics.
+        observations: The agent's selected observation topics.
 
     Returns:
         The vision-node edits.
@@ -224,12 +225,20 @@ def main(cfg: DictConfig) -> None:
             viewer_obs_spec=viewer_obs_spec,
             viewer_reward_key=viewer_reward_key,
         )
-        base_agents_config = select_feedback_observations(
-            topics=Topics,
-            names=cfg.feedback_observations,
-            agents_config=base_agents_config,
-            process_configs=process_configs,
-        )
+        obs_filters = {}
+        if Topics.MOTOR_SPEED in observations:
+            motor_config = process_configs[Nodes.MOTORS]["config"]
+            feedback_ids = (
+                motor_config.get("feedback_motor_ids")
+                or motor_config["motor_ids"]
+            )
+            obs_filters[Topics.MOTOR_SPEED] = partial(
+                np.take,
+                indices=[
+                    feedback_ids.index(mid)
+                    for mid in cfg.cylinders.cylinder_ids
+                ],
+            )
         agents_config: AgentsConfig = base_agents_config.update(
             agents={
                 **base_agents_config.agents,
@@ -237,6 +246,7 @@ def main(cfg: DictConfig) -> None:
                     Agents.AGENT_0
                 ].update(
                     reward_fn=reward_mode,
+                    obs_filters=obs_filters,
                     phase_clock_hz=phase_clock_hz,
                 ),
             }

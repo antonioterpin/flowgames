@@ -412,7 +412,9 @@ def test_v0_process_configs_resolve_devices_through_the_loader() -> None:
     """Device configs are loaded dicts and the obs follow the vision keys."""
     configs = build_process_configs_v0(
         agent_type="ppo",
-        observations=frozenset({"torque.filtered", "vision.flow"}),
+        observations=frozenset(
+            {"torque.filtered", "vision.flow", "cylinder.speed"}
+        ),
         estimator="dis_jax",
         vision_overrides={"flow_height": 8, "flow_width": 12},
         max_episodes=1,
@@ -450,7 +452,7 @@ def test_v0_process_configs_resolve_devices_through_the_loader() -> None:
 
 
 def test_v1_process_configs_inject_the_layout() -> None:
-    """The motors config carries the layout; obs spans every motor."""
+    """The motors config carries the layout; agent feedback spans cylinders."""
     layout = build_motor_layout(
         prop_ids=[19, 20],
         prop_speeds_rpm=[300.0, -300.0],
@@ -460,7 +462,7 @@ def test_v1_process_configs_inject_the_layout() -> None:
     configs = build_process_configs_v1(
         agent_type="dreamer",
         layout=layout,
-        observations=frozenset({"torque.filtered"}),
+        observations=frozenset({"torque.filtered", "motors.speed"}),
         estimator="dis_jax",
         vision_overrides=None,
         max_episodes=1,
@@ -482,8 +484,8 @@ def test_v1_process_configs_inject_the_layout() -> None:
 
     obs_shapes = configs["agent0"]["config"]["env_wrapper_config"]["obs_shapes"]
     assert obs_shapes["motors.speed"] == (
-        layout.n_total,
-    ), "The motor-speed observation must span every motor on the bus."
+        layout.n_cylinders,
+    ), "The motor-speed observation must span only controlled cylinders."
 
     filter_bank = configs["filter_bank"]["config"]
     assert (

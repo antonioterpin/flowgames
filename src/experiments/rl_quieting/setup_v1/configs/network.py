@@ -44,10 +44,12 @@ class Topics:
     INFO = "system.info"
 
 
-# The agent's optional observations by config name (``agent.observations``).
+# The agent's observations by config name (``agent.observations``).
 OBSERVATIONS: dict[str, str] = {
     "flow": Topics.VISION_FLOW,
     "torque": Topics.TORQUE_FILTERED,
+    "motor_speed": Topics.MOTOR_SPEED,
+    "previous_action": Topics.PREVIOUS_ACTION,
 }
 
 _NETWORK_CONFIG: dict[str, dict[str, dict[str, Any]]] = {

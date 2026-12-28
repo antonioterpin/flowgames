@@ -1,9 +1,8 @@
 """drag_control's view of the shared single-agent config.
 
 Both setups run the single agent of :mod:`experiments.shared.agents_config`;
-``agent.observations`` names its optional observations (``torque``, the
-filtered torque that is also the reward signal, and ``flow``, the flow
-grid), mapped to topics by :func:`drag_control_observations`. Each setup
+``agent.observations`` names the observations mapped to topics by
+:func:`drag_control_observations`. Each setup
 binds its own ``Topics``
 through :func:`make_setup_agents_config_builder` /
 :func:`make_setup_obs_specs_builder`.
@@ -39,19 +38,18 @@ __all__ = [
     "drag_control_observations",
     "make_setup_agents_config_builder",
     "make_setup_obs_specs_builder",
-    "select_feedback_observations",
 ]
 
 
 def drag_control_observations(
     *, topics: Any, names: Iterable[str]
 ) -> frozenset[str]:
-    """The optional observation topics named by ``agent.observations``.
+    """The observation topics named by ``agent.observations``.
 
     Args:
         topics: Setup-specific ``Topics`` class.
-        names: Observation names: ``torque`` (the filtered torque) and/or
-            ``flow`` (the optical flow grid).
+        names: Observation names selected from torque, flow, motor_speed,
+            and previous_action.
 
     Returns:
         The named observation topics.
@@ -59,7 +57,12 @@ def drag_control_observations(
     Raises:
         ValueError: If a name is not an observation the agent can be sent.
     """
-    by_name = {"flow": topics.VISION_FLOW, "torque": topics.TORQUE_FILTERED}
+    by_name = {
+        "flow": topics.VISION_FLOW,
+        "torque": topics.TORQUE_FILTERED,
+        "motor_speed": topics.MOTOR_SPEED,
+        "previous_action": topics.PREVIOUS_ACTION,
+    }
     names = [str(name) for name in names]
     unknown = sorted(set(names) - set(by_name))
     if unknown:
@@ -68,44 +71,6 @@ def drag_control_observations(
             f"{sorted(by_name)}."
         )
     return frozenset(by_name[name] for name in names)
-
-
-def select_feedback_observations(
-    *,
-    topics: Any,
-    names: Collection[str],
-    agents_config: AgentsConfig,
-    process_configs: dict[str, dict[str, Any]],
-) -> AgentsConfig:
-    """Select feedback topics in both the environment and agent wrapper."""
-    by_name = {
-        "motor_speed": topics.MOTOR_SPEED,
-        "previous_action": topics.PREVIOUS_ACTION,
-    }
-    unknown = sorted(set(names) - by_name.keys())
-    if unknown:
-        raise ValueError(f"Unknown feedback_observations: {unknown}")
-    excluded = {topic for name, topic in by_name.items() if name not in names}
-    if not excluded:
-        return agents_config
-    agent = agents_config.agents[Agents.AGENT_0]
-    shapes = process_configs[Agents.AGENT_0]["config"]["env_wrapper_config"][
-        "obs_shapes"
-    ]
-    for topic in excluded:
-        shapes.pop(topic, None)
-    return agents_config.update(
-        agents={
-            **agents_config.agents,
-            Agents.AGENT_0: agent.update(
-                obs_spec=[
-                    entry
-                    for entry in agent.obs_spec
-                    if entry["topic"] not in excluded
-                ]
-            ),
-        }
-    )
 
 
 def make_setup_obs_specs_builder(
@@ -127,7 +92,7 @@ def make_setup_obs_specs_builder(
         """Observation dictionaries for the single agent.
 
         Args:
-            observations: The agent's optional observation topics.
+            observations: The agent's selected observation topics.
 
         Returns:
             Mapping from the single agent id to its observation dictionaries.
@@ -153,7 +118,7 @@ class AgentsConfigBuilder(Protocol):
         """Build the setup's :class:`AgentsConfig`.
 
         Args:
-            observations: The agent's optional observation topics.
+            observations: The agent's selected observation topics.
             viewer_obs_spec: Observation spec of the viewer agent, if any.
             viewer_reward_key: The viewer's reward key, if any.
 
@@ -186,7 +151,7 @@ def make_setup_agents_config_builder(
         """Build :class:`AgentsConfig` for the agent's observations.
 
         Args:
-            observations: The agent's optional observation topics.
+            observations: The agent's selected observation topics.
             viewer_obs_spec: Observation spec of the viewer agent, or
                 ``None`` when the run has no viewer.
             viewer_reward_key: The viewer's key into the run's reward

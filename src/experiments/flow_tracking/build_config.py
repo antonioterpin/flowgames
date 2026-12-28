@@ -27,6 +27,7 @@ def build_process_configs(
     layout: MotorLayout,
     *,
     output_dir: str,
+    observations: Sequence[str],
     previous_action: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """Build the camera, motors, Dreamer and optional previous-action relay.
@@ -35,6 +36,7 @@ def build_process_configs(
         config: Resolved experiment settings.
         layout: Cylinder and propeller motor order and speed limits.
         output_dir: Run directory for model and learning logs.
+        observations: Selected observation topics.
         previous_action: Include the relay for previous-action observations.
 
     Returns:
@@ -79,7 +81,7 @@ def build_process_configs(
         agents=Agents,
         action_dim=layout.n_cylinders,
         motor_speed_dim=layout.n_cylinders,
-        observations=[Topics.VISION_FLOW],
+        observations=observations,
         flow_shape=(int(vision["flow_height"]), int(vision["flow_width"]), 2),
         max_episodes=int(agent["max_episodes"]),
         max_steps_per_episode=int(config["max_steps_per_episode"]),

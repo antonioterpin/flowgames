@@ -24,10 +24,10 @@ def build_oracle_agent_config(
     Args:
         action_dim: Agent action dimension (the layout's cylinder
             count); every cylinder gets the same sine.
-        motor_speed_dim: Width of the published motor-speed array (the
-            layout's full motor count).
-        observations: The agent's optional observation topics (the flow
-            grid, the filtered torque).
+        motor_speed_dim: Number of controlled cylinders (the motor-speed
+            observation width).
+        observations: Selected observation topics (flow, torque, motor speed,
+            and previous action).
         flow_shape: Shape of the published flow grid, from the composed
             vision config.
         sine: The validated sine every cylinder follows.

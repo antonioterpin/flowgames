@@ -20,10 +20,10 @@ what is scored, where, and by which flow estimator are all config.
 ## Control
 
 - **Agent**: Dreamer (`agent=dreamer`), or a no-learning baseline (below).
-- **Observation**: the motor speeds and the previous action, plus the
-  optional observations listed in `agent.observations`: `flow` is the flow grid (`vision.flow`, estimator
-  `agent.estimator`, grid `vision.flow_height/width`), `torque` the
-  filtered torque (launches the torque sensor).
+- **Observation**: `agent.observations` selects `flow` (the `vision.flow`
+  grid from `agent.estimator`, with shape `vision.flow_height/width`),
+  `torque` (filtered torque, launches the torque sensor), `motor_speed`
+  and `previous_action`. The default is `[flow, motor_speed, previous_action]`.
 - **Action**: per-cylinder normalized speed in `[-1, 1]`; the propellers
   are never commanded by the agent.
 - **Reward**: a configurable function of the same `vision.flow` field,
@@ -108,7 +108,7 @@ GOGGLES_PORT=9474 CUDA_VISIBLE_DEVICES=0 uv run python -m \
 # Quiet the unsteadiness in a custom box, observing torque too
 GOGGLES_PORT=9474 uv run python -m experiments.rl_quieting.setup_v1.run \
     reward=fluctuation 'region.boxes=[[0.6,0.2,1.0,0.8]]' \
-    'agent.observations=[flow,torque]'
+    'agent.observations=[flow,torque,motor_speed,previous_action]'
 ```
 
 ## Baselines (no learning)

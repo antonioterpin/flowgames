@@ -55,9 +55,8 @@ def build_process_configs(
 
     Args:
         agent_type: ``"ppo"``, ``"sac"``, ``"dreamer"``, or ``"oracle"``.
-        observations: The agent's optional observation topics (the flow
-            grid, the filtered torque); observing the flow launches the
-            vision node.
+        observations: Selected observation topics; observing the flow launches
+            the vision node.
         estimator: Flow-field estimator name (a variant under
             ``shared/configs/flow_estimators`` or the shared default).
         vision_overrides: Edits applied to the composed vision config

@@ -13,8 +13,8 @@ by a function of the flow field the camera sees instead of the torque:
   feeds both the observation and the reward.
 - ``agent=oracle`` (sine) and ``agent=static`` (no motion, or a constant
   ``agent.sine.bias`` offset) are no-learning baselines on the same reward.
-- ``agent.observations`` lists the optional observations (``flow``,
-  ``torque``; the motor speeds and previous action are always observed).
+- ``agent.observations`` selects from ``flow``, ``torque``,
+  ``motor_speed``, and ``previous_action``.
 
 Usage:
 

@@ -254,12 +254,7 @@ def configure_tracking(
     }
     wrapper = processes[Agents.AGENT_0]["config"]["env_wrapper_config"]
     shapes = dict(wrapper["obs_shapes"])
-    shapes.pop(Topics.VISION_FLOW)
-    shapes[Topics.MOTOR_SPEED] = (layout.n_cylinders,)
-    selected_keys = {OBSERVATION_KEYS[name] for name in task.observations}
-    shapes = {
-        key: shape for key, shape in shapes.items() if key in selected_keys
-    }
+    shapes.pop(Topics.VISION_FLOW, None)
     parts = task.observation_parts
     if parts:
         shapes[Topics.VISION_FLOW_REFERENCE] = (
@@ -295,12 +290,6 @@ def configure_tracking(
                         ),
                     }
                     for entry in agent.obs_spec
-                    if (
-                        Topics.VISION_FLOW_REFERENCE
-                        if entry["topic"] == Topics.VISION_FLOW
-                        else entry["topic"]
-                    )
-                    in shapes
                 ],
                 obs_filters={
                     **agent.obs_filters,

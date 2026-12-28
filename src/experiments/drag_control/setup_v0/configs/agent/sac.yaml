@@ -9,10 +9,7 @@ gradient_steps: -1
 # end of a run (<model>_replay_buffer.pkl), so size it for the observation
 # (a flattened flow grid is large).
 buffer_size: 1000000
-# Optional observations beside the motor speeds and previous action:
-# `torque` (the filtered torque, also the reward signal) and `flow` (the
-# vision.flow grid of agent.estimator; launches the vision node).
-observations: [torque, flow]
+observations: [torque, motor_speed, previous_action]
 estimator: dis_jax
 # Optional saved model to evaluate or resume from (absolute path). A resume
 # also restores the run's replay buffer and continues its counters.

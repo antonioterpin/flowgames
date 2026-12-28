@@ -92,8 +92,15 @@ def test_agent_action_size_is_cylinder_count(
     for cfg in (
         build_ppo_agent_config(
             action_dim=layout.n_cylinders,
-            motor_speed_dim=layout.n_total,
-            observations=frozenset({"torque.filtered", "vision.flow"}),
+            motor_speed_dim=layout.n_cylinders,
+            observations=frozenset(
+                {
+                    Topics.TORQUE_FILTERED,
+                    Topics.VISION_FLOW,
+                    Topics.MOTOR_SPEED,
+                    Topics.PREVIOUS_ACTION,
+                }
+            ),
             flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,
@@ -103,8 +110,15 @@ def test_agent_action_size_is_cylinder_count(
         ),
         build_dreamer_agent_config(
             action_dim=layout.n_cylinders,
-            motor_speed_dim=layout.n_total,
-            observations=frozenset({"torque.filtered", "vision.flow"}),
+            motor_speed_dim=layout.n_cylinders,
+            observations=frozenset(
+                {
+                    Topics.TORQUE_FILTERED,
+                    Topics.VISION_FLOW,
+                    Topics.MOTOR_SPEED,
+                    Topics.PREVIOUS_ACTION,
+                }
+            ),
             flow_shape=_FLOW_SHAPE,
             max_episodes=1,
             max_steps_per_episode=1,
@@ -136,11 +150,9 @@ def test_agent_action_size_is_cylinder_count(
         assert env_wrapper["obs_shapes"][Topics.PREVIOUS_ACTION] == (
             n_cylinders,
         ), "The previous-action observation must match the action width."
-        # The unified node publishes one speed entry per motor, so the
-        # declared observation must be n_total wide, not one.
         assert env_wrapper["obs_shapes"][Topics.MOTOR_SPEED] == (
-            layout.n_total,
-        ), "The motor-speed observation must span every motor on the bus."
+            n_cylinders,
+        ), "The motor-speed observation must span only controlled cylinders."
         assert (
             env_wrapper["obs_shapes"][Topics.VISION_FLOW] == _FLOW_SHAPE
         ), "The flow observation must follow the composed vision config."

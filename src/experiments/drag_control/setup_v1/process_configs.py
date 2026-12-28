@@ -75,10 +75,9 @@ def build_process_configs(
     Args:
         agent_type: ``"ppo"``, ``"sac"``, ``"dreamer"``, or ``"oracle"``.
         layout: Resolved motor layout (sets the agent action dim and the
-            width of the published motor-speed observation).
-        observations: The agent's optional observation topics (the flow
-            grid, the filtered torque); observing the flow launches the
-            vision node.
+            width of the cylinder-speed observation).
+        observations: Selected observation topics; observing the flow launches
+            the vision node.
         estimator: Flow-field estimator name (a variant under
             ``shared/configs/flow_estimators`` or the shared default).
         vision_overrides: Edits applied to the composed vision config
@@ -129,7 +128,7 @@ def build_process_configs(
     if agent_type == "ppo":
         agent_cfg: dict[Any, Any] = build_ppo_agent_config(
             action_dim=layout.n_cylinders,
-            motor_speed_dim=layout.n_total,
+            motor_speed_dim=layout.n_cylinders,
             observations=observations,
             flow_shape=flow_shape,
             max_episodes=max_episodes,
@@ -143,7 +142,7 @@ def build_process_configs(
     elif agent_type == "sac":
         agent_cfg = build_sac_agent_config(
             action_dim=layout.n_cylinders,
-            motor_speed_dim=layout.n_total,
+            motor_speed_dim=layout.n_cylinders,
             observations=observations,
             flow_shape=flow_shape,
             max_episodes=max_episodes,
@@ -163,7 +162,7 @@ def build_process_configs(
             )
         agent_cfg = build_oracle_agent_config(
             action_dim=layout.n_cylinders,
-            motor_speed_dim=layout.n_total,
+            motor_speed_dim=layout.n_cylinders,
             observations=observations,
             flow_shape=flow_shape,
             sine=parse_sine({"bias": 0.0, **oracle_sine}, context="agent.sine"),
@@ -182,7 +181,7 @@ def build_process_configs(
             }
         agent_cfg = build_dreamer_agent_config(
             action_dim=layout.n_cylinders,
-            motor_speed_dim=layout.n_total,
+            motor_speed_dim=layout.n_cylinders,
             observations=observations,
             flow_shape=flow_shape,
             max_episodes=max_episodes,

@@ -3,9 +3,9 @@
 # as Dreamer, and each episode's mean reward is logged for comparison.
 type: oracle
 max_episodes: 2
-# Optional observations (`flow`, `torque`); the oracle ignores them, but
-# they decide which sensors run, so keep them as the run being compared.
-observations: [flow]
+# Selected observations also decide whether the torque sensor runs.
+# Keep them as the run being compared, even though the oracle ignores them.
+observations: [flow, motor_speed, previous_action]
 # The flow estimator behind vision.flow, which the reward scores.
 estimator: art_of_piv_cylinder_rpm_photo
 # Normalized command; |amp| + |bias| <= 1.
