@@ -37,22 +37,7 @@ def _run(*overrides: str) -> FoilRun:
     ):
         cfg = compose(
             config_name="config",
-            overrides=[
-                "agent=ppo",
-                *(
-                    []
-                    if any(
-                        value in {"agent=beacon", "agent=replay"}
-                        for value in overrides
-                    )
-                    else [
-                        "++agent.add_observations=[]",
-                        "++agent.remove_observations=[]",
-                        "++agent.zero_observations=[]",
-                    ]
-                ),
-                *overrides,
-            ],
+            overrides=["agent=ppo", *overrides],
         )
     return build_run(
         cast(dict[str, Any], OmegaConf.to_container(cfg, resolve=True)),
@@ -68,7 +53,7 @@ def test_learners_receive_the_configured_flow_grid(
     """Producer, subscription and wrapper agree; force rewards stay fixed."""
     run = _run(
         f"agent={agent}",
-        "agent.add_observations=[flow]",
+        "agent.observations=[joint_angles,forces,flow]",
         "mode=lift_max",
         f"+vision.flow_height={shape[0]}",
         f"+vision.flow_width={shape[1]}",
@@ -148,14 +133,15 @@ def test_sensor_only_runs_keep_the_camera_off(
 )
 def test_unknown_observations_fail_before_startup(selection: str) -> None:
     """Reject misspelled topics and a scalar instead of the topic list."""
-    with pytest.raises(ValueError, match=r"agent\.add_observations"):
-        _run(f"agent.add_observations={selection}")
+    with pytest.raises(ValueError, match=r"agent\.observations"):
+        _run(f"agent.observations={selection}")
 
 
 def test_estimator_selection_and_invalid_requests() -> None:
     """Reuse estimator presets and reject unsupported selections early."""
     run = _run(
-        "agent.add_observations=[flow]", "agent.estimator=admm_huber_dis"
+        "agent.observations=[joint_angles,forces,flow]",
+        "agent.estimator=admm_huber_dis",
     )
     estimator = run.process_configs[Nodes.VISION]["config"][
         "ff_estimator_config"
@@ -164,9 +150,12 @@ def test_estimator_selection_and_invalid_requests() -> None:
         estimator["estimator"] == "consensus"
     ), "Use the existing estimator presets"
     with pytest.raises(ValueError, match="Unknown flow estimator"):
-        _run("agent.add_observations=[flow]", "agent.estimator=typo")
+        _run(
+            "agent.observations=[joint_angles,forces,flow]",
+            "agent.estimator=typo",
+        )
     with pytest.raises(ValueError, match="PPO and Dreamer"):
-        _run("agent=beacon", "+agent.add_observations=[flow]")
+        _run("agent=beacon", "+agent.observations=[flow]")
 
 
 def test_optional_camera_launcher_delegates_to_the_shared_node(
@@ -195,14 +184,9 @@ def test_observation_changes_compose_independently(
     agent: str, selected: tuple
 ) -> None:
     """Every nonempty input subset builds with the same force reward source."""
-    add = [name for name in selected if name not in {"joint_angles", "forces"}]
-    remove = [
-        name for name in ("joint_angles", "forces") if name not in selected
-    ]
     run = _run(
         f"agent={agent}",
-        f"agent.add_observations=[{','.join(add)}]",
-        f"agent.remove_observations=[{','.join(remove)}]",
+        f"agent.observations=[{','.join(selected)}]",
     )
     wrapper = run.process_configs[Agents.AGENT_0]["config"][
         "env_wrapper_config"
@@ -242,20 +226,10 @@ def test_reduced_observations_with_optional_flow(
     profile: str, flow: str, agent: str
 ) -> None:
     """The four reduced sets compose with omitted, observed or zeroed flow."""
-    added = ["drag"]
-    removed = ["forces"]
-    if "time" in profile:
-        added.append("episode_time")
-    if "action_feedback" in profile:
-        added.append("previous_action")
-    else:
-        removed.append("joint_angles")
-    if flow != "absent":
-        added.append("flow")
+    preset = profile if flow == "absent" else f"{profile}_flow"
     run = _run(
         f"agent={agent}",
-        f"agent.add_observations={added}",
-        f"agent.remove_observations={removed}",
+        f"observations={preset}",
         f"agent.zero_observations={'[flow]' if flow == 'zero' else '[]'}",
         "+vision.flow_height=16",
         "+vision.flow_width=32",
@@ -326,14 +300,10 @@ def test_time_actions_force_components_and_masking() -> None:
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"observations": ["flow"]}, "Use agent.add_observations"),
-        (
-            {"add_observations": ["flow"], "remove_observations": ["flow"]},
-            "add and remove",
-        ),
-        ({"remove_observations": ["joint_angles", "forces"]}, "at least one"),
+        ({"observations": ["typo"]}, "agent.observations"),
+        ({"observations": []}, "at least one"),
         ({"zero_observations": ["flow"]}, "Only selected"),
-        ({"remove_observations": "forces"}, "agent.remove_observations"),
+        ({"observations": "forces"}, "agent.observations"),
         ({"zero_observations": ["typo"]}, "agent.zero_observations"),
     ],
 )
@@ -353,7 +323,7 @@ def test_flow_observations_and_recording_are_independent(
     """Flow masking only removes PIV; recording keeps its own lifecycle."""
     run = _run(
         "agent=dreamer",
-        "agent.add_observations=[flow]",
+        "agent.observations=[joint_angles,forces,flow]",
         f"agent.zero_observations={'[flow]' if zero_flow else '[]'}",
         f"network_camera.mode={mode}",
         "+network_camera.camera_config.url=srt://recorder:8500",
@@ -456,7 +426,7 @@ def test_logged_images_keep_the_camera_for_zeroed_flow() -> None:
     """Zeroed flow keeps the camera for its images but computes no flow."""
     run = _run(
         "agent=dreamer",
-        "agent.add_observations=[flow]",
+        "agent.observations=[joint_angles,forces,flow]",
         "agent.zero_observations=[flow]",
         "++vision.log_full_s.image=0.1",
     )
@@ -496,10 +466,7 @@ def test_lift_to_drag_follows_the_force_reading(
     "objective",
     [
         ["objective=lift_to_drag"],
-        [
-            "objective=mean_lift_to_drag",
-            "agent.remove_observations=[force_mean,episode_time]",
-        ],
+        ["objective=mean_lift_to_drag"],
     ],
 )
 def test_lift_to_drag_extends_joint_feedback_and_forces(
@@ -507,7 +474,9 @@ def test_lift_to_drag_extends_joint_feedback_and_forces(
 ) -> None:
     """The policy sees [joint feedback, lift, drag, lift/drag]."""
     run = _run(
-        "agent=dreamer", "agent.add_observations=[lift_to_drag]", *objective
+        "agent=dreamer",
+        "agent.observations=[joint_angles,forces,lift_to_drag]",
+        *objective,
     )
     wrapper = run.process_configs[Agents.AGENT_0]["config"][
         "env_wrapper_config"

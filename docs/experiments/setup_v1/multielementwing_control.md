@@ -114,7 +114,7 @@ each episode.
 
 ## Policy observations
 
-PPO and Dreamer use the same additions, removals and masks as foil. Wing
+PPO and Dreamer use the same observation selection and masks as foil. Wing
 `pose` is the counterpart of foil `joint_angles`. Default runs retain the
 original vector topic, channel order and `5 n` width.
 
@@ -127,11 +127,10 @@ original vector topic, channel order and `5 n` width.
 | `episode_time` | Completed steps divided by the episode horizon, capped at 1 |
 | `previous_action` | Previous normalized command for all active wings; zero at reset |
 
-Use `agent.add_observations=[...]`, `agent.remove_observations=[...]` and
-`agent.zero_observations=[...]`. Removal changes the policy shape; zeroing
-keeps the shape and fills the input with zeros. Masked sensors do not need
-subscriptions. An input cannot be both added and removed, and at least one
-input must remain. Neither operation changes the forces the reward reads.
+Use `agent.observations=[...]` to select the complete set of policy inputs
+and `agent.zero_observations=[...]` to mask selected inputs. Zeroing keeps
+the shape and fills the input with zeros. Masked sensors do not need
+subscriptions. Select at least one input. The reward reads its own forces.
 
 `agent.observation_elements=null` observes all active wings. Set `[2]` or
 `[1,3]` to observe a single wing or subset, in the given order. This is

@@ -29,9 +29,9 @@ to validate the physical flow response.
 - Add `viewer=true` for live monitoring. Use `viewer_views` to choose which
   panels to show.
 - Use `flow_tracking.include_flow_averaging=true` to smooth flow estimates.
-  Use `agent.add_observations`, `agent.remove_observations`, and
-  `agent.zero_observations` to adjust policy inputs. Optional inputs include
-  `tracking_reward`, `motor_speeds`, and `previous_action`.
+  The published default is `[target_flow, flow, episode_time, tracking_reward,
+  motor_speeds, previous_action]`. Use `agent.observations=[...]` to select
+  the complete input set and `agent.zero_observations` to mask selected inputs.
 - To evaluate a trained policy, add `agent.eval=true`, set
   `agent.load_model` to the completed Dreamer checkpoint at `logs/ckpt` in
   the training run, and set `agent.max_episodes` for the evaluation budget.

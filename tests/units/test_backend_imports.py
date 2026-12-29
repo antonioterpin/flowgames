@@ -127,7 +127,7 @@ sys.meta_path.insert(0, HardwareGuard())
                             "active_elements=4", "reward.elements=[1,3]",
                         ])
                         if agent in ("dreamer", "dreamer_cpu", "ppo"):
-                            cfg.agent.add_observations = ["flow"]
+                            cfg.agent.observations = ["pose", "forces", "flow"]
                         run = build_run(cfg, output)
                         assert run["wandb_extras"]["reward_elements"] == [1,3]
             """,

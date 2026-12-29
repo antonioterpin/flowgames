@@ -1,3 +1,3 @@
 # @package _global_
 agent:
-  add_observations: [flow]
+  observations: [pose, forces, flow]

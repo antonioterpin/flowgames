@@ -18,7 +18,7 @@ uv run python -m experiments.foil_control.setup_v1.run agent=static \
 ```
 
 PIV observations can run alongside recording, for example with
-`agent=dreamer agent.add_observations=[flow] network_camera.mode=video`.
+`agent=dreamer agent.observations=[joint_angles,forces,flow] network_camera.mode=video`.
 `vision` controls the PIV camera; `network_camera` controls the recorder.
 Zeroing the flow observation removes the PIV process while recording continues,
 unless `vision.log_full_s.image` keeps the camera to log its images.

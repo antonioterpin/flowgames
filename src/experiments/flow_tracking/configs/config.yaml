@@ -25,8 +25,7 @@ flow_tracking:
   include_flow_averaging: false
 
 agent:
-  add_observations: []
-  remove_observations: []
+  observations: [target_flow, flow, episode_time, tracking_reward, motor_speeds, previous_action]
   zero_observations: []
   max_episodes: 20
   load_model: null
