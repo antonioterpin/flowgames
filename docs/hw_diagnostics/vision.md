@@ -114,24 +114,14 @@ the `dev` extra (matplotlib); GPU is used for the flow estimator.
 ### Seeding mode -- visible particle density
 
 ```bash
-uv run --no-sync flowgames-vision \
-    --seeding --detect-port --pairs 30 --background-sigma 8 \
-    --peak-window 5 --threshold 10 --store-viz
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock \
+    uv run --no-sync flowgames-vision --seeding --detect-port --store-viz
 ```
 
-Captures 30 pairs by default using the configured camera geometry and uncapped
-Mono8 frames. The fluidic pinball paper's detector finds local intensity maxima
-in a 5 x 5 pixel window above a Gaussian background (sigma 8 pixels). The
-reference implementation uses a contrast threshold of the greater of 10
-grayscale levels and five robust noise standard deviations (estimated from
-the median absolute deviation). Each 8-connected peak plateau counts once.
-
-The diagnostic divides each frame's particle count by its pixel count, averages
-the two frame densities per pair, and reports the median and the 25th and 75th
-percentiles across pairs in particles per pixel. This measures visible
-particle images. With `--store-viz`, both frames of each pair are saved with
-green circles marking detected particles in a timestamped directory under
-`results/viz/hw_vision_seeding_debug/`. Omit the flag to skip image saving.
+Estimates visible particle density by detecting local intensity maxima above
+a Gaussian-smoothed background. Reports the median and interquartile range
+in particles per pixel. Use `--store-viz` to save images with detected
+particles highlighted.
 
 ### Preview mode -- inspect image preprocessing
 
