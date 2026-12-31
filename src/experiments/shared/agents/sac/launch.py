@@ -13,12 +13,12 @@ from tinyros import TinyNetworkConfig
 from experiments.shared.agents.sb3 import (
     DeferredResetDummyVecEnv,
     SaveLatestAndBest,
-    SingleTopicActionEnv,
     evaluate_saved_model,
     learn_during_resets,
 )
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.gymnasium_env import make_env
+from flowgames.environment.wrappers.utils import SingleTopicActionEnv
 
 from .episode_training import SACEpisodeTrainingStrategy
 

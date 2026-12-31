@@ -1,6 +1,11 @@
 """Utils for Gymnasium/Gym wrappers."""
 
+from typing import Any, Protocol, cast
+
+import gymnasium
 import numpy as np
+
+from flowgames.types import ActionValue
 
 
 def input_checks_env(  # noqa: PLR0912 - ordered validation, first failure wins
@@ -130,3 +135,24 @@ def require_array(x: object) -> np.ndarray:
     if not isinstance(x, np.ndarray):
         raise TypeError(f"Expected numpy ndarray, got {type(x)}")
     return x
+
+
+class _ActionSpaceWithTopics(Protocol):
+    """Protocol for action spaces exposing per-topic subspaces."""
+
+    spaces: dict[str, gymnasium.Space]
+
+
+class SingleTopicActionEnv(gymnasium.Wrapper):
+    """Expose one topic from a FlowGames Dict action space as a Box."""
+
+    def __init__(self, env: Any, action_topic: str) -> None:
+        """Wrap a FlowGames environment and retain one action topic."""
+        super().__init__(env)
+        self._action_topic = action_topic
+        action_space = cast(_ActionSpaceWithTopics, env.action_space)
+        self.action_space = action_space.spaces[action_topic]
+
+    def step(self, action: ActionValue) -> tuple:
+        """Map a Box action back to FlowGames' topic-keyed format."""
+        return self.env.step({self._action_topic: action})

@@ -12,6 +12,7 @@ from typing import Any
 from tinyros import TinyNetworkConfig
 
 from experiments.shared.agents.oracle import launch_oracle_agent
+from experiments.shared.agents.pontryagin import launch_pontryagin_agent
 from experiments.shared.filters import identity_filter_factory
 from flowgames.actuation import launch_actuator
 from flowgames.agents.types import AgentsConfig
@@ -87,5 +88,6 @@ launcher_fns: dict[str, Callable[..., None]] = {
     "launch_ppo_agent": _launch_ppo_agent,
     "launch_sac_agent": _launch_sac_agent,
     "launch_dreamer_agent": _launch_dreamer_agent,
+    "launch_pontryagin_agent": launch_pontryagin_agent,
     "launch_oracle_agent": launch_oracle_agent,
 }

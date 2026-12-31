@@ -124,6 +124,7 @@ override-dependencies = [
 
 [tool.uv.sources]
 torch = { index = "pytorch-cpu"}
+pontryagin = { git = "https://github.com/onnoeberhard/pontryagin", rev = "ab314c84050734307c63cde190dd7ad1601c6363" }
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
@@ -171,6 +172,10 @@ dev = [
 ]
 stable-baselines3 = [
     "stable-baselines3>=2.7.1",
+    "torch==2.16.0",
+]
+pontryagin = [
+    "pontryagin",
     "torch==2.16.0",
 ]
 cuda12 = [

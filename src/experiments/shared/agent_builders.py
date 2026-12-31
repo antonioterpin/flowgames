@@ -31,6 +31,7 @@ __all__ = [
     "DEFAULT_DREAMER_CONFIGS",
     "build_dreamer_config",
     "build_ppo_config",
+    "build_pontryagin_config",
     "build_sac_config",
 ]
 
@@ -134,6 +135,75 @@ def _env_wrapper_config(
             observations=observations,
             flow_shape=flow_shape,
         ),
+    }
+
+
+def build_pontryagin_config(
+    *,
+    topics: Any,
+    nodes: Any,
+    agents: Any,
+    action_dim: int,
+    motor_speed_dim: int,
+    observations: Collection[str],
+    flow_shape: tuple[int, int, int],
+    max_episodes: int,
+    max_steps_per_episode: int,
+    model_save_path: str,
+    seed: int,
+    initial_std: float,
+    lr: float,
+    std: float,
+    s0: float,
+    alpha: float,
+    reward_augmentation: str = "instantaneous",
+) -> dict[str, Any]:
+    """Build the fixed-horizon RLS trajectory optimizer config.
+
+    Args:
+        topics: Setup-specific class supplying action and observation topics.
+        nodes: Setup-specific class supplying the environment node name.
+        agents: Setup-specific class supplying the agent id.
+        action_dim: Number of agent-controlled cylinders.
+        motor_speed_dim: Width of the motor-speed observation.
+        observations: Selected observation topics.
+        flow_shape: Shape of the published flow grid.
+        max_episodes: Number of optimizer iterations.
+        max_steps_per_episode: Action trajectory horizon.
+        model_save_path: Path to persist the optimized trajectory.
+        seed: Random seed for trajectory optimization.
+        initial_std: Standard deviation of the initial action trajectory.
+        lr: Trajectory optimizer learning rate.
+        std: Action perturbation standard deviation.
+        s0: RLS initial regularization scale.
+        alpha: RLS forgetting factor.
+        reward_augmentation: Reward state, ``instantaneous`` or ``cumulative``.
+
+    Returns:
+        Pontryagin agent config dict consumed by the agent process.
+
+    Raises:
+        ValueError: If an observation topic is unsupported.
+    """
+    return {
+        "env_wrapper_config": _env_wrapper_config(
+            topics=topics,
+            nodes=nodes,
+            agents=agents,
+            action_dim=action_dim,
+            motor_speed_dim=motor_speed_dim,
+            observations=observations,
+            flow_shape=flow_shape,
+        ),
+        "model_save_path": model_save_path,
+        "seed": seed,
+        "u0": (max_steps_per_episode, initial_std),
+        "steps": max_episodes,
+        "lr": lr,
+        "std": std,
+        "s0": s0,
+        "alpha": alpha,
+        "reward_augmentation": reward_augmentation,
     }
 
 

@@ -1,0 +1,12 @@
+type: pontryagin
+max_episodes: 20
+observations: [torque]
+estimator: dis_jax
+phase_clock_hz: null
+seed: 42
+initial_std: 0.1
+reward_augmentation: instantaneous  # instantaneous or cumulative
+lr: 0.001
+std: 0.001
+s0: 0.001
+alpha: 0.95

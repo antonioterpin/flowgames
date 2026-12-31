@@ -13,6 +13,9 @@ from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
 from experiments.drag_control.setup_v1.configs.oracle_agent import (
     build_oracle_agent_config,
 )
+from experiments.drag_control.setup_v1.configs.pontryagin_agent import (
+    build_pontryagin_agent_config,
+)
 from experiments.drag_control.setup_v1.configs.ppo_agent import (
     build_ppo_agent_config,
 )
@@ -69,6 +72,13 @@ def build_process_configs(
     agent_eval: bool = False,
     dreamer_configs: Sequence[str] | None = None,
     dreamer_overrides: Mapping[str, Any] | None = None,
+    pontryagin_seed: int = 42,
+    pontryagin_initial_std: float = 0.1,
+    pontryagin_lr: float = 0.001,
+    pontryagin_std: float = 0.001,
+    pontryagin_s0: float = 0.001,
+    pontryagin_alpha: float = 0.95,
+    pontryagin_reward_augmentation: str = "instantaneous",
 ) -> dict[str, dict[str, Any]]:
     """Assemble the process configs for a drag_control run.
 
@@ -104,6 +114,13 @@ def build_process_configs(
             only); the shared default selection when omitted.
         dreamer_overrides: Dotted Dreamer config keys applied last
             (Dreamer only).
+        pontryagin_seed: Random seed for trajectory optimization.
+        pontryagin_initial_std: Initial action standard deviation.
+        pontryagin_lr: Trajectory optimizer learning rate.
+        pontryagin_std: Action perturbation standard deviation.
+        pontryagin_s0: RLS initial regularization scale.
+        pontryagin_alpha: RLS forgetting factor.
+        pontryagin_reward_augmentation: Instantaneous or cumulative reward state.
 
     Returns:
         Mapping from node name to its process config (motors, vision,
@@ -154,6 +171,23 @@ def build_process_configs(
             buffer_size=sac_buffer_size,
             model_load_path=agent_load_model,
             eval_only=agent_eval,
+        )
+    elif agent_type == "pontryagin":
+        agent_cfg = build_pontryagin_agent_config(
+            action_dim=layout.n_cylinders,
+            motor_speed_dim=layout.n_cylinders,
+            observations=observations,
+            flow_shape=flow_shape,
+            max_episodes=max_episodes,
+            max_steps_per_episode=max_steps_per_episode,
+            model_save_path=model_save_path,
+            seed=pontryagin_seed,
+            initial_std=pontryagin_initial_std,
+            lr=pontryagin_lr,
+            std=pontryagin_std,
+            s0=pontryagin_s0,
+            alpha=pontryagin_alpha,
+            reward_augmentation=pontryagin_reward_augmentation,
         )
     elif agent_type == "oracle":
         if oracle_sine is None:
