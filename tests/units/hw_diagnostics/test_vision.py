@@ -184,3 +184,87 @@ def test_preview_compares_rectified_and_preprocessed_frames(
     processed = np.load(f"{prefix}_preprocessed.npy")
     assert processed.dtype == np.float32, "Keep processing precision."
     np.testing.assert_array_equal(processed, expected_processed)
+
+
+@pytest.mark.parametrize(
+    ("argv", "mode", "store_viz"),
+    [
+        ([], "grab", 0),
+        (["--store-viz", "10"], "grab", 10),
+        (["--flow"], "flow", 0),
+        (["--preview", "--estimator-config", "estimator.yaml"], "preview", 0),
+        (["--stop"], "stop", 0),
+        (["--seeding", "--store-viz"], "seeding", -1),
+    ],
+)
+def test_diagnostic_dispatch(monkeypatch, argv, mode, store_viz):
+    """Keep each existing mode's dispatch and the new seeding defaults."""
+    monkeypatch.setattr(
+        "sys.argv", ["flowgames-vision", *argv, "--detect-port"]
+    )
+    monkeypatch.setattr(vision, "attach_console", Mock())
+    monkeypatch.setattr(vision, "track_current_process", Mock())
+    config = {"camera_config": {}}
+    monkeypatch.setattr(vision, "load_local_config", Mock(return_value=config))
+    monkeypatch.setattr(vision, "detect_laser_port", Mock())
+    modes = ("grab", "flow", "preview", "stop", "seeding")
+    for name in modes:
+        monkeypatch.setattr(vision, f"run_{name}", Mock())
+
+    vision.main()
+
+    for name in modes:
+        assert getattr(vision, f"run_{name}").call_count == (
+            name == mode
+        ), "Dispatch exactly one selected mode."
+    vision.detect_laser_port.assert_called_once_with(config)
+    if mode in ("grab", "preview", "seeding"):
+        args = getattr(vision, f"run_{mode}").call_args.args[1]
+        assert args.store_viz == store_viz, "Preserve the visualization option."
+    if mode == "seeding":
+        assert args.pairs == 30, "Capture 30 pairs by default."
+        assert args.background_sigma == 8, "Use the paper's background sigma."
+        assert args.peak_window == 5, "Use the paper's peak window."
+        assert args.threshold == 10, "Use the paper's contrast threshold."
+
+
+def test_seeding_reports_density_and_saves_overlays(
+    monkeypatch, grab_camera, tmp_path
+):
+    """Measure both frames, close the camera, and save highlighted images."""
+    frame = np.zeros((20, 25), dtype=np.uint8)
+    frame[6, 6] = 100
+    second = frame.copy()
+    second[15, 15] = 100
+    monkeypatch.setattr(
+        grab_camera, "grab_image", Mock(side_effect=[frame, second])
+    )
+    monkeypatch.setattr(vision, "SEEDING_STORE_DIR", tmp_path)
+    monkeypatch.setattr(vision, "logger", Mock())
+    args = argparse.Namespace(
+        pairs=1, store_viz=-1, background_sigma=8, peak_window=5, threshold=10
+    )
+
+    vision.run_seeding({"camera_config": {}}, args)
+
+    assert grab_camera.started, "Start acquisition before measuring."
+    assert grab_camera.closed == 1, "Release the camera after capture."
+    messages = [call.args[0] for call in vision.logger.info.call_args_list]
+    assert any(
+        "median 0.003000 particles/pixel, IQR 0.003000-0.003000" in message
+        for message in messages
+    ), "Average the two frame densities before summarizing pairs."
+    images = sorted(tmp_path.glob("*/*.png"))
+    assert len(images) == 2, "Save both frames."
+    overlay = cv2.imread(str(images[0]))
+    np.testing.assert_array_equal(overlay[6, 9], [0, 255, 0])
+
+
+def test_seeding_closes_camera_on_grab_error(grab_camera):
+    """Release hardware even when a frame cannot be captured."""
+    with pytest.raises(RuntimeError, match="camera timeout"):
+        vision.run_seeding(
+            {"camera_config": {}}, argparse.Namespace(pairs=1, store_viz=0)
+        )
+
+    assert grab_camera.closed == 1, "Close the camera after a failed grab."

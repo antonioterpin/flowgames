@@ -186,8 +186,10 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
         camera.close()
 
 
-def run_seeding(config: dict[str, Any], args: argparse.Namespace) -> None:
-    """Capture pairs, then measure visible particle density in both frames."""
+def _capture_seeding_pairs(
+    config: dict[str, Any], count: int
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Capture uncapped pairs before processing them."""
     settings = _camera_config(config)
     if settings.pixel_format != "Mono8":
         raise ValueError("Seeding diagnostic requires Mono8 acquisition.")
@@ -196,7 +198,7 @@ def run_seeding(config: dict[str, Any], args: argparse.Namespace) -> None:
         camera = OptolutionCamera(config=settings)
         try:
             camera.start()
-            for _ in range(args.pairs):
+            for _ in range(count):
                 if shutdown.stop:
                     break
                 first = camera.grab_image()
@@ -210,7 +212,12 @@ def run_seeding(config: dict[str, Any], args: argparse.Namespace) -> None:
         finally:
             logger.info("Shutting down PIV system.")
             camera.close()
+    return pairs
 
+
+def run_seeding(config: dict[str, Any], args: argparse.Namespace) -> None:
+    """Capture pairs, then measure visible particle density in both frames."""
+    pairs = _capture_seeding_pairs(config, args.pairs)
     if not pairs:
         logger.warning("No image pairs captured.")
         return
@@ -678,8 +685,8 @@ def run_preview(config: dict[str, Any], args: argparse.Namespace) -> None:
             server.shutdown()
 
 
-def main() -> None:
-    """Parse arguments and dispatch to the selected camera mode."""
+def _parse_args() -> argparse.Namespace:
+    """Parse and validate diagnostic options."""
     parser = argparse.ArgumentParser(
         description="Camera (Basler) + laser PIV diagnostic."
     )
@@ -744,6 +751,14 @@ def main() -> None:
         default=Path("results/piv_live_filter_preview"),
     )
     args = parser.parse_args()
+    _validate_args(parser, args)
+    return args
+
+
+def _validate_args(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    """Reject invalid mode-specific options before opening hardware."""
     if args.seeding:
         if args.store_viz < -1:
             parser.error("--store-viz count must be nonnegative.")
@@ -765,6 +780,10 @@ def main() -> None:
                 "Require display gain in (0, 64] and port in [0, 65535]."
             )
 
+
+def main() -> None:
+    """Dispatch to the selected camera mode."""
+    args = _parse_args()
     attach_console()
     # Register for post-crash recovery (`python -m flowgames.pids`);
     # the atexit hook removes the record on every clean exit.
