@@ -184,3 +184,189 @@ def test_preview_compares_rectified_and_preprocessed_frames(
     processed = np.load(f"{prefix}_preprocessed.npy")
     assert processed.dtype == np.float32, "Keep processing precision."
     np.testing.assert_array_equal(processed, expected_processed)
+
+
+@pytest.mark.parametrize(
+    ("argv", "mode", "store_viz"),
+    [
+        ([], "grab", 0),
+        (["--store-viz", "10"], "grab", 10),
+        (["--flow"], "flow", 0),
+        (["--preview", "--estimator-config", "estimator.yaml"], "preview", 0),
+        (["--stop"], "stop", 0),
+        (["--seeding", "--store-viz"], "seeding", 30),
+        (["--seeding", "--pairs", "2", "--store-viz"], "seeding", 2),
+        (["--seeding", "--store-viz", "1"], "seeding", 1),
+    ],
+)
+def test_diagnostic_dispatch(monkeypatch, argv, mode, store_viz):
+    """Check dispatch and visualization counts for each diagnostic mode.
+
+    Args:
+        monkeypatch: Fixture used to replace CLI and hardware entry points.
+        argv: Command-line options for the selected mode.
+        mode: Expected mode to dispatch.
+        store_viz: Expected resolved visualization count.
+    """
+    monkeypatch.setattr(
+        "sys.argv", ["flowgames-vision", *argv, "--detect-port"]
+    )
+    monkeypatch.setattr(vision, "attach_console", Mock())
+    monkeypatch.setattr(vision, "track_current_process", Mock())
+    config = {"camera_config": {}}
+    monkeypatch.setattr(vision, "load_local_config", Mock(return_value=config))
+    monkeypatch.setattr(vision, "detect_laser_port", Mock())
+    modes = ("grab", "flow", "preview", "stop", "seeding")
+    for name in modes:
+        monkeypatch.setattr(vision, f"run_{name}", Mock())
+
+    vision.main()
+
+    for name in modes:
+        assert getattr(vision, f"run_{name}").call_count == (
+            name == mode
+        ), "Dispatch exactly one selected mode."
+    vision.detect_laser_port.assert_called_once_with(config)
+    if mode in ("grab", "preview", "seeding"):
+        args = getattr(vision, f"run_{mode}").call_args.args[1]
+        assert args.store_viz == store_viz, "Preserve the visualization option."
+    if mode == "seeding":
+        expected_pairs = 2 if "--pairs" in argv else 30
+        assert args.pairs == expected_pairs, "Preserve the requested count."
+        assert args.background_sigma == 8, "Default background sigma changed."
+        assert args.peak_window == 5, "Default local maxima window changed."
+        assert args.threshold == 10, "Default minimum contrast changed."
+
+
+def test_seeding_reports_density_and_saves_overlays(
+    monkeypatch, grab_camera, tmp_path
+):
+    """Measure both frames, close the camera, and save highlighted images.
+
+    Args:
+        monkeypatch: Fixture used to replace acquisition and reporting.
+        grab_camera: Fake camera recording start and close calls.
+        tmp_path: Directory for the saved image overlays.
+    """
+    frame = np.zeros((20, 25), dtype=np.uint8)
+    frame[6, 6] = 100
+    second = frame.copy()
+    second[15, 15] = 100
+    monkeypatch.setattr(
+        grab_camera, "grab_image", Mock(side_effect=[frame, second])
+    )
+    monkeypatch.setattr(vision, "SEEDING_STORE_DIR", tmp_path)
+    monkeypatch.setattr(vision, "logger", Mock())
+    args = argparse.Namespace(
+        pairs=1, store_viz=1, background_sigma=8, peak_window=5, threshold=10
+    )
+
+    vision.run_seeding({"camera_config": {}}, args)
+
+    assert grab_camera.started, "Start acquisition before measuring."
+    assert grab_camera.closed == 1, "Release the camera after capture."
+    messages = [call.args[0] for call in vision.logger.info.call_args_list]
+    assert any(
+        "median 0.003000 particles/pixel, IQR 0.003000-0.003000" in message
+        for message in messages
+    ), "Average the two frame densities before summarizing pairs."
+    images = sorted(tmp_path.glob("*/*.png"))
+    assert len(images) == 2, "Save both frames."
+    overlay = cv2.imread(str(images[0]))
+    np.testing.assert_array_equal(overlay[6, 9], [0, 255, 0])
+
+
+def test_seeding_closes_camera_on_grab_error(grab_camera):
+    """Release hardware even when a frame cannot be captured.
+
+    Args:
+        grab_camera: Fake camera that raises on image acquisition.
+    """
+    with pytest.raises(RuntimeError, match="camera timeout"):
+        vision.run_seeding(
+            {"camera_config": {}}, argparse.Namespace(pairs=1, store_viz=0)
+        )
+
+    assert grab_camera.closed == 1, "Close the camera after a failed grab."
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--seeding", "--store-viz", "-1"],
+        ["--seeding", "--pairs", "0"],
+        ["--seeding", "--background-sigma", "0"],
+        ["--seeding", "--peak-window", "4"],
+        ["--seeding", "--threshold", "-1"],
+        ["--store-viz"],
+    ],
+)
+def test_invalid_diagnostic_options(monkeypatch, argv):
+    """Reject invalid options before creating the camera.
+
+    Args:
+        monkeypatch: Fixture for replacing command-line arguments.
+        argv: Invalid command-line options.
+    """
+    monkeypatch.setattr("sys.argv", ["flowgames-vision", *argv])
+
+    with pytest.raises(SystemExit) as error:
+        vision._parse_args()
+
+    assert error.value.code == 2, "Invalid options must report a usage error."
+
+
+def test_seeding_accepts_custom_detector_parameters(monkeypatch):
+    """Preserve explicitly configured detector parameters.
+
+    Args:
+        monkeypatch: Fixture for replacing command-line arguments.
+    """
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "flowgames-vision",
+            "--seeding",
+            "--background-sigma",
+            "3",
+            "--peak-window",
+            "7",
+            "--threshold",
+            "12",
+        ],
+    )
+
+    args = vision._parse_args()
+
+    assert args.background_sigma == 3, "Preserve background sigma."
+    assert args.peak_window == 7, "Preserve peak window size."
+    assert args.threshold == 12, "Preserve minimum contrast."
+
+
+def test_seeding_discards_incomplete_pair_on_shutdown(monkeypatch, grab_camera):
+    """Stop acquisition without waiting for a second frame after shutdown.
+
+    Args:
+        monkeypatch: Fixture for replacing the shutdown context and grab.
+        grab_camera: Fake camera recording its close call.
+    """
+    shutdown = _NonStoppingShutdown()
+    monkeypatch.setattr(vision.gg, "GracefulShutdown", lambda: shutdown)
+
+    def grab_and_stop():
+        """Request shutdown and return the first frame.
+
+        Returns:
+            The first grayscale image in the interrupted pair.
+        """
+        shutdown.stop = True
+        return np.zeros((20, 25), dtype=np.uint8)
+
+    grab = Mock(side_effect=grab_and_stop)
+    monkeypatch.setattr(grab_camera, "grab_image", grab)
+
+    pairs = vision._capture_seeding_pairs({"camera_config": {}}, 1)
+
+    grab.assert_called_once()
+    assert not pairs, "Discard the incomplete pair."
+    assert grab_camera.closed == 1, "Close the camera on shutdown."

@@ -111,6 +111,29 @@ composite each loop in `results/viz/hw_vision_flow_debug/`: `image_latest.png`
 and `dashboard_latest.png` (image | flow heatmap | vorticity + quiver). Needs
 the `dev` extra (matplotlib); GPU is used for the flow estimator.
 
+### Seeding mode -- visible particle density
+
+```bash
+GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock \
+    uv run --no-sync flowgames-vision --seeding --detect-port --store-viz
+```
+
+Estimates visible particle density by detecting local intensity maxima above
+a Gaussian-smoothed background in each camera image. The detector uses the
+configured camera geometry, including rectification when configured, and
+requires Mono8 acquisition. Each 8-connected component of qualifying peak
+pixels contributes one detection.
+
+Reports the median and interquartile range of the pair-averaged densities
+in particles per pixel. Use `--store-viz` to save images with detected
+particles highlighted under `results/viz/hw_vision_seeding_debug/`.
+
+The diagnostic captures 30 pairs by default (`--pairs`). Use
+`--background-sigma`, `--peak-window`, and `--threshold` to adjust the
+background smoothing, local maxima window, and minimum contrast. The
+effective contrast threshold is the greater of the configured minimum and
+five times the robust noise estimate.
+
 ### Preview mode -- inspect image preprocessing
 
 ```bash
@@ -141,7 +164,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
 | Flag | Effect |
 |---|---|
 | `--detect-port` | probe candidate USB ports with DISABLE; never fires it (ignored with `illumination: led`) |
-| `--store-viz N` | grab mode: store N image pairs to `results/` |
+| `--store-viz N` | grab or seeding mode: store up to N image pairs to `results/` |
+| `--store-viz` | seeding mode: store all captured pairs with particle overlays |
+| `--seeding` | estimate visible particle density |
 | `--flow` | live flow + seeding dashboard |
 | `--preview` | compare rectified and preprocessed images in a browser |
 | `--config PATH` | vision config YAML (defaults to the copy next to the script) |
