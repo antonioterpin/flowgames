@@ -111,6 +111,28 @@ composite each loop in `results/viz/hw_vision_flow_debug/`: `image_latest.png`
 and `dashboard_latest.png` (image | flow heatmap | vorticity + quiver). Needs
 the `dev` extra (matplotlib); GPU is used for the flow estimator.
 
+### Seeding mode -- visible particle density
+
+```bash
+uv run --no-sync flowgames-vision \
+    --seeding --detect-port --pairs 30 --background-sigma 8 \
+    --peak-window 5 --threshold 10 --store-viz
+```
+
+Captures 30 pairs by default using the configured camera geometry and uncapped
+Mono8 frames. The fluidic pinball paper's detector finds local intensity maxima
+in a 5 x 5 pixel window above a Gaussian background (sigma 8 pixels). The
+reference implementation uses a contrast threshold of the greater of 10
+grayscale levels and five robust noise standard deviations (estimated from
+the median absolute deviation). Each 8-connected peak plateau counts once.
+
+The diagnostic divides each frame's particle count by its pixel count, averages
+the two frame densities per pair, and reports the median and the 25th and 75th
+percentiles across pairs in particles per pixel. This measures visible
+particle images. With `--store-viz`, both frames of each pair are saved with
+green circles marking detected particles in a timestamped directory under
+`results/viz/hw_vision_seeding_debug/`. Omit the flag to skip image saving.
+
 ### Preview mode -- inspect image preprocessing
 
 ```bash
@@ -141,7 +163,9 @@ GOGGLES_SOCKET=/run/user/$UID/gg-8274.sock uv run --no-sync flowgames-vision \
 | Flag | Effect |
 |---|---|
 | `--detect-port` | probe candidate USB ports with DISABLE; never fires it (ignored with `illumination: led`) |
-| `--store-viz N` | grab mode: store N image pairs to `results/` |
+| `--store-viz N` | grab or seeding mode: store N image pairs to `results/` |
+| `--store-viz` | seeding mode: store all captured pairs with particle overlays |
+| `--seeding` | estimate visible particle density |
 | `--flow` | live flow + seeding dashboard |
 | `--preview` | compare rectified and preprocessed images in a browser |
 | `--config PATH` | vision config YAML (defaults to the copy next to the script) |

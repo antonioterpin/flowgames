@@ -5,6 +5,7 @@ Modes:
               (lightweight, cv2-only -- good for focusing).
   --flow    : live flow + seeding dashboard via ImagePublisher; overwrites a
               labeled composite in results/ for headless/remote viewing.
+  --seeding : estimate visible particle density from a finite set of pairs.
   --preview : compare rectified and preprocessed images in a browser.
   --stop    : stop the laser and exit.
 
@@ -56,6 +57,7 @@ from flowgames.vision.camera import (
 )
 from flowgames.vision.optolution.hw.camera import OptolutionCamera
 from flowgames.vision.optolution.hw.laser import Laser, LaserStatus
+from flowgames.vision.particle_detection import detect_visible_particles
 from tests.hw_diagnostics._harness import (
     default_config_path,
     load_local_config,
@@ -88,6 +90,7 @@ DEFAULT_CONFIG = default_config_path(
 )
 STORE_DIR = Path("results/viz/hw_vision_flow_debug")
 GRAB_STORE_DIR = "results/viz/debug_vision"
+SEEDING_STORE_DIR = Path("results/viz/hw_vision_seeding_debug")
 MAX_RADIUS = 2.5
 LOOP_PERIOD_S = 0.5
 
@@ -181,6 +184,72 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
     finally:
         logger.info("Shutting down PIV system.")
         camera.close()
+
+
+def run_seeding(config: dict[str, Any], args: argparse.Namespace) -> None:
+    """Capture pairs, then measure visible particle density in both frames."""
+    settings = _camera_config(config)
+    if settings.pixel_format != "Mono8":
+        raise ValueError("Seeding diagnostic requires Mono8 acquisition.")
+    pairs = []
+    with gg.GracefulShutdown() as shutdown:
+        camera = OptolutionCamera(config=settings)
+        try:
+            camera.start()
+            for _ in range(args.pairs):
+                if shutdown.stop:
+                    break
+                first = camera.grab_image()
+                if first is None:
+                    raise RuntimeError("Camera did not deliver a frame.")
+                first = first.copy()
+                second = camera.grab_image()
+                if second is None:
+                    raise RuntimeError("Camera did not deliver a frame.")
+                pairs.append((first, second.copy()))
+        finally:
+            logger.info("Shutting down PIV system.")
+            camera.close()
+
+    if not pairs:
+        logger.warning("No image pairs captured.")
+        return
+
+    output = None
+    if args.store_viz:
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        output = SEEDING_STORE_DIR / stamp
+        output.mkdir(parents=True)
+    densities = []
+    for index, pair in enumerate(pairs):
+        frame_densities = []
+        for frame, image in enumerate(pair, start=1):
+            centers = detect_visible_particles(
+                image,
+                background_sigma=args.background_sigma,
+                peak_window=args.peak_window,
+                threshold=args.threshold,
+            )
+            frame_densities.append(len(centers) / image.size)
+            if output is not None and (
+                args.store_viz == -1 or index < args.store_viz
+            ):
+                overlay = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+                for x, y in np.rint(centers).astype(int):
+                    cv2.circle(overlay, (int(x), int(y)), 3, (0, 255, 0), 1)
+                path = output / f"{index:03d}_{frame}.png"
+                if not cv2.imwrite(str(path), overlay):
+                    raise OSError(f"Could not save {path}")
+        densities.append(np.mean(frame_densities))
+
+    q25, median, q75 = np.quantile(densities, [0.25, 0.5, 0.75])
+    logger.info(
+        f"Visible particle density ({len(pairs)} pairs): "
+        f"median {median:.6f} particles/pixel, "
+        f"IQR {q25:.6f}-{q75:.6f} particles/pixel."
+    )
+    if output is not None:
+        logger.info(f"Particle visualizations saved to {output}")
 
 
 def _build_network_config():
@@ -626,13 +695,20 @@ def main() -> None:
         help="Run the live flow + seeding dashboard (saves to results/).",
     )
     modes.add_argument(
+        "--seeding",
+        action="store_true",
+        help="Measure visible particle density.",
+    )
+    modes.add_argument(
         "--stop", action="store_true", help="Stop the laser and exit."
     )
     parser.add_argument(
         "--store-viz",
         type=int,
+        nargs="?",
+        const=-1,
         default=0,
-        help="Grab mode: store this many image pairs to results/.",
+        help="Store N image pairs, or omit N in seeding mode to save all.",
     )
     parser.add_argument(
         "--config",
@@ -645,6 +721,11 @@ def main() -> None:
         action="store_true",
         help="Auto-detect the laser serial port (overrides config).",
     )
+    seeding_args = parser.add_argument_group("seeding options")
+    seeding_args.add_argument("--pairs", type=int, default=30)
+    seeding_args.add_argument("--background-sigma", type=float, default=8.0)
+    seeding_args.add_argument("--peak-window", type=int, default=5)
+    seeding_args.add_argument("--threshold", type=float, default=10.0)
     preview_args = parser.add_argument_group("preview options")
     preview_args.add_argument(
         "--estimator-config",
@@ -663,6 +744,19 @@ def main() -> None:
         default=Path("results/piv_live_filter_preview"),
     )
     args = parser.parse_args()
+    if args.seeding:
+        if args.store_viz < -1:
+            parser.error("--store-viz count must be nonnegative.")
+        if args.pairs < 1:
+            parser.error("--pairs must be positive.")
+        if not np.isfinite(args.background_sigma) or args.background_sigma <= 0:
+            parser.error("--background-sigma must be finite and positive.")
+        if args.peak_window < 1 or args.peak_window % 2 == 0:
+            parser.error("--peak-window must be positive and odd.")
+        if not np.isfinite(args.threshold) or args.threshold < 0:
+            parser.error("--threshold must be finite and nonnegative.")
+    elif args.store_viz == -1:
+        parser.error("--store-viz requires a count outside seeding mode.")
     if args.preview:
         if args.estimator_config is None:
             parser.error("--preview requires --estimator-config.")
@@ -700,6 +794,8 @@ def main() -> None:
         run_flow(config)
     elif args.preview:
         run_preview(config, args)
+    elif args.seeding:
+        run_seeding(config, args)
     else:
         run_grab(config, args)
 
