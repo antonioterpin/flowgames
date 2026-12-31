@@ -4,7 +4,7 @@
 
 Learn cylinder actuation to either
 **reduce** or **increase** the measured drag, while the propellers hold
-the inflow. The agent (PPO, SAC, Dreamer, or Pontryagin) and the cylinder / propeller
+the inflow. The agent (PPO, SAC, Dreamer, or OLRL) and the cylinder / propeller
 layout are both selected from the command line.
 
 ## Hardware setup
@@ -20,12 +20,12 @@ All motors communicate over CAN (channel 0, 1 Mbit/s).
 
 ## Control
 
-- **Agent**: one of `ppo`, `sac`, `dreamer`, or `pontryagin`, selected via `agent=<name>`.
+- **Agent**: one of `ppo`, `sac`, `dreamer`, or `olrl`, selected via `agent=<name>`.
 - **Observation**: `agent.observations` selects `torque` (the filtered
   torque, also the reward signal), `flow` (the flow grid, which launches
   the vision node), `motor_speed` (controlled cylinder speeds in action
   order), and `previous_action`. PPO, SAC and Dreamer default to
-  `[torque, motor_speed, previous_action]`; Pontryagin defaults to `[torque]`. The full motor-speed feedback
+  `[torque, motor_speed, previous_action]`; OLRL defaults to `[torque]`. The full motor-speed feedback
   remains available for the viewer and logging.
 - **Action**: per-cylinder normalized command in `[-1, 1]`, scaled by
   `max_actuation_speed` on the actuator.
@@ -91,13 +91,13 @@ at episode boundaries, or every N steps:
     +agent.dreamer_overrides.jax.policy_sync_steps="$SYNC_STEPS"
 ```
 
-See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/agent/pontryagin.yaml) for the current fields and settings.
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/agent/olrl.yaml) for the current fields and settings.
 
-Pontryagin optimizes an open-loop action trajectory using Pontryagin's maximum
+OLRL optimizes an open-loop action trajectory using Pontryagin's maximum
 principle (PMP) with recursive least squares (RLS). `agent.max_episodes`
 sets the optimization budget and `max_steps_per_episode` sets the trajectory
 horizon. Use low-dimensional observations because RLS scales poorly with
-flow grids (see the [Pontryagin launcher guide](../../guides/launchers/pontryagin-agent.md)).
+flow grids (see the [OLRL launcher guide](../../guides/launchers/olrl-agent.md)).
 
 Flow estimator variants live in `shared/configs/flow_estimators/`
 (e.g. `dis_jax_star.yaml`, `admm_huber_dis.yaml`); `dis_jax` is the shared component file
@@ -125,11 +125,11 @@ GOGGLES_SOCKET=/run/user/$UID/gg-9472.sock CUDA_VISIBLE_DEVICES=0 uv run python 
     experiments.drag_control.setup_v1.run agent=ppo
 ```
 
-### Pontryagin with torque observations
+### OLRL with torque observations
 
 ```bash
-uv run --extra pontryagin python -m experiments.drag_control.setup_v1.run \
-    agent=pontryagin
+uv run --extra olrl python -m experiments.drag_control.setup_v1.run \
+    agent=olrl
 ```
 
 ### Dreamer with flow field, 3 cylinders
@@ -209,7 +209,7 @@ on every exit path; finite evaluation termination is still tracked in
 [#327](https://github.com/antonioterpin/flowgames/issues/327).
 On Ctrl-C the PPO, SAC and Dreamer agents keep running until
 the environment delivers the run-over signal, so the latest model is
-saved before exit. Pontryagin saves `model.npy` when optimization completes,
+saved before exit. OLRL saves `model.npy` when optimization completes,
 with one action vector per trajectory step.
 
 ### Multirun over reward modes

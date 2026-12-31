@@ -1,6 +1,6 @@
-# Pontryagin agent launcher
+# OLRL agent launcher
 
-## Tutorial: how to configure Pontryagin training
+## Tutorial: how to configure OLRL training
 
 This launcher optimizes a fixed-horizon open-loop action trajectory using
 Pontryagin's maximum principle (PMP). Each iteration collects a perturbed
@@ -37,8 +37,8 @@ The optimized trajectory is saved as a NumPy `.npy` array of shape
 
 ### Example configuration
 
-See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/pontryagin_agent.py) for the current fields and settings.
+See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/olrl_agent.py) for the current fields and settings.
 
 ## Source
 
-[`src/experiments/shared/agents/pontryagin/launch.py`](../../../src/experiments/shared/agents/pontryagin/launch.py)
+[`src/experiments/shared/agents/olrl/launch.py`](../../../src/experiments/shared/agents/olrl/launch.py)

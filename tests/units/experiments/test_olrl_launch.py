@@ -1,4 +1,4 @@
-"""Check PMP rewards, fixed-horizon rollouts and launcher lifecycle."""
+"""Check OLRL rewards, fixed-horizon rollouts and launcher lifecycle."""
 
 from pathlib import Path
 from unittest.mock import Mock
@@ -10,9 +10,9 @@ import pytest
 from flowgames.agents.types import AgentsConfig
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
 
-pytest.importorskip("pontryagin", reason="Requires the pontryagin extra")
+pytest.importorskip("pontryagin", reason="Requires the olrl extra")
 
-from experiments.shared.agents.pontryagin import launch as pmp
+from experiments.shared.agents.olrl import launch as olrl
 
 
 class _EpisodeEnv(gym.Env):
@@ -63,7 +63,7 @@ class _EpisodeEnv(gym.Env):
 @pytest.fixture
 def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Supply explicit small optimizer settings without changing signals."""
-    monkeypatch.setattr(pmp.signal, "signal", Mock())
+    monkeypatch.setattr(olrl.signal, "signal", Mock())
     return {
         "env_wrapper_config": {
             "action_descriptions": {"motor.action": {"type": "continuous"}}
@@ -105,7 +105,7 @@ def test_fixed_horizon_reward_objective(
     """A padded rollout preserves the physical return in either reward mode."""
     env = _EpisodeEnv(truncated=truncated)
     config["reward_augmentation"] = mode
-    monkeypatch.setattr(pmp, "make_env", Mock(return_value=env))
+    monkeypatch.setattr(olrl, "make_env", Mock(return_value=env))
     trajectory = np.tile([2.0, -3.0], (4, 1))
 
     def optimize(u0, system, rng, **kwargs):
@@ -115,7 +115,7 @@ def test_fixed_horizon_reward_objective(
         np.testing.assert_array_equal(states[:, -1], reward_states)
         assert rewards.sum() == pytest.approx(
             3.0
-        ), "The PMP objective must equal the physical episode return"
+        ), "The OLRL objective must equal the physical episode return"
         np.testing.assert_array_equal(env.actions, [[1, -1], [1, -1]])
         assert all(
             action.dtype == np.float32 for action in env.actions
@@ -126,8 +126,8 @@ def test_fixed_horizon_reward_objective(
         )
         return trajectory, None, None
 
-    monkeypatch.setattr(pmp, "optimize_trajectory", optimize)
-    pmp.launch_pontryagin_agent(config, agents_config, empty_network_config)
+    monkeypatch.setattr(olrl, "optimize_trajectory", optimize)
+    olrl.launch_olrl_agent(config, agents_config, empty_network_config)
 
 
 @pytest.mark.parametrize(
@@ -163,9 +163,9 @@ def test_invalid_config_rejected_before_startup(
     """Invalid trajectory settings cannot start a physical environment."""
     config.update(overrides)
     make_env = Mock()
-    monkeypatch.setattr(pmp, "make_env", make_env)
+    monkeypatch.setattr(olrl, "make_env", make_env)
     with pytest.raises(ValueError, match=message):
-        pmp.launch_pontryagin_agent(config, agents_config, empty_network_config)
+        olrl.launch_olrl_agent(config, agents_config, empty_network_config)
     make_env.assert_not_called()
 
 
@@ -174,7 +174,7 @@ def test_launcher_saves_optimized_trajectory(
 ):
     """Save the completed trajectory and finish before closing."""
     env = _EpisodeEnv()
-    monkeypatch.setattr(pmp, "make_env", Mock(return_value=env))
+    monkeypatch.setattr(olrl, "make_env", Mock(return_value=env))
     trajectory = np.full((4, 2), 0.25)
 
     def optimize(u0, system, rng, **kwargs):
@@ -192,8 +192,8 @@ def test_launcher_saves_optimized_trajectory(
         }, "All requested RLS settings must reach the optimizer"
         return trajectory, None, None
 
-    monkeypatch.setattr(pmp, "optimize_trajectory", optimize)
-    pmp.launch_pontryagin_agent(config, agents_config, empty_network_config)
+    monkeypatch.setattr(olrl, "optimize_trajectory", optimize)
+    olrl.launch_olrl_agent(config, agents_config, empty_network_config)
     np.testing.assert_array_equal(
         np.load(config["model_save_path"] + ".npy", allow_pickle=False),
         trajectory,
@@ -209,15 +209,13 @@ def test_launcher_closes_on_interruption(
 ):
     """Run-over exits cleanly and unexpected optimizer failures propagate."""
     env = _EpisodeEnv()
-    monkeypatch.setattr(pmp, "make_env", Mock(return_value=env))
-    monkeypatch.setattr(pmp, "optimize_trajectory", Mock(side_effect=error))
+    monkeypatch.setattr(olrl, "make_env", Mock(return_value=env))
+    monkeypatch.setattr(olrl, "optimize_trajectory", Mock(side_effect=error))
     if isinstance(error, FlowGamesRunDoneError):
-        pmp.launch_pontryagin_agent(config, agents_config, empty_network_config)
+        olrl.launch_olrl_agent(config, agents_config, empty_network_config)
     else:
         with pytest.raises(RuntimeError, match="failed"):
-            pmp.launch_pontryagin_agent(
-                config, agents_config, empty_network_config
-            )
+            olrl.launch_olrl_agent(config, agents_config, empty_network_config)
     assert env.events == [
         "close"
     ], "Interrupted optimization must close the environment"

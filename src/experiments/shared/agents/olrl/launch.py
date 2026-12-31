@@ -84,7 +84,7 @@ class CumulativeRewardEnv(gym.Wrapper):
             state[-1] = self._augment_reward(0.0)
             return state, 0.0, True, False, {}
         space = self.action_space
-        assert isinstance(space, gym.spaces.Box)
+        assert isinstance(space, gym.spaces.Box), "OLRL requires Box actions"
         action = np.clip(np.asarray(action), space.low, space.high).astype(
             space.dtype
         )
@@ -112,7 +112,7 @@ class InstantaneousRewardEnv(CumulativeRewardEnv):
         return reward
 
 
-class FlowGamesSystem(GymSystem):
+class OLRLCumulativeRewardSystem(GymSystem):
     """Expose cumulative reward as the terminal objective."""
 
     def __init__(self, env: CumulativeRewardEnv) -> None:
@@ -126,7 +126,9 @@ class FlowGamesSystem(GymSystem):
         self.copy_x = False
         self.x0 = self._reset()
         self.dx = len(self.x0)
-        assert isinstance(env.action_space, gym.spaces.Box)
+        assert isinstance(
+            env.action_space, gym.spaces.Box
+        ), "OLRL requires Box actions"
         self.du = env.action_space.shape[0]
 
     def r(self, t: Any, x: Any, u: Any) -> float:
@@ -142,6 +144,7 @@ class FlowGamesSystem(GymSystem):
         """
         return 0.0
 
+    # Match the optimizer's terminal objective method name.
     def rT(self, x: Any) -> Any:  # noqa: N802
         """Return the terminal objective.
 
@@ -154,7 +157,7 @@ class FlowGamesSystem(GymSystem):
         return x[-1]
 
 
-class InstantaneousRewardSystem(FlowGamesSystem):
+class OLRLInstantaneousRewardSystem(OLRLCumulativeRewardSystem):
     """Sum the reward states from the running and terminal objectives."""
 
     def r(self, t: Any, x: Any, u: Any) -> Any:
@@ -171,7 +174,8 @@ class InstantaneousRewardSystem(FlowGamesSystem):
         return x[-1]
 
 
-def launch_pontryagin_agent(
+# Validate all settings before starting the physical environment.
+def launch_olrl_agent(  # noqa: PLR0912
     config: dict[str, Any],
     agents_config: AgentsConfig,
     network_config: TinyNetworkConfig,
@@ -193,10 +197,10 @@ def launch_pontryagin_agent(
     env_config = config["env_wrapper_config"]
     action_descriptions = env_config["action_descriptions"]
     if len(action_descriptions) != 1:
-        raise ValueError("Pontryagin requires one continuous action topic.")
+        raise ValueError("OLRL requires one continuous action topic.")
     topic = next(iter(action_descriptions))
     if action_descriptions[topic]["type"] != "continuous":
-        raise ValueError("Pontryagin requires continuous actions.")
+        raise ValueError("OLRL requires continuous actions.")
 
     reward_augmentation = config.get("reward_augmentation", "instantaneous")
     if reward_augmentation not in ("instantaneous", "cumulative"):
@@ -204,8 +208,14 @@ def launch_pontryagin_agent(
 
     horizon, initial_std = config["u0"]
     for name, value in (("steps", config["steps"]), ("horizon", horizon)):
-        if isinstance(value, bool) or not isinstance(value, Integral) or value < 1:
-            raise ValueError(f"{name} must be a positive integer; got {value!r}.")
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, Integral)
+            or value < 1
+        ):
+            raise ValueError(
+                f"{name} must be a positive integer; got {value!r}."
+            )
 
     for name, value in (
         ("initial_std", initial_std),
@@ -233,9 +243,9 @@ def launch_pontryagin_agent(
     try:
         env = SingleTopicActionEnv(FlattenObservation(base_env), topic)
         if reward_augmentation == "instantaneous":
-            system = InstantaneousRewardSystem(InstantaneousRewardEnv(env))
+            system = OLRLInstantaneousRewardSystem(InstantaneousRewardEnv(env))
         else:
-            system = FlowGamesSystem(CumulativeRewardEnv(env))
+            system = OLRLCumulativeRewardSystem(CumulativeRewardEnv(env))
         keys = jax.random.split(jax.random.PRNGKey(config["seed"]), 5)
         u0 = initial_std * jax.random.normal(keys[0], (horizon, system.du))
         trajectory, _, _ = optimize_trajectory(

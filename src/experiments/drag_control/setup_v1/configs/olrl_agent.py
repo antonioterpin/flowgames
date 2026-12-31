@@ -1,14 +1,14 @@
-"""Pontryagin agent config builder for drag_control (setup_v1)."""
+"""OLRL agent config builder for drag_control (setup_v1)."""
 
 from collections.abc import Collection
 from typing import Any
 
 from experiments.drag_control.setup_v1.configs.agents import Agents
 from experiments.drag_control.setup_v1.configs.network import Nodes, Topics
-from experiments.shared.agent_builders import build_pontryagin_config
+from experiments.shared.agent_builders import build_olrl_config
 
 
-def build_pontryagin_agent_config(
+def build_olrl_agent_config(
     *,
     action_dim: int,
     motor_speed_dim: int,
@@ -25,7 +25,7 @@ def build_pontryagin_agent_config(
     alpha: float,
     reward_augmentation: str = "instantaneous",
 ) -> dict[str, Any]:
-    """Build Pontryagin agent config for the v1 setup.
+    """Build OLRL agent config for the v1 setup.
 
     Args:
         action_dim: Number of agent-controlled cylinders.
@@ -45,12 +45,12 @@ def build_pontryagin_agent_config(
         reward_augmentation: Reward state, ``instantaneous`` or ``cumulative``.
 
     Returns:
-        Pontryagin agent config dict for the drag_control run.
+        OLRL agent config dict for the drag_control run.
 
     Raises:
         ValueError: If an observation topic is unsupported.
     """
-    return build_pontryagin_config(
+    return build_olrl_config(
         topics=Topics,
         nodes=Nodes,
         agents=Agents,

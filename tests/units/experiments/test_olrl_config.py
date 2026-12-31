@@ -1,4 +1,4 @@
-"""Check the configuration passed to the PMP launcher by drag control."""
+"""Check the configuration passed to the OLRL launcher by drag control."""
 
 from pathlib import Path
 from types import SimpleNamespace
@@ -9,7 +9,7 @@ from hydra import compose, initialize_config_module
 from experiments.drag_control.setup_v1 import run
 
 
-def test_pontryagin_settings_reach_launcher(
+def test_olrl_settings_reach_launcher(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Explicit trajectory and RLS settings survive experiment composition."""
@@ -20,7 +20,7 @@ def test_pontryagin_settings_reach_launcher(
         cfg = compose(
             config_name="config",
             overrides=[
-                "agent=pontryagin",
+                "agent=olrl",
                 "agent.max_episodes=3",
                 "max_steps_per_episode=8",
                 "agent.seed=17",
@@ -50,8 +50,8 @@ def test_pontryagin_settings_reach_launcher(
 
     process = captured["process_configs"]["agent0"]
     assert (
-        process["launch_fn_name"] == "launch_pontryagin_agent"
-    ), "The PMP preset must select its own launcher"
+        process["launch_fn_name"] == "launch_olrl_agent"
+    ), "The OLRL preset must select its own launcher"
     assert (
         process["launch_fn_name"] in captured["launcher_fns"]
     ), "The configured launcher must be registered"

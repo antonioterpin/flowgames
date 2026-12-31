@@ -1,4 +1,4 @@
-type: pontryagin
+type: olrl
 max_episodes: 20
 observations: [torque]
 estimator: dis_jax

@@ -30,8 +30,8 @@ from flowgames.utils import POLLING_TIME_S
 __all__ = [
     "DEFAULT_DREAMER_CONFIGS",
     "build_dreamer_config",
+    "build_olrl_config",
     "build_ppo_config",
-    "build_pontryagin_config",
     "build_sac_config",
 ]
 
@@ -138,7 +138,7 @@ def _env_wrapper_config(
     }
 
 
-def build_pontryagin_config(
+def build_olrl_config(
     *,
     topics: Any,
     nodes: Any,
@@ -180,7 +180,7 @@ def build_pontryagin_config(
         reward_augmentation: Reward state, ``instantaneous`` or ``cumulative``.
 
     Returns:
-        Pontryagin agent config dict consumed by the agent process.
+        OLRL agent config dict consumed by the agent process.
 
     Raises:
         ValueError: If an observation topic is unsupported.
