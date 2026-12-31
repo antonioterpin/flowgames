@@ -201,6 +201,22 @@ def test_launcher_saves_optimized_trajectory(
     assert env.events == ["finish", "close"], "Completion must precede teardown"
 
 
+def test_real_optimizer_smoke(
+    config, agents_config, empty_network_config, monkeypatch
+):
+    """Optimize with integer noise and save a finite trajectory."""
+    env = _EpisodeEnv()
+    config["std"] = 1
+    monkeypatch.setattr(olrl, "make_env", Mock(return_value=env))
+
+    olrl.launch_olrl_agent(config, agents_config, empty_network_config)
+
+    trajectory = np.load(config["model_save_path"] + ".npy", allow_pickle=False)
+    assert trajectory.shape == (4, 2), "Expected four two-dimensional actions"
+    assert np.isfinite(trajectory).all(), "Optimized actions must be finite"
+    assert env.events == ["finish", "close"], "Optimization must complete"
+
+
 @pytest.mark.parametrize(
     "error", [FlowGamesRunDoneError("done"), RuntimeError("failed")]
 )

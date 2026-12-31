@@ -257,7 +257,7 @@ def launch_olrl_agent(  # noqa: PLR0912
             monitor=None,
             plot=False,
             lr=config["lr"],
-            std=config["std"],
+            std=float(config["std"]),
             s0=config["s0"],
             alpha=config["alpha"],
         )
