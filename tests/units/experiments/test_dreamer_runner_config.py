@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import elements
@@ -93,6 +94,47 @@ def test_policy_sync_block_and_overrides_reach_the_config() -> None:
     assert (
         config.jax.policy_sync_mode == "episode"
     ), "Nested override dicts (the Hydra CLI form) apply too"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, (10, 1 / 60, 15.0)),
+        (
+            {
+                "agent.num_frequencies": 0,
+                "agent.min_frequency": 0.1,
+                "agent.max_frequency": 5.0,
+            },
+            (0, 0.1, 5.0),
+        ),
+        (
+            {
+                "agent": {
+                    "num_frequencies": 4,
+                    "min_frequency": 0.2,
+                    "max_frequency": 8.0,
+                }
+            },
+            (4, 0.2, 8.0),
+        ),
+    ],
+)
+def test_fourier_parameters_reach_agent(
+    monkeypatch: pytest.MonkeyPatch,
+    overrides: dict[str, Any],
+    expected: tuple[int, float, float],
+) -> None:
+    """Defaults and dotted or nested overrides reach the agent constructor."""
+    config = _config(dreamer_overrides=overrides)
+    env = SimpleNamespace(obs_space={}, act_space={}, close=lambda: None)
+    monkeypatch.setattr(runner, "Agent", lambda obs, act, config: config)
+    agent = runner.make_agent(config, lambda _: env)
+    assert (
+        agent.num_frequencies,
+        agent.min_frequency,
+        agent.max_frequency,
+    ) == expected, "The agent must receive the resolved Fourier parameters"
 
 
 def test_launcher_run_overrides_apply() -> None:

@@ -23,6 +23,9 @@ flowgames:
   # Two conv stages: the flow grid is far smaller than Dreamer's 64x64 frames.
   agent.enc.simple.mults: [2, 3]
   agent.dec.simple.mults: [2, 3]
+  agent.num_frequencies: 10  # 0 for scalar time input.
+  agent.min_frequency: 0.016666666666666666  # Inverse reference episode duration (1/60 Hz).
+  agent.max_frequency: 15.0  # Nyquist frequency of the reference control loop (30 Hz / 2).
   run.envs: 1
   run.eval_envs: -1
   run.eval_eps: -1
