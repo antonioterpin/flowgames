@@ -189,7 +189,21 @@ def run_grab(config: dict[str, Any], args: argparse.Namespace) -> None:
 def _capture_seeding_pairs(
     config: dict[str, Any], count: int
 ) -> list[tuple[np.ndarray, np.ndarray]]:
-    """Capture uncapped pairs before processing them."""
+    """Capture consecutive pairs of camera images and close the camera.
+
+    Args:
+        config: Resolved configuration containing the Mono8 camera settings.
+        count: Maximum number of image pairs to capture.
+
+    Returns:
+        Captured pairs in acquisition order, using the configured camera
+        geometry. Each frame is rectified if a homography is configured.
+        Fewer pairs may be returned if shutdown is requested.
+
+    Raises:
+        ValueError: If the camera pixel format is incompatible.
+        RuntimeError: If the camera fails to deliver a frame.
+    """
     settings = _camera_config(config)
     if settings.pixel_format != "Mono8":
         raise ValueError("Seeding diagnostic requires Mono8 acquisition.")
@@ -204,11 +218,12 @@ def _capture_seeding_pairs(
                 first = camera.grab_image()
                 if first is None:
                     raise RuntimeError("Camera did not deliver a frame.")
-                first = first.copy()
+                if shutdown.stop:
+                    break
                 second = camera.grab_image()
                 if second is None:
                     raise RuntimeError("Camera did not deliver a frame.")
-                pairs.append((first, second.copy()))
+                pairs.append((first, second))
         finally:
             logger.info("Shutting down PIV system.")
             camera.close()
@@ -216,7 +231,21 @@ def _capture_seeding_pairs(
 
 
 def run_seeding(config: dict[str, Any], args: argparse.Namespace) -> None:
-    """Capture pairs, then measure visible particle density in both frames."""
+    """Report visible particle density and optionally save particle overlays.
+
+    Average the two frame densities within each pair and report the median
+    and 25th and 75th percentiles across pairs in particles per pixel.
+
+    Args:
+        config: Resolved camera and illumination configuration.
+        args: Validated seeding options, including the maximum pair count,
+            detector parameters and number of pairs to visualize.
+
+    Raises:
+        ValueError: If the camera format or detector parameters are invalid.
+        RuntimeError: If the camera fails to deliver a frame.
+        OSError: If an overlay cannot be saved.
+    """
     pairs = _capture_seeding_pairs(config, args.pairs)
     if not pairs:
         logger.warning("No image pairs captured.")
@@ -238,9 +267,7 @@ def run_seeding(config: dict[str, Any], args: argparse.Namespace) -> None:
                 threshold=args.threshold,
             )
             frame_densities.append(len(centers) / image.size)
-            if output is not None and (
-                args.store_viz == -1 or index < args.store_viz
-            ):
+            if output is not None and index < args.store_viz:
                 overlay = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
                 for x, y in np.rint(centers).astype(int):
                     cv2.circle(overlay, (int(x), int(y)), 3, (0, 255, 0), 1)
@@ -686,7 +713,12 @@ def run_preview(config: dict[str, Any], args: argparse.Namespace) -> None:
 
 
 def _parse_args() -> argparse.Namespace:
-    """Parse and validate diagnostic options."""
+    """Parse and validate the command-line options.
+
+    Returns:
+        Diagnostic options, with the visualization count resolved for
+        the selected mode.
+    """
     parser = argparse.ArgumentParser(
         description="Camera (Basler) + laser PIV diagnostic."
     )
@@ -713,7 +745,6 @@ def _parse_args() -> argparse.Namespace:
         "--store-viz",
         type=int,
         nargs="?",
-        const=-1,
         default=0,
         help="Store N image pairs, or omit N in seeding mode to save all.",
     )
@@ -729,10 +760,32 @@ def _parse_args() -> argparse.Namespace:
         help="Auto-detect the laser serial port (overrides config).",
     )
     seeding_args = parser.add_argument_group("seeding options")
-    seeding_args.add_argument("--pairs", type=int, default=30)
-    seeding_args.add_argument("--background-sigma", type=float, default=8.0)
-    seeding_args.add_argument("--peak-window", type=int, default=5)
-    seeding_args.add_argument("--threshold", type=float, default=10.0)
+    seeding_args.add_argument(
+        "--pairs",
+        type=int,
+        default=30,
+        help="Number of image pairs to capture (default: %(default)s).",
+    )
+    seeding_args.add_argument(
+        "--background-sigma",
+        type=float,
+        default=8.0,
+        help="Gaussian background sigma in pixels (default: %(default)s).",
+    )
+    seeding_args.add_argument(
+        "--peak-window",
+        type=int,
+        default=5,
+        help="Odd side length of the local maxima window in pixels "
+        "(default: %(default)s).",
+    )
+    seeding_args.add_argument(
+        "--threshold",
+        type=float,
+        default=10.0,
+        help="Minimum contrast above the background in grayscale levels "
+        "(default: %(default)s); the robust noise floor also applies.",
+    )
     preview_args = parser.add_argument_group("preview options")
     preview_args.add_argument(
         "--estimator-config",
@@ -758,9 +811,19 @@ def _parse_args() -> argparse.Namespace:
 def _validate_args(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> None:
-    """Reject invalid mode-specific options before opening hardware."""
+    """Validate mode options and resolve the visualization count.
+
+    Args:
+        parser: Parser used to report invalid command-line options.
+        args: Parsed options to validate and update in place.
+
+    Raises:
+        SystemExit: If the selected mode has invalid options.
+    """
     if args.seeding:
-        if args.store_viz < -1:
+        if args.store_viz is None:
+            args.store_viz = args.pairs
+        if args.store_viz < 0:
             parser.error("--store-viz count must be nonnegative.")
         if args.pairs < 1:
             parser.error("--pairs must be positive.")
@@ -770,7 +833,7 @@ def _validate_args(
             parser.error("--peak-window must be positive and odd.")
         if not np.isfinite(args.threshold) or args.threshold < 0:
             parser.error("--threshold must be finite and nonnegative.")
-    elif args.store_viz == -1:
+    elif args.store_viz is None:
         parser.error("--store-viz requires a count outside seeding mode.")
     if args.preview:
         if args.estimator_config is None:

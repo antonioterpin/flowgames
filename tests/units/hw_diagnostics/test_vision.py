@@ -194,11 +194,20 @@ def test_preview_compares_rectified_and_preprocessed_frames(
         (["--flow"], "flow", 0),
         (["--preview", "--estimator-config", "estimator.yaml"], "preview", 0),
         (["--stop"], "stop", 0),
-        (["--seeding", "--store-viz"], "seeding", -1),
+        (["--seeding", "--store-viz"], "seeding", 30),
+        (["--seeding", "--pairs", "2", "--store-viz"], "seeding", 2),
+        (["--seeding", "--store-viz", "1"], "seeding", 1),
     ],
 )
 def test_diagnostic_dispatch(monkeypatch, argv, mode, store_viz):
-    """Keep each existing mode's dispatch and the new seeding defaults."""
+    """Check dispatch and visualization counts for each diagnostic mode.
+
+    Args:
+        monkeypatch: Fixture used to replace CLI and hardware entry points.
+        argv: Command-line options for the selected mode.
+        mode: Expected mode to dispatch.
+        store_viz: Expected resolved visualization count.
+    """
     monkeypatch.setattr(
         "sys.argv", ["flowgames-vision", *argv, "--detect-port"]
     )
@@ -222,16 +231,23 @@ def test_diagnostic_dispatch(monkeypatch, argv, mode, store_viz):
         args = getattr(vision, f"run_{mode}").call_args.args[1]
         assert args.store_viz == store_viz, "Preserve the visualization option."
     if mode == "seeding":
-        assert args.pairs == 30, "Capture 30 pairs by default."
-        assert args.background_sigma == 8, "Use the paper's background sigma."
-        assert args.peak_window == 5, "Use the paper's peak window."
-        assert args.threshold == 10, "Use the paper's contrast threshold."
+        expected_pairs = 2 if "--pairs" in argv else 30
+        assert args.pairs == expected_pairs, "Preserve the requested count."
+        assert args.background_sigma == 8, "Default background sigma changed."
+        assert args.peak_window == 5, "Default local maxima window changed."
+        assert args.threshold == 10, "Default minimum contrast changed."
 
 
 def test_seeding_reports_density_and_saves_overlays(
     monkeypatch, grab_camera, tmp_path
 ):
-    """Measure both frames, close the camera, and save highlighted images."""
+    """Measure both frames, close the camera, and save highlighted images.
+
+    Args:
+        monkeypatch: Fixture used to replace acquisition and reporting.
+        grab_camera: Fake camera recording start and close calls.
+        tmp_path: Directory for the saved image overlays.
+    """
     frame = np.zeros((20, 25), dtype=np.uint8)
     frame[6, 6] = 100
     second = frame.copy()
@@ -242,7 +258,7 @@ def test_seeding_reports_density_and_saves_overlays(
     monkeypatch.setattr(vision, "SEEDING_STORE_DIR", tmp_path)
     monkeypatch.setattr(vision, "logger", Mock())
     args = argparse.Namespace(
-        pairs=1, store_viz=-1, background_sigma=8, peak_window=5, threshold=10
+        pairs=1, store_viz=1, background_sigma=8, peak_window=5, threshold=10
     )
 
     vision.run_seeding({"camera_config": {}}, args)
@@ -261,10 +277,96 @@ def test_seeding_reports_density_and_saves_overlays(
 
 
 def test_seeding_closes_camera_on_grab_error(grab_camera):
-    """Release hardware even when a frame cannot be captured."""
+    """Release hardware even when a frame cannot be captured.
+
+    Args:
+        grab_camera: Fake camera that raises on image acquisition.
+    """
     with pytest.raises(RuntimeError, match="camera timeout"):
         vision.run_seeding(
             {"camera_config": {}}, argparse.Namespace(pairs=1, store_viz=0)
         )
 
     assert grab_camera.closed == 1, "Close the camera after a failed grab."
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--seeding", "--store-viz", "-1"],
+        ["--seeding", "--pairs", "0"],
+        ["--seeding", "--background-sigma", "0"],
+        ["--seeding", "--peak-window", "4"],
+        ["--seeding", "--threshold", "-1"],
+        ["--store-viz"],
+    ],
+)
+def test_invalid_diagnostic_options(monkeypatch, argv):
+    """Reject invalid options before creating the camera.
+
+    Args:
+        monkeypatch: Fixture for replacing command-line arguments.
+        argv: Invalid command-line options.
+    """
+    monkeypatch.setattr("sys.argv", ["flowgames-vision", *argv])
+
+    with pytest.raises(SystemExit) as error:
+        vision._parse_args()
+
+    assert error.value.code == 2, "Invalid options must report a usage error."
+
+
+def test_seeding_accepts_custom_detector_parameters(monkeypatch):
+    """Preserve explicitly configured detector parameters.
+
+    Args:
+        monkeypatch: Fixture for replacing command-line arguments.
+    """
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "flowgames-vision",
+            "--seeding",
+            "--background-sigma",
+            "3",
+            "--peak-window",
+            "7",
+            "--threshold",
+            "12",
+        ],
+    )
+
+    args = vision._parse_args()
+
+    assert args.background_sigma == 3, "Preserve background sigma."
+    assert args.peak_window == 7, "Preserve peak window size."
+    assert args.threshold == 12, "Preserve minimum contrast."
+
+
+def test_seeding_discards_incomplete_pair_on_shutdown(monkeypatch, grab_camera):
+    """Stop acquisition without waiting for a second frame after shutdown.
+
+    Args:
+        monkeypatch: Fixture for replacing the shutdown context and grab.
+        grab_camera: Fake camera recording its close call.
+    """
+    shutdown = _NonStoppingShutdown()
+    monkeypatch.setattr(vision.gg, "GracefulShutdown", lambda: shutdown)
+
+    def grab_and_stop():
+        """Request shutdown and return the first frame.
+
+        Returns:
+            The first grayscale image in the interrupted pair.
+        """
+        shutdown.stop = True
+        return np.zeros((20, 25), dtype=np.uint8)
+
+    grab = Mock(side_effect=grab_and_stop)
+    monkeypatch.setattr(grab_camera, "grab_image", grab)
+
+    pairs = vision._capture_seeding_pairs({"camera_config": {}}, 1)
+
+    grab.assert_called_once()
+    assert not pairs, "Discard the incomplete pair."
+    assert grab_camera.closed == 1, "Close the camera on shutdown."
