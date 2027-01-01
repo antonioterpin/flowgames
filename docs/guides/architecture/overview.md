@@ -44,7 +44,7 @@ src/
 
   experiments/                    # Concrete experimental setups (not part of
                                   # the library)
-    drag_control/                 # Closed-loop drag control (PPO / Dreamer)
+    drag_control/                 # Drag control (PPO, SAC, Dreamer, OLRL)
       shared/                     #   shared agents, rewards, filters
       setup_v0/                   #   version-0 physical setup
       setup_v1/                   #   version-1 physical setup
@@ -57,7 +57,7 @@ src/
     shared/                       # Configs and helpers shared across all
       agents/                     # Reusable FlowGames-side agent integrations
                                   # built on generic FlowGames contracts
-                                  # (PPO, SAC, SB3, Dreamer, sine)
+                                  # (PPO, SAC, SB3, Dreamer, OLRL, sine)
 
 third_party/
   dreamerv3/                      # DreamerV3 fork, a git submodule; the

@@ -136,7 +136,7 @@ measurements; foil experiments use KSTX06plus servos and a load cell.
 
 | Experiment | Description |
 |---|---|
-| [Drag control](setup_v1/drag_control.md) | Closed-loop drag control (PPO, SAC, or Dreamer), 1-6 cylinders, 1-3 propellers |
+| [Drag control](setup_v1/drag_control.md) | Drag control (PPO, SAC, Dreamer, or OLRL), 1-6 cylinders, 1-3 propellers |
 | [Flow tracking](flow_tracking.md) | Run and review pinball flow tracking, or reproduce the ART of PIV flow estimator |
 | [RL quieting](setup_v1/rl_quieting.md) | Dreamer controls 1-6 cylinders, rewarded by a configurable function of the camera's flow field (quantity, region, estimator) |
 | [Open-loop optimization](setup_v1/open_loop_optimization.md) | Single- or multi-cylinder drag minimization/maximization with prescribed sinusoids; shared grid, Optuna, bilevel and BEACON solvers. |

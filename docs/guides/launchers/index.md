@@ -6,6 +6,7 @@
 :maxdepth: 1
 
 dreamer-agent
+olrl-agent
 ppo-agent
 replay-agent
 sac-agent

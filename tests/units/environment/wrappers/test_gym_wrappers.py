@@ -28,6 +28,7 @@ from flowgames.environment.wrappers.gymnasium_env import FlowGamesGymnasiumEnv
 from flowgames.environment.wrappers.gymnasium_env.make_gymnasium import (
     make_env as make_gymnasium_env,
 )
+from flowgames.environment.wrappers.utils import SingleTopicActionEnv
 from flowgames.types import PHASE_CLOCK_OBS_KEY
 from tests.support.fake_portal import FakeFuture, FakePortalClient
 
@@ -520,6 +521,26 @@ def test_step_forwards_the_encoded_action_over_rpc(
         "The RPC layer must receive the encoded action, not the raw index, got"
         f" {sent['actions']}"
     )
+
+
+@pytest.mark.parametrize("spec", [_SPECS[1]], indirect=True)
+@pytest.mark.parametrize(
+    "action_descriptions", [{"steering": {"type": "continuous", "size": 1}}]
+)
+def test_single_topic_action_reaches_rpc(
+    build_env: Callable[[list[dict[str, Any]]], Any],
+    make_ready_feedback: Callable[[], dict[str, Any]],
+) -> None:
+    """A vector action is routed to the sole continuous topic."""
+    base = build_env([make_ready_feedback(), make_ready_feedback()])
+    env = SingleTopicActionEnv(base, "steering")
+    env.reset()
+    action = np.array([0.25], dtype=np.float32)
+    assert env.action_space.contains(action), "Expose the topic's Box space"
+    env.step(action)
+    (sent,) = base._client.actions
+    assert set(sent["actions"]) == {"steering"}, "Route the selected topic"
+    np.testing.assert_array_equal(sent["actions"]["steering"], action)
 
 
 def test_step_rejects_an_action_outside_the_space(

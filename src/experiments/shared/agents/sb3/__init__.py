@@ -7,7 +7,6 @@ from .episode_training import (
 )
 from .launch import (
     SaveLatestAndBest,
-    SingleTopicActionEnv,
     evaluate_saved_model,
 )
 
@@ -15,7 +14,6 @@ __all__ = [
     "DeferredResetDummyVecEnv",
     "EpisodeTrainingStrategy",
     "SaveLatestAndBest",
-    "SingleTopicActionEnv",
     "evaluate_saved_model",
     "learn_during_resets",
 ]

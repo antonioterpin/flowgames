@@ -2,38 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, cast
+from typing import Any
 
 import goggles as gg
-import gymnasium
 from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.callbacks import BaseCallback
 
 from flowgames.environment.wrappers.base_wrapper import FlowGamesRunDoneError
-from flowgames.types import ActionValue
 
 progress = gg.get_logger(__name__, scope="flowgames.experiments")
-
-
-class _ActionSpaceWithTopics(Protocol):
-    """Protocol for action spaces exposing per-topic subspaces."""
-
-    spaces: dict[str, gymnasium.Space]
-
-
-class SingleTopicActionEnv(gymnasium.Wrapper):
-    """Expose one topic from a FlowGames Dict action space as a Box."""
-
-    def __init__(self, env: Any, action_topic: str) -> None:
-        """Wrap a FlowGames environment and retain one action topic."""
-        super().__init__(env)
-        self._action_topic = action_topic
-        action_space = cast(_ActionSpaceWithTopics, env.action_space)
-        self.action_space = action_space.spaces[action_topic]
-
-    def step(self, action: ActionValue) -> tuple:
-        """Map a Box action back to FlowGames' topic-keyed format."""
-        return self.env.step({self._action_topic: action})
 
 
 class SaveLatestAndBest(BaseCallback):
@@ -130,4 +107,4 @@ def evaluate_saved_model(
     return means
 
 
-__all__ = ["SaveLatestAndBest", "SingleTopicActionEnv", "evaluate_saved_model"]
+__all__ = ["SaveLatestAndBest", "evaluate_saved_model"]

@@ -196,6 +196,15 @@ def main(cfg: DictConfig) -> None:
             agent_eval=agent_eval,
             dreamer_configs=dreamer_configs,
             dreamer_overrides=dreamer_overrides,
+            olrl_seed=int(cfg.agent.get("seed", 42)),
+            olrl_initial_std=float(cfg.agent.get("initial_std", 0.1)),
+            olrl_reward_augmentation=str(
+                cfg.agent.get("reward_augmentation", "instantaneous")
+            ),
+            olrl_lr=float(cfg.agent.get("lr", 0.001)),
+            olrl_std=float(cfg.agent.get("std", 0.001)),
+            olrl_s0=float(cfg.agent.get("s0", 0.001)),
+            olrl_alpha=float(cfg.agent.get("alpha", 0.95)),
         )
         env_config: dict[str, Any] = build_env_config(
             training_run_name=training_run_name,
