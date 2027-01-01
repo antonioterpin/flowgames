@@ -37,7 +37,10 @@ The optimized trajectory is saved as a NumPy `.npy` array of shape
 
 ### Example configuration
 
-See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/olrl_agent.py) for the current fields and settings.
+```bash
+uv run --extra olrl python -m experiments.drag_control.setup_v1.run \
+    agent=olrl agent.max_episodes=20 'agent.observations=[torque]'
+```
 
 ## Source
 

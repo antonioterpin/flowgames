@@ -91,8 +91,6 @@ at episode boundaries, or every N steps:
     +agent.dreamer_overrides.jax.policy_sync_steps="$SYNC_STEPS"
 ```
 
-See the [configuration source](../../../src/experiments/drag_control/setup_v1/configs/agent/olrl.yaml) for the current fields and settings.
-
 OLRL optimizes an open-loop action trajectory using Pontryagin's maximum
 principle (PMP) with recursive least squares (RLS). `agent.max_episodes`
 sets the optimization budget and `max_steps_per_episode` sets the trajectory
